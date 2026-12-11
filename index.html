@@ -4439,6 +4439,14 @@ const mats = {
 
 const labelTex = new THREE.CanvasTexture(discCanvas('vinyl'));
 labelTex.colorSpace = THREE.SRGBColorSpace; labelTex.anisotropy = 8;
+const LABEL_PX = labelTex.image.width; // 上傳的圓標畫成跟範例同尺寸
+// 換圖時尺寸若不同要先釋放：three.js 只會覆寫原本配置的大小，新圖會只佔一角
+function setLabelImage(img) {
+  const old = labelTex.image;
+  if (old.width !== img.width || old.height !== img.height) labelTex.dispose();
+  labelTex.image = img;
+  labelTex.needsUpdate = true;
+}
 
 // 光碟印刷面：印刷色 + 金屬度/粗糙度。銀底時，圖稿透明（未印刷）處為金屬銀
 const discTex = (() => {
@@ -5577,11 +5585,11 @@ function afterArt(slot) {
   if (slot === 'disc') {
     const a = state.art.disc;
     if (a) {
-      const c = mkCanvas(1024);
-      c.getContext('2d').drawImage(a.img, 0, 0, 1024, 1024);
-      labelTex.image = c;
-    } else labelTex.image = discCanvas('vinyl');
-    labelTex.needsUpdate = true;
+      const c = mkCanvas(LABEL_PX), ctx = c.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(a.img, 0, 0, LABEL_PX, LABEL_PX);
+      setLabelImage(c);
+    } else setLabelImage(discCanvas('vinyl'));
     composeDisc();
     return;
   }
@@ -6882,7 +6890,7 @@ function refreshSampleFonts() {
   if (SAMPLE_FONTS.every((f) => document.fonts.check(f))) return;
   Promise.all(SAMPLE_FONTS.map((f) => document.fonts.load(f))).then(() => {
     if (!SAMPLE_FONTS.every((f) => document.fonts.check(f))) return; // 沒載入成功（離線等）就維持系統字型，不必重算
-    if (!state.art.disc) { labelTex.image = discCanvas('vinyl'); labelTex.needsUpdate = true; }
+    if (!state.art.disc) setLabelImage(discCanvas('vinyl'));
     composeDisc();
     rasterCache.key = ''; // 範例圖稿的點陣化結果重算
     for (const v of spreadMats.values()) v.key = ''; // 歌本跨頁的範例重畫
