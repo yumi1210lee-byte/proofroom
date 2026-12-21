@@ -1,0 +1,56 @@
+/* 主頁：沿用 style.css 的色票與字體，只排三張工作台卡片。 */
+body.hub { height: auto; min-height: 100%; }
+.hub-wrap { max-width: 1180px; margin: 0 auto; padding: 18px 28px 40px; display: flex; flex-direction: column; min-height: 100vh; }
+
+.hub-top { display: flex; align-items: center; justify-content: space-between; padding: 6px 0 0; }
+
+.hub-intro { padding: 72px 0 40px; max-width: 640px; }
+.hub-intro .kicker { margin: 0 0 14px; font: 500 11.5px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.hub-intro .kicker::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--signal); }
+.hub-intro h1 { margin: 0; font: 700 clamp(28px, 4.2vw, 44px)/1.2 var(--sans); letter-spacing: -0.01em; }
+.hub-intro .lead { margin: 18px 0 0; padding: 0; border: 0; font-size: 14px; line-height: 1.85; color: var(--ink-2); }
+
+.hub-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.hub-card {
+  display: flex; flex-direction: column; gap: 12px; padding: 18px 18px 20px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel);
+  color: inherit; text-decoration: none; transition: border-color 0.15s, background 0.15s, transform 0.15s;
+}
+.hub-card:hover { border-color: var(--line-2); background: #161617; transform: translateY(-2px); }
+.hub-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.hc-head .n { font: 500 11px var(--mono); letter-spacing: 0.12em; color: var(--muted); }
+
+.hc-art { aspect-ratio: 16 / 10; border-radius: var(--r-card); background: var(--stage); border: 1px solid var(--line); display: grid; place-items: center; overflow: hidden; }
+.hc-art svg { width: 100%; height: 100%; fill: none; stroke: var(--ink-2); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; transition: stroke 0.15s; }
+.hc-art .muted { stroke: var(--muted); stroke-width: 1; }
+.hc-art .cover { fill: var(--stage); }
+.hc-art .dot { fill: var(--signal); stroke: none; }
+.hc-art .fold { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.hub-card:hover .hc-art svg { stroke: var(--ink); }
+
+.hub-card h2 { margin: 4px 0 0; font: 700 20px/1.3 var(--sans); display: flex; align-items: baseline; gap: 10px; }
+.hub-card h2 small { font: 500 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.hub-card p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.75; }
+
+.hc-items { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.hc-items li { padding: 3px 10px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 12px; color: var(--ink-2); }
+.hc-items li.soon { border-style: dashed; color: var(--muted); }
+
+.hc-cta { margin-top: auto; align-self: flex-start; }
+.hc-cta i { font-style: normal; transition: transform 0.15s; }
+.hub-card:hover .hc-cta { background: var(--sel); color: var(--sel-ink); border-color: var(--sel); }
+.hub-card:hover .hc-cta i { transform: translateX(3px); }
+.hub-card > p { flex: 0 0 auto; }
+.hc-items { margin-bottom: 6px; }
+
+.hub-foot { margin-top: auto; padding-top: 48px; font-size: 12px; color: var(--muted); }
+
+@media (max-width: 900px) {
+  .hub-cards { grid-template-columns: 1fr; }
+  .hub-intro { padding: 44px 0 28px; }
+  .hc-art { aspect-ratio: 16 / 8; }
+}
+@media (max-width: 420px) {
+  .hub-wrap { padding: 14px 16px 28px; }
+  .hub-top .brand-sub { display: none; }
+}

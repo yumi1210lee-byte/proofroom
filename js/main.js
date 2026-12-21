@@ -1,0 +1,3066 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { HorizontalBlurShader } from 'three/addons/shaders/HorizontalBlurShader.js';
+import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
+import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves } from './products.js';
+import { PAPERS, LAMINATIONS, FOILS, FINISHES, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
+import { drawDieline, dielineSVG } from './dieline.js';
+import { CATEGORIES, getCategory, pageCategory, pageHref, HUB_HREF } from './catalog.js';
+
+// 這一頁的類別（專輯包裝／一般印刷／刀模包裝）：只列出該類別的品項。null = 三個類別同頁（以類別膠囊切換）
+const PAGE_CAT = pageCategory();
+
+const $ = (s, el = document) => el.querySelector(s);
+const DEG = Math.PI / 180;
+
+if (window.__PROOFROOM_ARTIFACT__) document.documentElement.setAttribute('data-artifact', '');
+
+// env：環境光（柔光箱反射）強度；key：主光強度；elev：主光仰角；spread：主光照射範圍（弧度，越小桌面邊緣越暗）
+// glint：反光板強度——放在鏡頭的鏡射方向上的長條柔光箱，燙金、局部光等亮面會映出一道漸層亮光，其餘部分維持較暗，對比才出得來
+const LIGHTS = {
+  natural: { name: '商品柔光（預設）', env: 0.5, key: 2.3, elev: 38, spread: 0.5, glint: 2.6 },
+  daylight: { name: '窗邊日光', env: 0.35, key: 3.0, elev: 28, spread: 0.45, warm: true, glint: 1.8 },
+  grazing: { name: '側光：凸顯壓紋與紙紋', env: 0.25, key: 3.4, elev: 10, spread: 0.8, glint: 0.8 },
+  dramatic: { name: '暗調：凸顯燙金與局部光', env: 0.35, key: 0.8, elev: 60, spread: 0.4, glint: 5, bg: '#2a2b2e' },
+};
+const TABLES = {
+  plain: { name: '素面' },
+  // scale：凹凸強度；tile：紋理一個重複單位的實際大小（mm），越大紋路越疏
+  paper: { name: '紙紋', detail: 'fiber', scale: 0.12, tile: 12 },
+  felt: { name: '粗紋卡紙', detail: 'felt', scale: 0.14, tile: 42 },
+  linen: { name: '斜紋布', detail: 'twill', scale: 0.14, tile: 60 },
+  // 美術紙：霧面、細密的紙面顆粒（grain：顆粒貼圖一個單位 60 mm）＋不重複的深淺斑駁（mottle：強度），顏色依桌面顏色
+  artpaper: { name: '美術紙', detail: 'fiber', scale: 0.05, tile: 10, grain: 60, mottle: 0.11 },
+};
+// 攝影棚環境中主柔光箱的方位角，讓環境反射與主光方向一致
+const SOFTBOX_AZ = -37;
+// HDRI 的亮度校正與主燈方位（讓 HDRI 裡的主燈和主光陰影方向一致）
+const HDRI_GAIN = 1.2;
+const HDRI_KEY_AZ = 0;
+
+const SRC_LABEL = { sample: '範例遮罩', upload: '上傳遮罩檔', dark: '擷取圖稿深色處', light: '擷取圖稿淺色處' };
+
+let uid = 1;
+function defaultsFor(type) {
+  switch (type) {
+    case 'foil': return { foil: 'gold' };
+    case 'spotuv': return { raised: 0.3 };
+    case 'glitter': return { density: 0.5 };
+    case 'emboss': case 'deboss': return { depth: 0.35, soft: 0.6 };
+    default: return {};
+  }
+}
+function newLayer(type, extra = {}) {
+  return { id: uid++, type, side: 'out', src: 'sample', img: null, imgName: '', invert: false, thr: 0.5, visible: true, open: false, params: defaultsFor(type), ...extra };
+}
+
+const state = {
+  product: PAGE_CAT ? PRODUCTS.find((p) => p.group === PAGE_CAT.id).id : 'lp12',
+  dimsBy: {},
+  gsm: 350,
+  open: 0, disc: 0.35,
+  paper: 'uncoated', paperColor: null, lam: 'soft',
+  edgeOn: false, edgeColor: '#c9a04a',
+  art: { out: null, in: null, disc: null, spreads: [] }, // spreads[i]：歌本第 i 個跨頁（第 2i 與 2i+1 頁）
+  discBase: 'silver',
+  bleed: true,
+  layers: [
+    newLayer('foil', { params: { foil: 'gold' } }),
+    newLayer('spotuv', { params: { raised: 0.35 } }),
+    newLayer('emboss', { params: { depth: 0.35, soft: 0.6 } }),
+  ],
+  light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048,
+  view: '3d', dieSide: 'out', dieArt: true, dieFinish: true,
+  bkOpen: 1, // 可翻開的歌本翻開多少（0 = 闔上，1 = 攤平在「攤開頁面」）
+  bkFan: 0.6, // 翻開途中其他頁面跟著散開的程度
+  // 影片：動畫、鏡頭運動、速度、影格率、首尾相接、自動取景
+  video: { anim: 'show', cam: 'push', speed: 1, fps: 30, loop: false, fit: true },
+  // 商品照模式：輸出尺寸、構圖、背景
+  photo: { size: 'ig45', w: 1080, h: 1350, comp: 'single', bg: 'table', format: 'jpg', batch: false },
+};
+
+// 商品照的輸出尺寸（px）
+const PHOTO_SIZES = {
+  ig11: { name: 'IG 貼文 1:1（1080 × 1080）', w: 1080, h: 1080 },
+  ig45: { name: 'IG 貼文 4:5（1080 × 1350）', w: 1080, h: 1350 },
+  story: { name: 'IG 限動／Reels 9:16（1080 × 1920）', w: 1080, h: 1920 },
+  wide: { name: '橫幅 16:9（1920 × 1080）', w: 1920, h: 1080 },
+  shop: { name: '電商主圖 1:1（2000 × 2000）', w: 2000, h: 2000 },
+  k4: { name: '4K 橫幅 16:9（3840 × 2160）', w: 3840, h: 2160 },
+  a4: { name: '印刷 A4 直式（2480 × 3508）', w: 2480, h: 3508 },
+  print: { name: '印刷大圖 3:2（6000 × 4000）', w: 6000, h: 4000 },
+  custom: { name: '自訂尺寸' },
+};
+const PHOTO_BATCH = ['ig11', 'ig45', 'story', 'wide'];
+
+const product = () => getProduct(state.product);
+const paper = () => PAPERS.find((p) => p.id === state.paper);
+const lamination = () => LAMINATIONS.find((l) => l.id === state.lam);
+const dims = () => (state.dimsBy[state.product] ||= { ...product().dims });
+const thickness = () => (state.gsm * paper().bulk) / 1000;
+const sideNames = () => product().sides || ['外側', '內側'];
+
+/* ================= 3D 場景 ================= */
+
+const host = $('#view3d');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+// 觸控裝置（手機、平板）最高 1.5 倍解析度，桌機最高 2 倍：畫面差異不大，運算量少很多
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, matchMedia('(pointer: coarse)').matches ? 1.5 : 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.shadowMap.enabled = true;
+// 接觸變銳利的柔和陰影（PCSS）：先找出擋住光線的物體離接收面多遠，距離越遠陰影越散開。
+// 貼著桌面的邊緣清楚、遠離物件的地方柔和，和真實柔光箱一樣（VSM 只能整片同樣模糊）
+renderer.shadowMap.type = THREE.PCFShadowMap;
+{
+  const N = matchMedia('(pointer: coarse)').matches ? 16 : 32;
+  // 主光陰影相機的 far / near 固定為 8（見 updateLight），所以可以直接把深度圖的值換回以 near 為單位的距離
+  const PCSS = `
+#define PCSS_N ${N}
+#define PCSS_K 4.0
+float pcssLin( float d ) { return 1.0 / ( 1.0 - d * 0.875 ); }
+float pcssNoise( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) ); }
+vec2 pcssDisk( int i, float rot ) {
+  float r = sqrt( ( float( i ) + 0.5 ) / float( PCSS_N ) );
+  float a = float( i ) * 2.39996323 + rot;
+  return r * vec2( cos( a ), sin( a ) );
+}
+float pcssShadow( sampler2D map, vec2 mapSize, float lightSize, vec4 c ) {
+  vec2 texel = 1.0 / mapSize;
+  float rot = pcssNoise( gl_FragCoord.xy ) * 6.2831853;
+  float search = lightSize * 2.0;
+  float sum = 0.0, cnt = 0.0;
+  for ( int i = 0; i < PCSS_N; i ++ ) {
+    float d = unpackRGBAToDepth( texture2D( map, c.xy + pcssDisk( i, rot ) * search * texel ) );
+    if ( d < c.z ) { sum += pcssLin( d ); cnt += 1.0; }
+  }
+  if ( cnt == 0.0 ) return 1.0;
+  float zB = sum / cnt, zR = pcssLin( c.z );
+  float pen = clamp( ( zR - zB ) / zB * lightSize * PCSS_K, 1.2, search );
+  float lit = 0.0;
+  for ( int i = 0; i < PCSS_N; i ++ ) lit += texture2DCompare( map, c.xy + pcssDisk( i, rot + 1.3 ) * pen * texel, c.z );
+  return lit / float( PCSS_N );
+}
+`;
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+  const at = chunk.indexOf('float getShadow(');
+  const head = chunk.slice(0, at), tail = chunk.slice(at);
+  const patched = tail.replace('#if defined( SHADOWMAP_TYPE_PCF )',
+    '#if defined( SHADOWMAP_TYPE_PCF )\n\t\t\tshadow = pcssShadow( shadowMap, shadowMapSize, shadowRadius, shadowCoord );\n\t\t#elif defined( PCSS_REPLACED_PCF )');
+  if (at > 0 && patched !== tail) THREE.ShaderChunk.shadowmap_pars_fragment = head + PCSS + patched;
+}
+host.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 200);
+// 以 35 mm 全片幅換算：垂直視角 = 2·atan(12 / 焦距)
+const fovFor = (mm) => (2 * Math.atan(12 / mm)) / DEG;
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI * 0.47;
+
+// 攝影棚環境：頂部大柔光箱 + 左側長條燈 + 右側補光 + 後方輪廓光，提供燙金與亮面的反射
+function studioEnvironment() {
+  const env = new THREE.Scene();
+  const geo = new THREE.SphereGeometry(20, 48, 24);
+  const colors = [];
+  const pos = geo.attributes.position;
+  const top = new THREE.Color(0x8a8d92), bottom = new THREE.Color(0x2c2d30), c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const t = THREE.MathUtils.smoothstep(pos.getY(i) / 20, -0.3, 0.9);
+    c.copy(bottom).lerp(top, t);
+    colors.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  env.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true })));
+  const panel = (w, h, power, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(power, power, power * 0.98), side: THREE.DoubleSide }));
+    m.position.set(x, y, z);
+    m.lookAt(0, 0, 0);
+    env.add(m);
+  };
+  panel(15, 11, 2.4, -3.6, 9, 4.8); // 主柔光箱（與主光同方位）：面積大、亮度低，反光較柔
+  panel(3, 9, 1.5, -11, 3.5, -1); // 左側長條燈
+  panel(2.2, 6, 1.4, 11, 3, 2); // 右側補光
+  panel(10, 1.4, 1.8, 0, 5, -11); // 後方輪廓光
+  return env;
+}
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envs = { studio: pmrem.fromScene(studioEnvironment(), 0.035).texture, hdri: null };
+scene.environment = envs.studio;
+
+// 真實攝影棚 HDRI（Poly Haven「studio_kontrast_04」，CC0），縮成 1024×512 以減少載入量
+async function loadHDRI() {
+  let buf;
+  const embedded = document.getElementById('asset-studio-env');
+  if (embedded) {
+    const bin = atob(embedded.textContent.trim());
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    buf = u8.buffer;
+  } else {
+    const res = await fetch('models/studio-env.hdr');
+    if (!res.ok) throw new Error('找不到 HDRI');
+    buf = await res.arrayBuffer();
+  }
+  const loader = new RGBELoader();
+  const d = loader.parse(buf);
+  const tex = new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat, d.type);
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.flipY = true;
+  tex.needsUpdate = true;
+  envs.hdri = pmrem.fromEquirectangular(tex).texture;
+  tex.dispose();
+}
+function applyEnv() {
+  scene.environment = state.env === 'hdri' && envs.hdri ? envs.hdri : envs.studio;
+  updateLight();
+  invalidate();
+}
+
+// 主光用大角度、柔邊的聚光燈：陰影有方向，桌面也會有自然的明暗衰減
+const key = new THREE.SpotLight(0xffffff, 2.3, 0, 0.6, 1, 0);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.bias = -0.0004;
+key.shadow.normalBias = 0.002;
+scene.add(key, key.target);
+
+// 反光板：長條柔光箱，永遠放在鏡頭對產品的鏡射方向上並往主光那側偏一些，
+// 讓亮面（燙金、局部光、上光膜）映出一道漸層亮光；不投射陰影
+RectAreaLightUniformsLib.init();
+const glint = new THREE.RectAreaLight(0xffffff, 3, 1, 1);
+scene.add(glint);
+function updateGlint(sweep = 0) {
+  const L = LIGHTS[state.light];
+  const c = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
+  const r = bounds.isEmpty() ? 2 : bounds.getSize(new THREE.Vector3()).length() / 2;
+  const v = camera.position.clone().sub(c);
+  const a = (state.az + sweep) * DEG;
+  // 鏡射方向（桌面法線向上）：水平分量反向、高度不變；再往主光方位偏移，亮光只佔產品的一部分
+  const m = new THREE.Vector3(-v.x, v.y, -v.z).setLength(v.length() * 0.9);
+  const side = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)).multiplyScalar(r * 0.55);
+  glint.position.copy(c).add(m).add(side);
+  glint.width = r * 2.4; glint.height = r * 1.1;
+  glint.lookAt(c);
+  glint.intensity = L.glint ?? 0;
+  glint.color.set(L.warm ? 0xfff0dc : 0xffffff);
+}
+
+// 補光板與輪廓光（都不投射陰影）：
+// 補光 = 主光對面的大片白色反光板，把暗面與陰影提亮；陰影色調由補光的顏色決定（攝影常用彩色反光板讓陰影偏冷或偏暖）
+// 輪廓光 = 在產品後方、跟著鏡頭的長條燈，讓邊緣與紙張切邊出現一道亮邊，和背景分開
+const TINTS = {
+  neutral: { name: '中性', fill: 0xffffff, shadow: 0x000000 },
+  cool: { name: '冷調（藍灰）', fill: 0xc9dcff, shadow: 0x0a1426 },
+  warm: { name: '暖調（琥珀）', fill: 0xffdcb8, shadow: 0x24140a },
+};
+const fillLight = new THREE.RectAreaLight(0xffffff, 0, 1, 1);
+const rimLight = new THREE.RectAreaLight(0xffffff, 0, 1, 1);
+scene.add(fillLight, rimLight);
+function updateFillRim(sweep = 0) {
+  const c = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
+  const r = bounds.isEmpty() ? 2 : bounds.getSize(new THREE.Vector3()).length() / 2;
+  // 補光：主光的對面、低角度（約 22°）
+  const a = (state.az + sweep) * DEG + Math.PI, e = 22 * DEG;
+  fillLight.position.copy(c).add(new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(r * 4));
+  fillLight.width = r * 3.2; fillLight.height = r * 2;
+  fillLight.lookAt(c);
+  fillLight.intensity = state.fill * 1.4;
+  fillLight.color.set((TINTS[state.tint] || TINTS.neutral).fill);
+  // 輪廓光：鏡頭水平方向的正後方、低角度（約 14°）掠過產品：桌面受光少，產品的邊緣、切邊與立起的面亮起來
+  const v = camera.position.clone().sub(c); v.y = 0;
+  if (v.lengthSq() < 1e-6) v.set(0, 0, 1);
+  v.normalize().negate();
+  const re = 14 * DEG;
+  rimLight.position.copy(c).add(new THREE.Vector3(v.x * Math.cos(re), Math.sin(re), v.z * Math.cos(re)).multiplyScalar(r * 2.6));
+  rimLight.width = r * 3.4; rimLight.height = r * 0.8;
+  rimLight.lookAt(c);
+  rimLight.intensity = state.rim * 16;
+}
+
+// 桌面
+const table = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0xd8d8d6, roughness: 0.95 }));
+// 紙面的深淺斑駁在著色器裡以桌面座標計算（扭曲的多層 simplex noise），整張桌面都不會重複，也沒有格狀的規律
+const MOTTLE_GLSL = `
+uniform float uMottle;
+varying vec2 vTP;
+vec3 mPermute(vec3 x) { return mod(((x * 34.0) + 1.0) * x, 289.0); }
+float mSnoise(vec2 v) {
+  const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+  vec2 i = floor(v + dot(v, C.yy));
+  vec2 x0 = v - i + dot(i, C.xx);
+  vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+  vec4 x12 = x0.xyxy + C.xxzz;
+  x12.xy -= i1;
+  i = mod(i, 289.0);
+  vec3 p = mPermute(mPermute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+  vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+  m = m * m; m = m * m;
+  vec3 x = 2.0 * fract(p * C.www) - 1.0;
+  vec3 h = abs(x) - 0.5;
+  vec3 a0 = x - floor(x + 0.5);
+  m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
+  vec3 g;
+  g.x = a0.x * x0.x + h.x * x0.y;
+  g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+  return 130.0 * dot(m, g);
+}
+float mFbm(vec2 p) {
+  float s = 0.0, a = 0.5;
+  mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 5; i++) { s += a * mSnoise(p); p = r * p * 2.03 + vec2(7.1, 3.7); a *= 0.5; }
+  return s;
+}
+float mottle(vec2 mm) {
+  vec2 p = mm / 45.0;
+  vec2 q = vec2(mFbm(p), mFbm(p + vec2(5.2, 1.3)));
+  return 0.7 * mFbm(p + 1.6 * q) + 0.3 * mFbm(mm / 7.0);
+}`;
+table.material.userData.mottle = { value: 0 };
+table.material.onBeforeCompile = (sh) => {
+  sh.uniforms.uMottle = table.material.userData.mottle;
+  sh.vertexShader = sh.vertexShader
+    .replace('void main() {', 'varying vec2 vTP;\nvoid main() {')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTP = (modelMatrix * vec4(transformed, 1.0)).xz * 100.0;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('void main() {', MOTTLE_GLSL + '\nvoid main() {')
+    .replace('#include <map_fragment>', '#include <map_fragment>\n\tdiffuseColor.rgb *= 1.0 + uMottle * mottle(vTP);');
+};
+table.rotation.x = -Math.PI / 2;
+table.receiveShadow = true;
+scene.add(table);
+// 商品照的純白／透明背景：不畫桌面，只留下主光陰影（接觸陰影另外疊加）
+const catcher = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShadowMaterial({ opacity: 0.3 }));
+catcher.rotation.x = -Math.PI / 2;
+catcher.position.y = 0.00005;
+catcher.receiveShadow = true;
+catcher.visible = false;
+scene.add(catcher);
+
+/* ---------- 接觸陰影：由下往上拍深度圖再模糊，形成物件周圍柔和的暗角 ---------- */
+
+const contact = (() => {
+  const RT = 256;
+  const target = new THREE.WebGLRenderTarget(RT, RT);
+  const targetBlur = new THREE.WebGLRenderTarget(RT, RT);
+  target.texture.generateMipmaps = targetBlur.texture.generateMipmaps = false;
+  const group = new THREE.Group();
+  group.position.y = 0.0002;
+  const planeGeo = new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2);
+  const plane = new THREE.Mesh(planeGeo, new THREE.MeshBasicMaterial({ map: target.texture, transparent: true, depthWrite: false, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -0.5, polygonOffsetUnits: -1 }));
+  plane.renderOrder = 1;
+  plane.scale.y = -1;
+  group.add(plane);
+  const blurPlane = new THREE.Mesh(planeGeo);
+  blurPlane.visible = false;
+  group.add(blurPlane);
+  const cam = new THREE.OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0, 1);
+  cam.rotation.x = Math.PI / 2;
+  group.add(cam);
+  scene.add(group);
+
+  const depthMat = new THREE.MeshDepthMaterial();
+  depthMat.userData.darkness = { value: 1.2 };
+  depthMat.onBeforeCompile = (sh) => {
+    sh.uniforms.darkness = depthMat.userData.darkness;
+    sh.fragmentShader = 'uniform float darkness;\n' + sh.fragmentShader.replace(
+      'gl_FragColor = vec4( vec3( 1.0 - fragCoordZ ), opacity );',
+      'gl_FragColor = vec4( vec3( 1.0 ), ( 1.0 - fragCoordZ ) * darkness );' // 顏色由接觸陰影平面的 color 決定（陰影色調）
+    );
+  };
+  depthMat.depthTest = depthMat.depthWrite = false;
+  const hBlur = new THREE.ShaderMaterial(HorizontalBlurShader);
+  const vBlur = new THREE.ShaderMaterial(VerticalBlurShader);
+  hBlur.depthTest = vBlur.depthTest = false;
+
+  function blurOnce(amount) {
+    blurPlane.visible = true;
+    blurPlane.material = hBlur;
+    hBlur.uniforms.tDiffuse.value = target.texture;
+    hBlur.uniforms.h.value = amount / RT;
+    renderer.setRenderTarget(targetBlur);
+    renderer.render(blurPlane, cam);
+    blurPlane.material = vBlur;
+    vBlur.uniforms.tDiffuse.value = targetBlur.texture;
+    vBlur.uniforms.v.value = amount / RT;
+    renderer.setRenderTarget(target);
+    renderer.render(blurPlane, cam);
+    blurPlane.visible = false;
+  }
+
+  function update(box, softness) {
+    const size = box.getSize(new THREE.Vector3());
+    const c = box.getCenter(new THREE.Vector3());
+    const ext = Math.max(size.x, size.z) * 1.35 + 0.4;
+    group.position.x = c.x; group.position.z = c.z;
+    plane.scale.set(ext, -1, ext);
+    blurPlane.scale.set(ext, 1, ext);
+    cam.left = cam.bottom = -ext / 2; cam.right = cam.top = ext / 2;
+    cam.far = Math.max(0.25, size.y * 1.6);
+    cam.updateProjectionMatrix();
+
+    const bg = scene.background, fog = scene.fog;
+    scene.background = null; scene.fog = null;
+    const tableWas = table.visible;
+    plane.visible = false; table.visible = false;
+    scene.overrideMaterial = depthMat;
+    const alpha = renderer.getClearAlpha();
+    renderer.setClearAlpha(0);
+    renderer.setRenderTarget(target);
+    renderer.clear();
+    renderer.render(scene, cam);
+    scene.overrideMaterial = null;
+    // 多次小半徑模糊疊加（寬度約為單次的 √n 倍），避免大半徑取樣產生條紋
+    const passes = 2 + Math.round(softness * 6);
+    for (let i = 0; i < passes; i++) blurOnce(1.4);
+    renderer.setRenderTarget(null);
+    renderer.setClearAlpha(alpha);
+    scene.background = bg; scene.fog = fog;
+    plane.visible = true; table.visible = tableWas;
+  }
+  const setTint = (hex) => plane.material.color.set(hex);
+  setTint(0x000000);
+  return { update, setTint };
+})();
+
+// 紙的切邊與歌本內頁塊：俯看時側面幾乎垂直於畫面，深度測試在這種陡峭面上不準，
+// 會在上方的印刷面透出一條條白色虛線。依斜率把深度往後推（平面不受影響）
+const behind = { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 };
+const mats = {
+  out: createPaperMaterial(),
+  in: createPaperMaterial(),
+  edge: new THREE.MeshStandardMaterial({ roughness: 0.92, ...behind }),
+  plain: new THREE.MeshStandardMaterial({ roughness: 0.88 }), // 未印刷的紙（口袋、書脊）
+  page: new THREE.MeshStandardMaterial({ color: 0xf3f2ec, roughness: 0.9, ...behind }), // 歌本內頁切口
+  paperPlain: (() => { // 未印刷但保留紙紋的紙面（例如 Digipak 書背內側）
+    const m = createPaperMaterial();
+    const flat = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+    flat.needsUpdate = true;
+    m.normalMap = flat;
+    m.metalness = 0; m.clearcoat = 0;
+    return m;
+  })(),
+};
+
+const labelTex = new THREE.CanvasTexture(discCanvas('vinyl'));
+labelTex.colorSpace = THREE.SRGBColorSpace; labelTex.anisotropy = 8;
+const LABEL_PX = labelTex.image.width; // 上傳的圓標畫成跟範例同尺寸
+// 換圖時尺寸若不同要先釋放：three.js 只會覆寫原本配置的大小，新圖會只佔一角
+function setLabelImage(img) {
+  const old = labelTex.image;
+  if (old.width !== img.width || old.height !== img.height) labelTex.dispose();
+  labelTex.image = img;
+  labelTex.needsUpdate = true;
+}
+
+// 光碟印刷面：印刷色 + 金屬度/粗糙度。銀底時，圖稿透明（未印刷）處為金屬銀
+const discTex = (() => {
+  const S = 2048; // 120 mm 光碟約 17 px/mm，高於 300 dpi 圖稿（1417 px），大尺寸輸出時印刷面也清楚
+  const mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; return c; };
+  const map = new THREE.CanvasTexture(mk()), orm = new THREE.CanvasTexture(mk());
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = orm.anisotropy = 8;
+  return { map, orm, S };
+})();
+
+function composeDisc() {
+  const { S } = discTex;
+  const art = mkCanvas(S);
+  const a = state.art.disc;
+  art.getContext('2d').drawImage(a ? a.img : discCanvas('cd'), 0, 0, S, S);
+  const silver = state.discBase === 'silver';
+  const cm = mkCanvas(S), cx = cm.getContext('2d');
+  cx.fillStyle = silver ? '#d4d6db' : '#f3f2ee';
+  cx.fillRect(0, 0, S, S);
+  cx.drawImage(art, 0, 0);
+  const src = art.getContext('2d').getImageData(0, 0, S, S).data;
+  const om = mkCanvas(S), ox = om.getContext('2d');
+  const img = ox.createImageData(S, S);
+  for (let i = 0; i < S * S; i++) {
+    const ink = src[i * 4 + 3] / 255;
+    const metal = silver ? 1 - ink : 0;
+    img.data[i * 4] = 255;
+    img.data[i * 4 + 1] = (silver ? 0.26 + ink * 0.3 : 0.5) * 255;
+    img.data[i * 4 + 2] = metal * 255;
+    img.data[i * 4 + 3] = 255;
+  }
+  ox.putImageData(img, 0, 0);
+  discTex.map.image = cm; discTex.orm.image = om;
+  discTex.map.needsUpdate = discTex.orm.needsUpdate = true;
+}
+function mkCanvas(S) { const c = document.createElement('canvas'); c.width = c.height = S; return c; }
+
+let layout = null;
+let productObj = null;
+let offset = null;
+const bounds = new THREE.Box3();
+
+function disposeTree(o) {
+  o.traverse((c) => { if (c.geometry) c.geometry.dispose(); });
+}
+
+// all：連平常不算進取景的部分（例如抽出的唱片）也算進去，動畫取景用
+function boundsOf(root, all = false) {
+  const box = new THREE.Box3(), tmp = new THREE.Box3();
+  root.updateMatrixWorld(true);
+  const walk = (o) => {
+    if (o.userData.noBounds && !all) return;
+    if (o.isMesh && o.material !== undefined) {
+      o.geometry.computeBoundingBox();
+      tmp.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+      box.union(tmp);
+    }
+    for (const c of o.children) walk(c);
+  };
+  walk(root);
+  return box;
+}
+
+/* ---------- 歌本翻頁 ---------- */
+
+function syncPageSlider() {
+  const on = bookletOpens(dims());
+  const was = $('#hs-bk').hidden;
+  $('#hs-bk').hidden = $('#hs-fan').hidden = !on;
+  // 滑桿列變長或變短時，輸出畫面的取景框要重新讓位
+  if (was === on && state.view === 'photo') requestAnimationFrame(resize);
+}
+
+// 內頁頁面的材質：每個跨頁一張貼圖（上傳的圖稿或範例），左半是偶數頁、右半是奇數頁。
+// 只有看得到的頁面會要求；攤開要展示的跨頁用高解析度，散開途中的其他頁面用較低解析度；
+// 用不到的跨頁在下次重建時釋放
+const spreadMats = new Map();
+let spreadUsed = new Set();
+function pageArt(page, hi) {
+  const i = Math.floor(page / 2); // 第 2i 頁與 2i+1 頁屬於第 i 個跨頁
+  const id = `${i}${hi ? 'h' : 'l'}`;
+  spreadUsed.add(id);
+  const d = dims(), pap = paper(), a = state.art.spreads[i];
+  const key = `${a ? (a.img._pid ||= ++imgSeq) : 's'}|${d.pages}|${d.bkBind}|${d.bw}x${d.bh}|${state.paper}|${state.paperColor}|${state.bleed}`;
+  const hit = spreadMats.get(id);
+  if (hit && hit.key === key) return hit.mat;
+  if (hit) { hit.mat.map.dispose(); hit.mat.dispose(); }
+  const W = hi ? 1536 : 640, H = Math.round((W * d.bh) / (2 * d.bw));
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = state.paperColor || pap.color; ctx.fillRect(0, 0, W, H);
+  if (a) {
+    // 上傳的跨頁含出血時裁掉四邊 3 mm
+    const iw = a.img.naturalWidth, ih = a.img.naturalHeight;
+    const bx = state.bleed ? (iw * BLEED) / (2 * d.bw + 2 * BLEED) : 0, by = state.bleed ? (ih * BLEED) / (d.bh + 2 * BLEED) : 0;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(a.img, bx, by, iw - 2 * bx, ih - 2 * by, 0, 0, W, H);
+  } else ctx.drawImage(spreadCanvas(i, d.pages, W, H, d.bkBind === 'right'), 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: lamination().rough ?? pap.rough });
+  spreadMats.set(id, { mat, key });
+  return mat;
+}
+function releaseSpreads() {
+  for (const [i, e] of spreadMats) if (!spreadUsed.has(i)) { e.mat.map.dispose(); e.mat.dispose(); spreadMats.delete(i); }
+}
+
+function rebuildGeometry(frame, recenter = frame) {
+  spreadUsed = new Set();
+  if (productObj) { scene.remove(productObj); disposeTree(productObj); }
+  const P = product(), t = thickness();
+  syncPageSlider();
+  const k = {
+    d: dims(), t, open: state.open, discOut: state.disc, bkOpen: state.bkOpen, bkFan: state.bkFan, discLift: anim.discLift, pageArt, labelTex, discTex,
+    plainMat: mats.plain, pageMat: mats.page, paperMat: mats.paperPlain,
+    layout, mats,
+    // 展開圖貼圖的寬度（px）：依即將產生的材質解析度計算，不讀目前的貼圖（換版面時暫時是 1 px 的素色紙）
+    texW: Math.max(2, Math.round(layout.W * ppmFor())),
+    piece: (id) => layout.pieces.find((q) => q.id === id),
+    mk: (id, tt = t, opts) => {
+      const p = layout.pieces.find((q) => q.id === id);
+      return { obj: makePanel(p, layout, tt, mats, p.r || 0, opts), w: p.w, h: p.h };
+    },
+  };
+  // 平放在桌面上：物件的 +Z（正面）朝上；翻面則繞縱軸轉 180°
+  // 商品照模式可以擺多件（構圖），每件有自己的開合、翻面、位置與旋轉
+  const instance = (ov = {}) => {
+    const flipper = new THREE.Group();
+    const upright = P.upright?.(k.d), flipped = ov.flip ?? state.flip;
+    // 站立的物件（例如直立的紙盒）翻面時繞垂直軸轉，看背面而不是倒過來
+    flipper.rotation[upright ? 'z' : 'y'] = flipped ? Math.PI : 0;
+    flipper.add(P.build({ ...k, open: ov.open ?? k.open, discOut: ov.disc ?? k.discOut, bkOpen: ov.bkOpen ?? k.bkOpen, discLift: ov.lift ?? k.discLift }));
+    return flipped && !upright ? settle(flipper) : flipper;
+  };
+  const root = new THREE.Group();
+  root.rotation.x = -Math.PI / 2;
+  if (state.view === 'photo' && state.photo.comp !== 'single') arrange(root, instance, state.photo.comp);
+  else root.add(instance());
+  root.scale.setScalar(0.01);
+  root.traverse((o) => { if (o.isMesh) { const u = Array.isArray(o.material) ? {} : o.material.userData; o.castShadow = !u.noShadow; o.receiveShadow = !u.noReceive; } });
+  if (recenter || !offset) {
+    const b = boundsOf(root);
+    offset = new THREE.Vector3(-(b.min.x + b.max.x) / 2, -b.min.y + 0.0004, -(b.min.z + b.max.z) / 2);
+  }
+  root.position.copy(offset);
+  releaseSpreads();
+  scene.add(root);
+  invalidate();
+  productObj = root;
+  // 動畫進行中取景範圍固定為整段動畫的範圍，燈光與鏡頭不會跟著每一格的外形跳動
+  bounds.copy(anim.bounds || boundsOf(root));
+  updateLight();
+  if (!anim.applying) updateContactShadow(); // 動畫套用姿勢後才更新接觸陰影
+  // frame：true = 俯視重新取景（換品項）；或指定視角名稱（改尺寸、換擺放時沿用目前的視角）
+  if (frame) setView(typeof frame === 'string' ? frame : 'top', true);
+}
+
+/* ---------- 翻面後放穩 ---------- */
+
+// 打開的對折卡、Digipak、雙開封套翻過來時，原本貼桌面的那片在上方，只剩一條邊碰到桌面而懸空。
+// 依實際外形在翻面軸的垂直面上「滾」到穩定的姿勢：重心落在兩個接觸點之間為止（例如帳篷狀，以兩個邊緣撐住）。
+// 各網格自身外框的 8 個角換到 root 的座標後投影成 2D（proj 回傳 [橫向, 向上]）；重心以薄片面積加權
+function supportPoints(root, proj) {
+  root.updateMatrixWorld(true);
+  const pts = [], v = new THREE.Vector3(), s = new THREE.Vector3();
+  let wx = 0, wy = 0, ws = 0;
+  const walk = (o) => {
+    if (o.userData.noBounds || !o.visible) return; // 抽出的唱片／光碟等不計（與取景範圍一致）
+    if (o.isMesh && o.material !== undefined) {
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      const b = o.geometry.boundingBox;
+      b.getSize(s);
+      const [a, c] = [s.x, s.y, s.z].sort((p, q) => q - p);
+      const w = a * c || 1e-9;
+      let cx = 0, cy = 0;
+      for (let i = 0; i < 8; i++) {
+        v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(o.matrixWorld);
+        const p = proj(v);
+        pts.push(p); cx += p[0] / 8; cy += p[1] / 8;
+      }
+      wx += cx * w; wy += cy * w; ws += w;
+    }
+    for (const c of o.children) walk(c);
+  };
+  walk(root);
+  return { pts, com: ws ? [wx / ws, wy / ws] : [0, 0] };
+}
+
+// 從目前的姿勢開始，繞最低的接觸點往重心那一側滾，直到另一個點碰到桌面；重複到重心落在接觸範圍內。
+// 回傳總共要轉的角度（2D 逆時針，弧度）
+function restAngle(pts, com) {
+  if (!pts.length) return 0;
+  let xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) || 1;
+  const eps = span * 1e-4;
+  let P = pts.map((p) => [...p]), C = [...com], total = 0;
+  for (let it = 0; it < 12; it++) {
+    const minY = Math.min(...P.map((p) => p[1]));
+    const touch = P.filter((p) => p[1] < minY + eps);
+    xs = touch.map((p) => p[0]);
+    const xl = Math.min(...xs), xr = Math.max(...xs);
+    if (C[0] >= xl - eps && C[0] <= xr + eps) break;
+    const right = C[0] > xr;
+    const piv = touch.find((p) => p[0] === (right ? xr : xl));
+    let best = Infinity;
+    for (const p of P) {
+      const dx = (p[0] - piv[0]) * (right ? 1 : -1), dy = p[1] - piv[1];
+      if (dx > eps) best = Math.min(best, Math.atan2(dy, dx));
+    }
+    if (!Number.isFinite(best)) break;
+    const a = right ? -best : best, ca = Math.cos(a), sa = Math.sin(a);
+    const rot = (p) => { const x = p[0] - piv[0], y = p[1] - piv[1]; return [piv[0] + x * ca - y * sa, piv[1] + x * sa + y * ca]; };
+    P = P.map(rot); C = rot(C);
+    total += a;
+  }
+  return total;
+}
+
+// 翻面（繞 y 軸）後的物件放穩：在 xz 平面滾到穩定的角度，最低點貼齊 z = 0
+function settle(obj) {
+  const { pts, com } = supportPoints(obj, (v) => [v.x, v.z]);
+  const g = new THREE.Group();
+  g.add(obj);
+  g.rotation.y = -restAngle(pts, com); // 繞 +y 轉 a ＝ xz 平面上逆時針轉 -a
+  g.position.z = -boundsOf(g).min.z;
+  return g;
+}
+
+/* ---------- 商品照構圖 ---------- */
+
+// 依品項列出可用的構圖。open：可開合；disc：可取出唱片／光碟
+function compositionsFor(P, d) {
+  const list = [['single', '單品（依目前的開合與視角）'], ['pair', '正反面並排'], ['diag', '對角雙件（參考商品照擺法）']];
+  if (P.open !== undefined) list.push(['openClosed', '闔上＋打開（對角）']);
+  if (P.disc !== undefined) list.push(['reveal', '唱片／光碟抽出一半'], ['revealPair', '一件收好＋一件抽出（並排）']);
+  if (P.id === 'digipak' && d.booklet !== 'none') list.push(['spread', '歌本攤開（黏貼式，參考圖）']);
+  list.push(['fan', '三件扇形堆疊']);
+  return list;
+}
+
+// 單件的佔地大小（mm，本地座標；翻面後重新讓底面貼齊桌面）
+function footprint(obj) {
+  const b = boundsOf(obj);
+  obj.position.z -= b.min.z;
+  return { w: b.max.x - b.min.x, h: b.max.y - b.min.y, t: b.max.z - b.min.z, cx: (b.min.x + b.max.x) / 2, cy: (b.min.y + b.max.y) / 2 };
+}
+
+function arrange(root, instance, comp) {
+  // 動畫進行中：每件的擺放位置與間距固定（anim.layout），和播放前的靜態構圖一樣。
+  // 否則每一格都依當下的外形重新置中與量間距，打開時闔上的部分會跟著滑動
+  const fz = anim.active && anim.layout;
+  let putIndex = 0;
+  // 位置與間距以播放前的狀態（和靜態構圖相同）決定；貼齊桌面的高度取整段動畫最低的位置，打開時不會穿過桌面
+  const frozenFootprint = (ov) => {
+    const fp = (st) => {
+      const o = instance({ ...st, ...ov });
+      if (ov.withDisc) o.traverse((c) => { c.userData.noBounds = false; });
+      const b = boundsOf(o);
+      disposeTree(o);
+      return b;
+    };
+    const b = fp(fz.ref);
+    let minz = b.min.z;
+    for (const st of fz.states) minz = Math.min(minz, fp(st).min.z);
+    return { w: b.max.x - b.min.x, h: b.max.y - b.min.y, t: b.max.z - b.min.z, cx: (b.min.x + b.max.x) / 2, cy: (b.min.y + b.max.y) / 2, minz };
+  };
+  const put = (ov, x, y, deg = 0, z = 0) => {
+    const holder = new THREE.Group();
+    const o = instance(ov);
+    // 抽出的唱片／光碟平常不算進取景範圍；展示抽出時要算進去，才不會被畫框裁掉
+    if (ov.withDisc) o.traverse((c) => { c.userData.noBounds = false; });
+    holder.add(o);
+    let f;
+    if (fz) {
+      const i = putIndex++;
+      f = fz.puts[i] ||= frozenFootprint(ov);
+      o.position.z -= f.minz; // 貼齊桌面（取整段動畫最低的位置，不會穿過桌面）
+    } else f = footprint(o);
+    o.position.x -= f.cx; o.position.y -= f.cy; // 以自身中心擺放
+    holder.position.set(x, y, z);
+    holder.rotation.z = deg * DEG;
+    root.add(holder);
+    return f;
+  };
+  const measure = (ov) => {
+    if (fz) return (fz.measures[JSON.stringify(ov)] ||= frozenFootprint(ov));
+    const o = instance(ov); const f = footprint(o); disposeTree(o); return f;
+  };
+  const probe = measure({}); // 目前狀態的尺寸，用來決定間距
+  const W = probe.w, H = probe.h, gap = Math.max(W, H) * 0.12;
+  const discOut = product().disc !== undefined ? 0.55 : undefined;
+  switch (comp) {
+    case 'pair':
+      put({ flip: false, disc: 0 }, -(W + gap) / 2, 0);
+      put({ flip: true, disc: 0 }, (W + gap) / 2, 0);
+      break;
+    case 'diag': case 'spread':
+      // 參考商品照的擺法：左上一件、右下一件，錯開約半個寬度
+      put({}, -W * 0.28, H * 0.58);
+      put({}, W * 0.28, -H * 0.58);
+      break;
+    case 'openClosed': {
+      // 依闔上與全開各自的佔地錯開，上下間距至少兩者半高相加再留一點空，打開的蓋子不會壓到另一件
+      const closed = measure({ open: 0 }), opened = measure({ open: 1 });
+      const dy = (closed.h + opened.h) / 2 + Math.max(closed.h, opened.h) * 0.08;
+      put({ open: 0 }, -opened.w * 0.18, dy / 2);
+      put({ open: 1 }, closed.w * 0.18, -dy / 2);
+      break;
+    }
+    case 'reveal':
+      put({ disc: discOut, withDisc: true }, 0, 0);
+      break;
+    case 'revealPair':
+      // 左：封套（唱片收在裡面）；右：同一件把唱片抽出一半
+      put({ disc: 0 }, -(W + gap) / 2, 0);
+      put({ disc: discOut, withDisc: true }, (W + gap) / 2 + W * 0.2, 0);
+      break;
+    case 'fan': {
+      // 三件由下往上疊，每件轉一點角度；上層抬高一個厚度避免穿插。
+      // 動畫時只有最上面一件會動，下面兩件維持動畫開始時的狀態（疊在一起的東西不會一起打開），
+      // 疊的高度也以開始時的厚度計算，不會因為打開後變高而懸空
+      const still = fz ? { ...fz.states[0] } : {};
+      const t = fz ? measure(still).t : probe.t;
+      [-14, -5, 6].forEach((deg, i) => put(i < 2 ? still : {}, (i - 1) * W * 0.16, (i - 1) * -H * 0.05, deg, i * (t + 0.4)));
+      break;
+    }
+    default:
+      put({}, 0, 0);
+  }
+}
+
+function updateContactShadow() {
+  if (!productObj) return;
+  const full = new THREE.Box3().setFromObject(productObj);
+  contact.update(full, state.soft);
+}
+
+/* ---------- 視角 ---------- */
+
+const VIEWS = { top: [0, 1, 0.06], three: [0.42, 0.95, 0.9], low: [0.18, 0.34, 1], side: [1, 0.42, 0.12] };
+let tween = null;
+
+// 桌面背景的遠景霧（取景時依距離計算；切換背景時沿用，不必重新取景）
+let tableFog = null;
+function setView(name, instant) {
+  state.lastView = name; // 記住目前的視角：改尺寸或換擺放後重新取景時沿用
+  const c = bounds.getCenter(new THREE.Vector3());
+  const r = bounds.getSize(new THREE.Vector3()).length() / 2;
+  const dir = new THREE.Vector3(...VIEWS[name]).normalize();
+  // 輸出畫面時以取景框為準：框的高度只佔畫面的一部分，等效的視角較小、比例為框的比例
+  const fr = state.view === 'photo' && frameRect;
+  const tanH = Math.tan((camera.fov * DEG) / 2) * (fr ? fr.h / fr.H : 1);
+  const aspect = fr ? fr.w / fr.h : camera.aspect;
+  const sinH = tanH / Math.sqrt(1 + tanH * tanH);
+  let dist;
+  if (name === 'top') {
+    // 俯拍：依桌面上的佔地面積取景，四周留白約兩成
+    const size = bounds.getSize(new THREE.Vector3());
+    dist = Math.max(size.z / 2 / tanH, size.x / 2 / (tanH * aspect)) * 1.4 + size.y;
+  } else {
+    dist = (r / sinH) * Math.max(1, 1 / aspect) * 1.08;
+  }
+  const to = c.clone().add(dir.multiplyScalar(dist));
+  controls.minDistance = r * 0.3;
+  controls.maxDistance = r * 12;
+  tableFog = new THREE.Fog(state.bg, dist * 2.2, dist * 7);
+  scene.fog = backdrop() === 'table' ? tableFog : null;
+  // 依距離調整近/遠裁切面，保持深度精度，避免桌面與陰影層互相閃爍
+  camera.near = dist / 60;
+  camera.far = dist * 20;
+  camera.updateProjectionMatrix();
+  if (instant) {
+    camera.position.copy(to); controls.target.copy(c); controls.update();
+    tween = null;
+  } else {
+    tween = { t0: performance.now(), from: camera.position.clone(), fromT: controls.target.clone(), to, toT: c };
+  }
+}
+
+/* ---------- 光線 ---------- */
+
+function applyTint() {
+  const T = TINTS[state.tint] || TINTS.neutral;
+  contact.setTint(T.shadow);
+  catcher.material.color.set(T.shadow);
+  invalidate();
+}
+
+function updateLight(sweep = 0) {
+  const L = LIGHTS[state.light];
+  const c = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
+  const r = bounds.isEmpty() ? 2 : bounds.getSize(new THREE.Vector3()).length() / 2;
+  const a = (state.az + sweep) * DEG, e = L.elev * DEG;
+  const dir = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
+  key.position.copy(c).addScaledVector(dir, r * 5);
+  key.target.position.copy(c);
+  key.intensity = L.key;
+  key.angle = L.spread;
+  key.color.set(L.warm ? 0xffe4c0 : 0xffffff);
+  key.shadow.radius = 3 + state.soft * 40; // PCSS 的光源大小（貼圖像素）：越大，遠離接觸處的陰影越散
+  key.shadow.camera.near = r * 1.5;
+  key.shadow.camera.far = r * 12; // far / near = 8：PCSS 著色器以此換算深度（pcssLin），兩者要一起改
+  const hdri = scene.environment === envs.hdri;
+  scene.environmentIntensity = L.env * (hdri ? HDRI_GAIN : 1);
+  scene.environmentRotation.y = (state.az + sweep - (hdri ? HDRI_KEY_AZ : SOFTBOX_AZ)) * DEG;
+}
+
+function setTableTexture() {
+  const T = TABLES[state.tableTex];
+  const m = table.material;
+  if (T.detail) {
+    // 共用紙紋貼圖但另外 clone 一份，才能設定不同的重複次數
+    const tex = getDetail(T.detail).tex.clone();
+    tex.needsUpdate = true;
+    tex.repeat.setScalar((200 * 100) / T.tile);
+    if (m.normalMap) m.normalMap.dispose();
+    m.normalMap = tex;
+    m.normalScale.setScalar(T.scale);
+  } else {
+    if (m.normalMap) m.normalMap.dispose();
+    m.normalMap = null;
+  }
+  // 紙面顆粒（乘在桌面顏色上）與不重複的深淺斑駁
+  if (T.grain) {
+    const tex = grainTexture().clone();
+    tex.needsUpdate = true;
+    tex.repeat.setScalar((200 * 100) / T.grain);
+    if (m.map) m.map.dispose();
+    m.map = tex;
+  } else if (m.map) { m.map.dispose(); m.map = null; }
+  m.userData.mottle.value = T.mottle || 0;
+  m.needsUpdate = true;
+}
+
+// 美術紙的紙面顆粒：逐像素產生、可無縫重複（2048 px ≈ 60 mm，一個像素約 0.03 mm）
+//   極細顆粒＋少量短纖維，平均亮度約 0.95。大面積的深淺斑駁另外在著色器裡算（不會重複）
+let grainCache = null;
+function grainTexture() {
+  if (grainCache) return grainCache;
+  const S = 2048, N = S * S;
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  // 兩種大小的顆粒：白雜訊做 3×3 與 7×7 模糊（約 0.1 mm 與 0.2 mm），疊在一起更不規則
+  const white = new Float32Array(N);
+  for (let i = 0; i < N; i++) white[i] = rnd();
+  const blur = (src, r) => {
+    const tmp = new Float32Array(N), out = new Float32Array(N), n = 2 * r + 1;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      let sum = 0;
+      for (let d = -r; d <= r; d++) sum += src[y * S + ((x + d + S) % S)];
+      tmp[y * S + x] = sum / n;
+    }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      let sum = 0;
+      for (let d = -r; d <= r; d++) sum += tmp[((y + d + S) % S) * S + x];
+      out[y * S + x] = sum / n;
+    }
+    return out;
+  };
+  const fine = blur(white, 1), coarse = blur(white, 3);
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(S, S), d = img.data;
+  for (let i = 0; i < N; i++) {
+    const v = 0.95 + (fine[i] - 0.5) * 0.3 + (coarse[i] - 0.5) * 0.45;
+    const g = Math.max(0, Math.min(255, v * 255));
+    d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = g; d[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  // 短纖維：細小的亮線（0.2–0.6 mm），少量暗線
+  for (let k = 0; k < 2500; k++) {
+    const px = rnd() * S, py = rnd() * S, len = 6 + rnd() * 16, ang = rnd() * Math.PI, light = rnd() < 0.75;
+    ctx.strokeStyle = light ? `rgba(255,255,255,${0.05 + rnd() * 0.1})` : `rgba(0,0,0,${0.04 + rnd() * 0.07})`;
+    ctx.lineWidth = 1 + rnd();
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      ctx.beginPath(); ctx.moveTo(px + ox, py + oy); ctx.lineTo(px + ox + Math.cos(ang) * len, py + oy + Math.sin(ang) * len); ctx.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return (grainCache = t);
+}
+
+function setBackground() {
+  table.material.color.set(state.bg);
+  if (backdrop() !== 'table') return; // 商品照的純白／透明背景不受桌面顏色影響
+  scene.background = new THREE.Color(state.bg);
+  if (scene.fog) scene.fog.color.set(state.bg);
+}
+
+/* ================= 圖稿分組 ================= */
+
+// 同一張展開圖上可能有數個部件（例如 Digipak 外盒與歌本），各自的圖稿與遮罩分開上傳，
+// 再依部件位置貼回展開圖。沒有 layout.groups 的品項只有一組，涵蓋整張展開圖
+function artGroups() {
+  if (!layout.groups) return [{ id: 'main', name: '', pieces: layout.pieces, rect: { x: 0, y: 0, w: layout.W, h: layout.H } }];
+  // groups 的值可以是名稱，或 { name, outOnly }（outOnly：只有正面，例如歌本翻開的跨頁）
+  return Object.entries(layout.groups).map(([id, spec]) => {
+    const pieces = layout.pieces.filter((p) => (p.group || 'main') === id);
+    if (!pieces.length) return null;
+    const x0 = Math.min(...pieces.map((p) => p.x)), y0 = Math.min(...pieces.map((p) => p.y));
+    const x1 = Math.max(...pieces.map((p) => p.x + p.w)), y1 = Math.max(...pieces.map((p) => p.y + p.h));
+    const name = typeof spec === 'string' ? spec : spec.name;
+    return { id, name, outOnly: !!spec.outOnly, pieces, rect: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } };
+  }).filter(Boolean);
+}
+const artKey = (side, gid) => (gid === 'main' ? side : `${side}:${gid}`);
+// 內側展開圖是左右翻轉的，部件位置也跟著翻
+const sideRect = (g, side) => (side === 'out' ? g.rect : { ...g.rect, x: layout.W - g.rect.x - g.rect.w });
+
+// 把部件的圖稿（含出血時連同出血）貼到整張展開圖上
+function placeOnSheet(ctx, img, g, side, w, h) {
+  const r = sideRect(g, side), b = state.bleed ? BLEED : 0;
+  const sx = w / layout.W, sy = h / layout.H;
+  ctx.clearRect((r.x - b) * sx, (r.y - b) * sy, (r.w + 2 * b) * sx, (r.h + 2 * b) * sy);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, (r.x - b) * sx, (r.y - b) * sy, (r.w + 2 * b) * sx, (r.h + 2 * b) * sy);
+}
+
+function blankCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+// 子版面：只含某個部件，座標移到原點（刀模 SVG 分開輸出用）
+function groupLayout(g) {
+  const { x, y, w, h } = g.rect, e = 0.01;
+  return {
+    W: w, H: h,
+    pieces: g.pieces.map((p) => ({ ...p, x: p.x - x, y: p.y - y })),
+    folds: layout.folds
+      .filter((f) => f.x1 >= x - e && f.x1 <= x + w + e && Math.min(f.y1, f.y2) >= y - e && Math.max(f.y1, f.y2) <= y + h + e)
+      .map((f) => ({ x1: f.x1 - x, y1: f.y1 - y, x2: f.x2 - x, y2: f.y2 - y })),
+  };
+}
+
+/* ================= 材質合成 ================= */
+
+let surfaces = { out: null, in: null };
+let lastMasks = { out: [], in: [] };
+let overlayCache = null;
+let previewCache = null;
+
+// 輸出圖片時暫時提高的材質解析度（0 = 用設定值）
+let exportQuality = 0;
+function ppmFor() {
+  const q = exportQuality || state.quality;
+  return Math.min(q / layout.W, q / layout.H, 48);
+}
+
+// 輸出時需要的材質解析度：依取景框換算成輸出像素後，物件上每 mm 佔幾個輸出像素，
+// 讓展開圖貼圖的密度至少和輸出相同。貼圖總像素有上限（合成時每像素約 140 bytes），手機上限較低
+function exportTextureQuality(outH) {
+  const fr = frameRect;
+  if (!fr || bounds.isEmpty()) return state.quality;
+  const c = bounds.getCenter(new THREE.Vector3());
+  const rad = bounds.getSize(new THREE.Vector3()).length() / 2;
+  const d = Math.max(0.05, camera.position.distanceTo(c) - rad * 0.5); // 物件最靠近鏡頭的部分最大
+  const pxPerUnit = (outH / fr.h) * fr.H / (2 * d * Math.tan((camera.fov * DEG) / 2));
+  const ppm = (pxPerUnit / 100) * 1.15; // 場景 1 單位 = 100 mm
+  const maxPx = matchMedia('(pointer: coarse)').matches ? 5e6 : 10e6;
+  const ppmCap = Math.min(48, Math.sqrt(maxPx / (layout.W * layout.H)));
+  const q = Math.min(ppm, ppmCap) * Math.max(layout.W, layout.H);
+  const maxTex = renderer.capabilities.maxTextureSize;
+  return Math.min(maxTex, Math.max(state.quality, Math.ceil(q / 256) * 256));
+}
+
+const rasterCache = { key: '', map: new Map() };
+let imgSeq = 0;
+
+// 材質合成：主執行緒準備圖稿與遮罩（有快取），最重的起伏與貼圖合成交給背景執行緒，
+// 計算期間畫面仍可操作。連續變更時只套用最後一次的結果
+let texWorker = null, texWorkerTried = false;
+let texBusy = false, texAgain = false, texWaiters = [], texSeq = 0;
+const texPending = new Map();
+function textureWorker() {
+  if (!texWorkerTried) {
+    texWorkerTried = true;
+    texWorker = createTextureWorker();
+    if (texWorker) {
+      texWorker.onmessage = (e) => {
+        const cb = texPending.get(e.data.id);
+        texPending.delete(e.data.id);
+        if (!cb) return;
+        if (e.data.error) { console.warn('背景材質計算失敗，改在主執行緒計算', e.data.error); dropWorker(); cb(null, true); }
+        else cb(e.data.r);
+      };
+      // 瀏覽器不允許背景執行緒（例如內容安全政策）時改回主執行緒
+      texWorker.onerror = (e) => { e.preventDefault?.(); console.warn('背景執行緒無法使用，改在主執行緒計算材質'); const cbs = [...texPending.values()]; texPending.clear(); dropWorker(); for (const cb of cbs) cb(null, true); };
+    }
+  }
+  return texWorker;
+}
+function dropWorker() { try { texWorker?.terminate(); } catch { /* 忽略 */ } texWorker = null; }
+
+// 回傳 Promise：這次（或之後合併進來的）設定套用到材質後完成
+function regenTextures({ placeholder = false } = {}) {
+  if (placeholder) applyPlaceholder();
+  return new Promise((resolve, reject) => { texWaiters.push({ resolve, reject }); runTextures(); });
+}
+function runTextures() {
+  if (texBusy) { texAgain = true; return; } // 正在算：算完後直接用最新設定重算，舊結果丟掉
+  texBusy = true; texAgain = false;
+  const finish = (err) => {
+    texBusy = false;
+    if (texAgain && !err) { runTextures(); return; }
+    const ws = texWaiters; texWaiters = [];
+    for (const w of ws) err ? w.reject(err) : w.resolve();
+  };
+  let prep;
+  try { prep = prepareTextures(); } catch (e) { finish(e); return; }
+  const done = (r) => {
+    if (texAgain) { finish(); return; }
+    try {
+      prep.apply(r || composeBoth(prep.job));
+      finish();
+    } catch (e) { finish(e); }
+  };
+  const w = textureWorker();
+  if (!w) { done(null); return; }
+  const id = ++texSeq;
+  texPending.set(id, done);
+  w.postMessage({ id, job: prep.job });
+}
+
+// 版面改變（換品項、改尺寸）時，舊貼圖的座標已經對不上：先換成素色紙，等新貼圖算好
+function applyPlaceholder() {
+  const pap = paper(), lam = lamination();
+  const [r, g, b] = hexToRgb(state.paperColor || pap.color).map((v) => Math.round(v * 255));
+  for (const mat of [mats.out, mats.in]) {
+    const px = (a) => new Uint8Array(a);
+    const d = {
+      w: 1, h: 1,
+      cU: px([r, g, b, 255]),
+      ormU: px([255, Math.round((lam.rough ?? pap.rough) * 255), Math.round((pap.metal || 0) * 255), 255]),
+      nU: px([128, 128, 255, 255]),
+      coatU: px([Math.round((lam.coat ?? pap.coat ?? 0) * 255), Math.round((lam.coatRough ?? 0.12) * 255), 0, 255]),
+      // 保留珠光／鏤空貼圖的有無，材質不必重新編譯
+      iridU: mat.iridescenceMap ? px([0, 0, 0, 255]) : null,
+      alphaU: mat.alphaMap ? px([255, 255, 255, 255]) : null,
+      P: new Uint8ClampedArray([r, g, b, 255]),
+    };
+    applySurface(mat, surfaceFromData(d), { opacity: pap.opacity ?? 1, sheen: lam.sheen || 0, detailTex: getDetail(pap.detail).tex, repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM, detailStrength: pap.detailStrength });
+  }
+  invalidate();
+}
+
+function prepareTextures() {
+  const pap = paper(), lam = lamination();
+  const ppm = ppmFor();
+  const w = Math.max(2, Math.round(layout.W * ppm)), h = Math.max(2, Math.round(layout.H * ppm));
+  const bleed = state.bleed ? { x: BLEED / (layout.W + 2 * BLEED), y: BLEED / (layout.H + 2 * BLEED) } : null;
+
+  // 點陣化結果依「版面 + 解析度 + 出血 + 檔案」快取，只改紙材或加工參數時不必重算
+  const ckey = `${JSON.stringify(layout.pieces)}|${w}x${h}|${state.bleed}`;
+  if (rasterCache.key !== ckey) { rasterCache.key = ckey; rasterCache.map = new Map(); }
+  const cached = (k, fn) => {
+    if (!rasterCache.map.has(k)) rasterCache.map.set(k, fn());
+    return rasterCache.map.get(k);
+  };
+  const imgId = (img) => (img._pid ||= ++imgSeq);
+
+  const artData = {};
+  const groups = artGroups();
+  for (const side of ['out', 'in']) {
+    if (groups.length === 1) {
+      const a = state.art[side];
+      artData[side] = a
+        ? cached(`art${imgId(a.img)}`, () => readPixels(rasterize(a.img, w, h, bleed)))
+        : cached(`sample-art-${side}`, () => readPixels(sampleCanvas(layout, side, 'art', ppm)));
+      continue;
+    }
+    // 多個部件：沒上傳的部件沿用範例圖稿，上傳的部件貼在各自的位置
+    const parts = groups.map((g) => state.art[artKey(side, g.id)]);
+    artData[side] = cached(`artg-${side}-${parts.map((a) => (a ? imgId(a.img) : 's')).join('-')}`, () => {
+      const c = parts.every(Boolean) ? blankCanvas(w, h) : sampleCanvas(layout, side, 'art', ppm);
+      const ctx = c.getContext('2d');
+      groups.forEach((g, i) => { if (parts[i]) placeOnSheet(ctx, parts[i].img, g, side, w, h); });
+      return readPixels(c);
+    });
+  }
+
+  const sampleMask = (side, name) => cached(`sample-${side}-${name}`, () => coverage(readPixels(sampleCanvas(layout, side, name, ppm)), false));
+
+  const bySide = { out: [], in: [] };
+  let cut = null;
+  for (const L of state.layers) {
+    if (!L.visible) continue;
+    let m = null;
+    if (L.src === 'sample') {
+      m = sampleMask(L.side, FINISHES[L.type].sample);
+      if (L.invert) m = m.map((v) => 1 - v);
+    } else if (L.src === 'upload') {
+      const g = groups.length > 1 ? groups.find((x) => x.id === L.group) || groups[0] : null;
+      if (L.img && !g) m = cached(`mask${imgId(L.img)}-${L.invert}`, () => coverage(readPixels(rasterize(L.img, w, h, bleed)), L.invert));
+      else if (L.img) m = cached(`mask${imgId(L.img)}-${L.invert}-${g.id}-${L.side}`, () => {
+        const c = blankCanvas(w, h);
+        placeOnSheet(c.getContext('2d'), L.img, g, L.side, w, h);
+        return coverage(readPixels(c), L.invert);
+      });
+    } else {
+      m = coverageFromArt(artData[L.side], L.src, L.thr, L.invert);
+    }
+    if (!m) continue;
+    if (L.type === 'diecut') {
+      const mo = L.side === 'out' ? m : mirrorX(m, w, h);
+      if (!cut) cut = new Float32Array(w * h);
+      for (let i = 0; i < cut.length; i++) cut[i] = Math.max(cut[i], mo[i]);
+    }
+    bySide[L.side].push({ type: L.type, params: L.params, mask: m, id: L.id });
+  }
+
+  const det = getDetail(pap.detail);
+  const side = (k) => ({ art: artData[k] ? artData[k].data : null, layers: bySide[k].map((L) => ({ type: L.type, params: L.params, mask: L.mask })) });
+  const job = { w, h, ppm, paper: pap, lam, paperRGB: hexToRgb(state.paperColor || pap.color), tint: det.tint, out: side('out'), in: side('in'), cut };
+  return { job, apply: (r) => applyTextures(r, bySide, w, h) };
+}
+
+// 背景（或主執行緒）算好的結果套用到材質
+function applyTextures(r, bySide, w, h) {
+  const pap = paper(), lam = lamination();
+  const det = getDetail(pap.detail);
+  const sOut = surfaceFromData(r.out), sIn = surfaceFromData(r.in);
+  const o = {
+    opacity: pap.opacity ?? 1,
+    sheen: lam.sheen || 0,
+    detailTex: det.tex,
+    repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM,
+    detailStrength: pap.detailStrength,
+  };
+  applySurface(mats.out, sOut, o);
+  applySurface(mats.in, sIn, o);
+  mats.edge.color.set(state.edgeOn ? state.edgeColor : state.paperColor || pap.color);
+  mats.plain.color.set(state.paperColor || pap.color);
+  const pp = mats.paperPlain;
+  pp.color.set(state.paperColor || pap.color);
+  pp.roughness = lam.rough ?? pap.rough;
+  pp.sheen = Math.max(o.sheen, 1e-4); // 同 applySurface：避免換上膜時重新編譯
+  pp.userData.u.detailMap.value = o.detailTex;
+  pp.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);
+  pp.userData.u.detailStrength.value = o.detailStrength * (lam.detailMul ?? 1);
+  pp.needsUpdate = true;
+  mats.edge.transparent = o.opacity < 1;
+  mats.edge.opacity = o.opacity;
+
+  surfaces = { out: sOut, in: sIn, w, h };
+  lastMasks = bySide;
+  overlayCache = null;
+  previewCache = null;
+  if (state.view === 'die') drawDie();
+  invalidate();
+}
+
+let texTimer = 0;
+// 顯示「產生材質中」直到材質套用完成（期間畫面照常可以操作）
+function texturesUI(opts) {
+  $('#busy').hidden = false;
+  return regenTextures(opts)
+    .catch((e) => { console.error(e); alertInline('材質產生失敗：' + e.message); })
+    .finally(() => { if (!texBusy) $('#busy').hidden = true; invalidate(); });
+}
+function scheduleTextures(delay = 40) {
+  clearTimeout(texTimer);
+  $('#busy').hidden = false;
+  texTimer = setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => texturesUI())), delay);
+}
+
+function rebuildLayout(frame) {
+  if (anim.active && !anim.exporting) stopAnim(); // 改版面時先結束動畫，還原開合
+  layout = product().layout(dims());
+  updateSheetInfo();
+  renderUploads(); // 上傳欄位、建議尺寸與遮罩的部件選項都依版面而定
+  if (state.view === 'photo') renderPhotoComps();
+  renderLayers();
+  clearTimeout(texTimer);
+  texturesUI({ placeholder: true });
+  rebuildGeometry(frame, true);
+}
+
+/* ================= 展開圖 ================= */
+
+function toCanvas(imgData) {
+  const c = document.createElement('canvas');
+  c.width = imgData.width; c.height = imgData.height;
+  c.getContext('2d').putImageData(imgData, 0, 0);
+  return c;
+}
+
+function overlayFor(side) {
+  overlayCache ||= {};
+  if (overlayCache[side]) return overlayCache[side];
+  const { w, h } = surfaces;
+  const list = [];
+  for (const L of lastMasks[side]) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const img = new ImageData(w, h);
+    const [r, g, b] = hexToRgb(FINISHES[L.type].tint);
+    for (let i = 0; i < L.mask.length; i++) {
+      const a = L.mask[i];
+      if (a < 0.01) continue;
+      const stripe = ((i % w) + ((i / w) | 0)) % 10 < 4 ? 1 : 0.6;
+      img.data[i * 4] = r * 255; img.data[i * 4 + 1] = g * 255; img.data[i * 4 + 2] = b * 255;
+      img.data[i * 4 + 3] = a * 190 * stripe;
+    }
+    c.getContext('2d').putImageData(img, 0, 0);
+    list.push(c);
+  }
+  return (overlayCache[side] = list);
+}
+
+function drawDie() {
+  if (!surfaces.out) return;
+  previewCache ||= {};
+  const side = state.dieSide;
+  previewCache[side] ||= toCanvas(surfaces[side].preview);
+  const cs = getComputedStyle(document.documentElement);
+  drawDieline($('#die-canvas'), {
+    layout, side,
+    preview: previewCache[side],
+    overlays: overlayFor(side),
+    showArt: state.dieArt, showFinish: state.dieFinish,
+    ink: cs.getPropertyValue('--ink').trim(), muted: cs.getPropertyValue('--muted').trim(), bg: cs.getPropertyValue('--stage').trim(),
+  });
+  // 後加工色塊的圖例：列出目前這一面的每一層加工
+  const legend = $('#die-fin-legend');
+  legend.innerHTML = '';
+  for (const L of lastMasks[side]) {
+    const item = el('span', { class: state.dieFinish ? '' : 'off' }, `<i></i>${layerTitle(L)}`);
+    item.firstChild.style.setProperty('--c', FINISHES[L.type].tint);
+    legend.append(item);
+  }
+}
+
+/* ================= 介面 ================= */
+
+function el(tag, attrs = {}, html = '') {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  if (html) e.innerHTML = html;
+  return e;
+}
+
+function loadImage(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => rej(new Error('無法讀取這個檔案，請使用 PNG 或 JPG。'));
+    img.src = url;
+  });
+}
+
+/* ---------- 1 品項 ---------- */
+
+// 品項分兩層：先選類別（一般印刷／專輯包裝／刀模包裝），只列出該類別的品項；預設為目前品項所屬的類別。
+// 類別頁（album.html 等）固定為該頁的類別，類別膠囊隱藏，改由頁首的類別選單切換頁面
+let productCat = PAGE_CAT?.id || null;
+function renderProducts() {
+  productCat ||= product().group;
+  for (const b of $('#prod-cat').children) b.setAttribute('aria-pressed', String(b.dataset.g === productCat));
+  for (const g of ['print', 'album', 'box']) {
+    const box = $(`#products-${g}`);
+    box.hidden = g !== productCat;
+    box.innerHTML = '';
+    for (const P of PRODUCTS.filter((p) => p.group === g)) {
+      box.append(el('button', { class: 'chip', 'aria-pressed': String(P.id === state.product), onclick: () => selectProduct(P.id) }, `<b>${P.name}</b><small>${P.sub}</small>`));
+    }
+  }
+  // 分隔線下標示目前的品項：切換類別只是瀏覽，下方的尺寸與選項仍屬於這個品項
+  const P = product();
+  const other = P.group !== productCat ? `<em>屬於${getCategory(P.group).name}</em>` : '';
+  $('#cur-product').innerHTML = `<small>目前品項</small><b>${P.name}</b>${other}`;
+  // 刀模包裝：現有盒型歸在「公版刀模」，下方預留自訂刀模（開發中）
+  $('#box-std-label').hidden = $('#custom-die').hidden = productCat !== 'box';
+}
+
+// 類別頁：標題、說明文字與頁首的類別選單（切換到其他類別頁或回主頁）
+function setupPageCategory() {
+  const art = window.__PROOFROOM_ARTIFACT__; // 單頁託管（artifact）沒有其他頁面可連
+  if (art) $('#brand-home').removeAttribute('href');
+  if (!PAGE_CAT) return;
+  document.title = `Proofroom 打樣室・${PAGE_CAT.name}`;
+  $('#prod-cat').hidden = true;
+  $('#product-lead').textContent = '選擇品項，再調整尺寸與結構選項。紙張磅數會影響厚度與折線的圓弧。';
+  if (art) { $('#brand-sub').textContent = PAGE_CAT.name; return; }
+  $('#brand-sub').hidden = true;
+  const menu = $('#cat-menu');
+  menu.hidden = false;
+  $('#cat-cur').textContent = PAGE_CAT.name;
+  $('#cat-pop').innerHTML = CATEGORIES.map((c) => c.id === PAGE_CAT.id
+    ? `<a aria-current="page"><b>${c.name}</b><small>${c.en}</small></a>`
+    : `<a href="${pageHref(c.id)}"><b>${c.name}</b><small>${c.en}</small></a>`).join('') +
+    `<a class="hub" href="${HUB_HREF}"><b>所有類別</b><small>回到主頁</small></a>`;
+  // 點選單外面或按 Esc 時收起
+  document.addEventListener('click', (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus(); } });
+}
+
+function bindProductCat() {
+  for (const b of $('#prod-cat').children) b.addEventListener('click', () => { productCat = b.dataset.g; renderProducts(); });
+}
+
+function selectProduct(id) {
+  if (anim.active) stopAnim();
+  state.product = id;
+  const P = product();
+  state.gsm = P.gsm;
+  state.open = P.open ?? 0;
+  state.disc = P.disc ?? 0;
+  renderProducts();
+  syncProductUI();
+  rebuildLayout(true);
+}
+
+function syncProductUI() {
+  const P = product(), d = dims();
+  for (const f of ['w', 'h', 'd', 's', 'r']) {
+    const lab = $(`.num[data-f="${f}"]`);
+    lab.hidden = !P.fields.includes(f);
+    $(`#dim-${f}`).value = d[f] ?? '';
+  }
+  $('#dims').hidden = P.fields.length === 0;
+  renderOptions();
+  const pre = $('#preset');
+  $('#preset-row').hidden = !P.presets;
+  if (P.presets) {
+    pre.innerHTML = '<option value="">自訂尺寸</option>' + P.presets.map((p, i) => `<option value="${i}">${p[0]}</option>`).join('');
+    const i = P.presets.findIndex((p) => p[1] === d.w && p[2] === d.h && (p[3] === undefined || p[3] === d.d));
+    pre.value = i >= 0 ? String(i) : '';
+  }
+  $('#gsm').value = String(state.gsm);
+  $('#hs-open').hidden = P.open === undefined;
+  $('#hs-disc').hidden = P.disc === undefined;
+  $('#open').value = state.open;
+  $('#disc').value = state.disc;
+  $('#disc-label').textContent = P.id.startsWith('lp') ? '取出唱片' : '取出光碟';
+  const ds = $('#die-side');
+  const names = sideNames();
+  ds.children[0].textContent = names[0];
+  ds.children[1].textContent = names[1];
+}
+
+function updateSheetInfo() {
+  const { W, H } = layout;
+  const px = (mm) => Math.round(((mm + 2 * BLEED) / 25.4) * 300);
+  const groups = artGroups();
+  let html = groups.length === 1
+    ? `展開 ${fmt(W)} × ${fmt(H)} mm<br>含出血 ${fmt(W + 2 * BLEED)} × ${fmt(H + 2 * BLEED)} mm・300 dpi = ${px(W)} × ${px(H)} px`
+    : groups.map((g) => `${g.name}展開 ${fmt(g.rect.w)} × ${fmt(g.rect.h)} mm（含出血 ${fmt(g.rect.w + 2 * BLEED)} × ${fmt(g.rect.h + 2 * BLEED)}）`).join('<br>');
+  html += `<br>紙厚約 ${thickness().toFixed(2)} mm`;
+  if (state.product === 'digipak') {
+    const need = digipakNeeds(dims());
+    if (dims().s < need) html += `<br><span class="warn">托盤加歌本合起來約需書背 ${need} mm，目前 ${dims().s} mm 會闔不起來</span>`;
+  }
+  $('#sheet-info').innerHTML = html;
+}
+
+// 品項專屬選項（托盤、歌本等）
+let optTimer = 0;
+function renderOptions() {
+  const box = $('#pkg-opts');
+  box.innerHTML = '';
+  const P = product(), d = dims();
+  box.hidden = !P.options;
+  if (!P.options) return;
+  const apply = (o) => {
+    // reframe：換擺放方式（平放／站立）時外形差很多，重新取景
+    if (o.geometryOnly) { updateSheetInfo(); rebuildGeometry(o.reframe ? keepView() : false, true); if (P.options.some((x) => x.when)) renderOptions(); return; }
+    renderOptions();
+    rebuildLayout(false);
+  };
+  let group = null;
+  for (const o of P.options) {
+    if (o.when && !o.when(d)) continue;
+    // 選項很多時分組（例如 Digipak 的托盤／書背／歌本），每組前加一個小標
+    if (o.group && o.group !== group) { group = o.group; box.append(el('div', { class: 'grp-label' }, group)); }
+    const id = `opt-${o.key}`;
+    let ctl;
+    if (o.color) {
+      ctl = el('input', { id, type: 'color' });
+      ctl.value = d[o.key];
+      ctl.addEventListener('input', () => { d[o.key] = ctl.value; rebuildGeometry(false, true); });
+    } else if (o.choices) {
+      // choices 可以是函式（依其他選項產生，例如依歌本頁數列出可翻開的位置）
+      const list = typeof o.choices === 'function' ? o.choices(d) : o.choices;
+      if (!list.some(([v]) => String(v) === String(d[o.key]))) d[o.key] = o.fallback ? o.fallback(d) : list[0][0];
+      ctl = el('select', { id, onchange: (e) => { d[o.key] = o.number ? +e.target.value : e.target.value; apply(o); } });
+      ctl.innerHTML = list.map(([v, n]) => `<option value="${v}" ${String(v) === String(d[o.key]) ? 'selected' : ''}>${n}</option>`).join('');
+    } else {
+      ctl = el('label', { class: 'num' });
+      const input = el('input', { id, type: 'number', min: o.num[0], max: o.num[1], step: 0.5 });
+      input.value = d[o.key];
+      input.addEventListener('input', () => {
+        const v = parseFloat(input.value);
+        if (!Number.isFinite(v)) return;
+        d[o.key] = clamp(v, o.num[0], o.num[1]);
+        clearTimeout(optTimer);
+        optTimer = setTimeout(() => rebuildLayout(false), 400);
+      });
+      ctl.append(el('span', {}, ''), input, el('em', {}, 'mm'));
+    }
+    const r = el('div', { class: 'row' });
+    r.append(el('label', { for: id }, o.label), ctl);
+    box.append(r);
+  }
+}
+const fmt = (v) => (Math.round(v * 10) / 10).toString();
+
+// 改尺寸、換常用尺寸或擺放時重新取景，但沿用目前的視角（換品項才回到俯視）。
+// 站立的物件從正上方只看得到盒口，這時改用斜 45°
+function keepView() {
+  const v = state.lastView || 'top';
+  return v === 'top' && product().upright?.(dims()) ? 'three' : v;
+}
+
+let dimTimer = 0;
+function bindDims() {
+  for (const f of ['w', 'h', 'd', 's', 'r']) {
+    $(`#dim-${f}`).addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      if (!Number.isFinite(v)) return;
+      const lim = { w: [20, 1200], h: [20, 1200], d: [5, 600], s: [0, 30], r: [0, 40] }[f];
+      dims()[f] = clamp(v, lim[0], lim[1]);
+      clearTimeout(dimTimer);
+      dimTimer = setTimeout(() => { syncPresetOnly(); rebuildLayout(keepView()); }, 350);
+    });
+  }
+  $('#preset').addEventListener('change', (e) => {
+    const P = product();
+    if (e.target.value === '') return;
+    const p = P.presets[+e.target.value];
+    Object.assign(dims(), { w: p[1], h: p[2] }, p[3] !== undefined ? { d: p[3] } : {});
+    syncProductUI();
+    rebuildLayout(keepView());
+  });
+  $('#gsm').innerHTML = GSM_OPTIONS.map((g) => `<option value="${g}">${g} g/m²</option>`).join('');
+  $('#gsm').addEventListener('change', (e) => {
+    state.gsm = +e.target.value;
+    updateSheetInfo();
+    rebuildGeometry(false);
+  });
+}
+function syncPresetOnly() {
+  const P = product(), d = dims();
+  if (!P.presets) return;
+  const i = P.presets.findIndex((p) => p[1] === d.w && p[2] === d.h && (p[3] === undefined || p[3] === d.d));
+  $('#preset').value = i >= 0 ? String(i) : '';
+}
+
+/* ---------- 2 紙材 ---------- */
+
+function renderPapers() {
+  const box = $('#papers');
+  box.innerHTML = '';
+  for (const p of PAPERS) {
+    const sw = p.id === 'pearl' ? `linear-gradient(135deg, #f4f1f7, #dfe6ee 45%, #f7eff0)`
+      : p.id === 'tracing' ? `repeating-linear-gradient(45deg, #fff 0 4px, #e3e8ea 4px 8px)` : p.color;
+    box.append(el('button', { class: 'paper', 'aria-pressed': String(p.id === state.paper), onclick: () => {
+      state.paper = p.id;
+      state.paperColor = null;
+      $('#paper-color').value = p.color;
+      renderPapers();
+      updateSheetInfo();
+      scheduleTextures();
+      rebuildGeometry(false);
+    } }, `<i class="sw" style="background:${sw}"></i><span><b>${p.name}</b><small>${p.note}</small></span>`));
+  }
+}
+
+function bindPaper() {
+  $('#paper-color').value = paper().color;
+  $('#paper-color').addEventListener('input', (e) => { state.paperColor = e.target.value; scheduleTextures(120); });
+  $('#paper-color-reset').addEventListener('click', () => { state.paperColor = null; $('#paper-color').value = paper().color; scheduleTextures(); });
+  $('#lam').innerHTML = LAMINATIONS.map((l) => `<option value="${l.id}">${l.name}</option>`).join('');
+  $('#lam').value = state.lam;
+  $('#lam').addEventListener('change', (e) => { state.lam = e.target.value; scheduleTextures(); });
+  $('#edge-on').addEventListener('change', (e) => { state.edgeOn = e.target.checked; mats.edge.color.set(state.edgeOn ? state.edgeColor : state.paperColor || paper().color); });
+  $('#edge-color').addEventListener('input', (e) => {
+    state.edgeColor = e.target.value;
+    if (state.edgeOn) mats.edge.color.set(state.edgeColor);
+  });
+}
+
+/* ---------- 3 圖稿 ---------- */
+
+function aspectWarning(img, forDisc, g = artGroups()[0]) {
+  if (!img) return '';
+  const r = img.naturalWidth / img.naturalHeight;
+  const { w: gw, h: gh } = g.rect;
+  const target = forDisc ? 1 : state.bleed ? (gw + 2 * BLEED) / (gh + 2 * BLEED) : gw / gh;
+  const diff = Math.abs(r / target - 1);
+  return diff > 0.02 ? `比例與展開圖相差 ${Math.round(diff * 100)}%，已拉伸對齊` : '';
+}
+
+function renderUploads() {
+  const box = $('#uploads');
+  box.innerHTML = '';
+  const names = sideNames();
+  const groups = artGroups();
+  const slots = [];
+  for (const g of groups) {
+    if (g.outOnly) { slots.push([artKey('out', g.id), `${g.name}圖稿`, g, 'out']); continue; }
+    slots.push([artKey('out', g.id), `${g.name}${names[0]}圖稿`, g, 'out']);
+    slots.push([artKey('in', g.id), `${g.name}${names[1]}圖稿`, g, 'in']);
+  }
+  if (product().discLabel) slots.push(['disc', product().discLabel, null, 'disc']);
+  for (const [slot, title, g, side] of slots) {
+    const a = state.art[slot];
+    const warn = a ? aspectWarning(a.img, slot === 'disc', g || undefined) : '';
+    const row = el('div', { class: 'up' });
+    const thumb = el('div', { class: 'thumb' });
+    if (a) thumb.style.backgroundImage = `url(${a.img.src})`;
+    const info = el('div', { class: 't' }, `<b>${title}</b><small class="${warn ? 'warn' : ''}">${a ? warn || a.name : '使用範例圖稿'}</small>`);
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': `上傳${title}` });
+    input.addEventListener('change', () => input.files[0] && setArt(slot, input.files[0]));
+    const btns = el('div', { class: 'b' });
+    const up = el('span', { class: 'btn ghost sm filebtn' }, '上傳');
+    up.append(input);
+    btns.append(up);
+    if (a) btns.append(el('button', { class: 'btn ghost sm', onclick: () => { state.art[slot] = null; afterArt(slot); } }, '清除'));
+    row.append(thumb, info, btns, el('div', { class: 'spec' }, uploadSpec(g, side)));
+    row.addEventListener('dragover', (e) => { e.preventDefault(); row.classList.add('drag'); });
+    row.addEventListener('dragleave', () => row.classList.remove('drag'));
+    row.addEventListener('drop', (e) => {
+      e.preventDefault(); row.classList.remove('drag');
+      const f = e.dataTransfer.files[0];
+      if (f) setArt(slot, f);
+    });
+    box.append(row);
+  }
+  if (bookletOpens(dims())) box.insertBefore(spreadUploads(), product().discLabel ? box.lastElementChild : null);
+  // CD 印刷底：白底滿版或直接印在銀色片基上
+  if (product().discLabel && !state.product.startsWith('lp')) {
+    const sel = el('select', { id: 'disc-base', onchange: (e) => { state.discBase = e.target.value; composeDisc(); renderUploads(); } });
+    sel.innerHTML = [['silver', '銀底（透明處露出金屬銀）'], ['white', '白底滿版']].map(([v, n]) => `<option value="${v}" ${v === state.discBase ? 'selected' : ''}>${n}</option>`).join('');
+    const r = el('div', { class: 'row' });
+    r.append(el('label', { for: 'disc-base' }, '光碟印刷底'), sel);
+    box.append(r);
+    if (state.discBase === 'silver') box.append(el('p', { class: 'hint' }, '銀底時請上傳去背的 PNG，透明（未印刷）的地方會呈現光碟的金屬銀。'));
+  }
+}
+
+// 可翻頁歌本的內頁：每個跨頁一張圖（第 2i 與 2i+1 頁），可一次選多張依檔名排序
+function spreadUploads() {
+  const d = dims(), L = bookletLeaves(d.pages), n = L - 1;
+  const wrap = el('div', { class: 'spreads' });
+  const head = el('div', { class: 'spreads-head' }, `<b>歌本內頁（${n} 個跨頁）</b>`);
+  const multi = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, 'aria-label': '一次上傳多個跨頁' });
+  multi.addEventListener('change', async () => { // 依檔名順序放進第 1、2、3… 個跨頁
+    const files = [...multi.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    for (let k = 0; k < files.length && k < n; k++) {
+      try { state.art.spreads[k + 1] = { img: await loadImage(files[k]), name: files[k].name }; } catch (e) { alertInline(e.message); }
+    }
+    renderUploads(); rebuildGeometry(false);
+  });
+  const mb = el('span', { class: 'btn ghost sm filebtn' }, '一次上傳多張');
+  mb.append(multi);
+  head.append(mb);
+  const b = state.bleed ? BLEED : 0;
+  wrap.append(head, el('div', { class: 'spec' }, `每張 ${fmt(2 * d.bw + 2 * b)} × ${fmt(d.bh + 2 * b)} mm${b ? '（含出血）' : ''} · ${px300(2 * d.bw + 2 * b)} × ${px300(d.bh + 2 * b)} px<br>多張時依檔名順序對應第 1、2、3… 個跨頁；第 1 個的${d.bkBind === 'right' ? '右' : '左'}頁是封面內頁`));
+  const setSpread = async (i, file) => {
+    try { state.art.spreads[i] = { img: await loadImage(file), name: file.name }; } catch (e) { alertInline(e.message); return; }
+    dims().bkAt = i; renderOptions(); // 攤開時改為顯示剛上傳的那一頁
+    renderUploads(); rebuildGeometry(false);
+  };
+  for (let i = 1; i <= n; i++) {
+    const a = state.art.spreads[i];
+    const row = el('div', { class: 'up mini' });
+    const thumb = el('div', { class: 'thumb' });
+    if (a) thumb.style.backgroundImage = `url(${a.img.src})`;
+    const tag = i === 1 ? '・含封面內頁' : i === n ? '・含封底內頁' : '';
+    row.append(thumb, el('div', { class: 't' }, `<b>跨頁 ${i}</b><small>第 ${2 * i}–${2 * i + 1} 頁${tag}・${a ? a.name : '範例'}</small>`));
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': `上傳跨頁 ${i}` });
+    input.addEventListener('change', () => input.files[0] && setSpread(i, input.files[0]));
+    const btns = el('div', { class: 'b' });
+    const up = el('span', { class: 'btn ghost sm filebtn' }, '上傳');
+    up.append(input);
+    btns.append(up);
+    if (a) btns.append(el('button', { class: 'btn ghost sm', onclick: () => { state.art.spreads[i] = null; renderUploads(); rebuildGeometry(false); } }, '清除'));
+    row.append(btns);
+    row.addEventListener('dragover', (e) => { e.preventDefault(); row.classList.add('drag'); });
+    row.addEventListener('dragleave', () => row.classList.remove('drag'));
+    row.addEventListener('drop', (e) => { e.preventDefault(); row.classList.remove('drag'); if (e.dataTransfer.files[0]) setSpread(i, e.dataTransfer.files[0]); });
+    wrap.append(row);
+  }
+  return wrap;
+}
+
+// 上傳欄位下的建議規格（兩行）：尺寸與 300 dpi 像素；各片由左至右的排列與方向
+const px300 = (mm) => Math.round((mm / 25.4) * 300);
+function uploadSpec(g, side) {
+  if (side === 'disc') {
+    const cd = !product().discMM;
+    const D = product().discMM || 120;
+    const sz = `${D} × ${D} mm 正方形 · ${px300(D)} × ${px300(D)} px`;
+    return cd
+      ? `${sz}<br>印刷範圍 Ø23–116 mm 環形，Ø23 以內透明不印刷`
+      : `${sz}<br>圓標 Ø${D} mm 置中，中心孔不印；A、B 面同一張圖`;
+  }
+  const b = state.bleed ? BLEED : 0;
+  const { w, h } = g.rect;
+  const size = `${fmt(w + 2 * b)} × ${fmt(h + 2 * b)} mm${b ? '（含出血）' : '（不含出血）'} · ${px300(w + 2 * b)} × ${px300(h + 2 * b)} px`;
+  // 依列（y）分組，每列由左至右；內側看的時候左右翻轉
+  const pcs = g.pieces.map((p) => ({ ...p, sx: side === 'out' ? p.x : layout.W - p.x - p.w }));
+  const rows = [];
+  for (const p of [...pcs].sort((a, c) => a.y - c.y || a.sx - c.sx)) {
+    const r = rows.find((q) => Math.abs(q.y - p.y) < 2);
+    if (r) r.items.push(p); else rows.push({ y: p.y, items: [p] });
+  }
+  const label = (p) => (side === 'out' ? p.name : p.inName || p.name);
+  const order = rows.map((r) => r.items.sort((a, c) => a.sx - c.sx).map(label).join('｜')).join('；下排 ');
+  // 內側（背面）是從內側看的方向，等於展開圖左右翻轉
+  const flip = side === 'out' ? '' : product().sides ? ' · 翻到背面看（左右翻轉）' : ' · 從內側看（左右翻轉）';
+  return `${size}<br>${pcs.length > 1 ? '左→右：' : ''}${order}${flip}`;
+}
+
+async function setArt(slot, file) {
+  try {
+    const img = await loadImage(file);
+    state.art[slot] = { img, name: file.name };
+    afterArt(slot);
+  } catch (e) {
+    alertInline(e.message);
+  }
+}
+
+function afterArt(slot) {
+  renderUploads();
+  if (slot === 'disc') {
+    const a = state.art.disc;
+    if (a) {
+      const c = mkCanvas(LABEL_PX), ctx = c.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(a.img, 0, 0, LABEL_PX, LABEL_PX);
+      setLabelImage(c);
+    } else setLabelImage(discCanvas('vinyl'));
+    composeDisc();
+    return;
+  }
+  scheduleTextures();
+}
+
+function alertInline(msg) {
+  const b = $('#busy');
+  b.hidden = false;
+  b.lastChild.textContent = msg;
+  b.firstChild.style.display = 'none';
+  setTimeout(() => { b.hidden = true; b.lastChild.textContent = '產生材質中'; b.firstChild.style.display = ''; }, 3200);
+}
+
+/* ---------- 4 後加工 ---------- */
+
+function layerTitle(L) {
+  const f = FINISHES[L.type].name;
+  return L.type === 'foil' ? `${f}・${FOILS[L.params.foil].name}` : f;
+}
+function layerSub(L) {
+  const side = sideNames()[L.side === 'out' ? 0 : 1];
+  const src = L.src === 'upload' ? (L.imgName || '尚未選擇檔案') : SRC_LABEL[L.src];
+  return `${side}・${src}${L.invert ? '・反轉' : ''}`;
+}
+
+function renderLayers() {
+  const box = $('#layers');
+  box.innerHTML = '';
+  if (!state.layers.length) box.append(el('p', { class: 'hint' }, '尚未加入後加工。從下方選擇種類後按「新增後加工」。'));
+  state.layers.forEach((L) => box.append(layerCard(L)));
+}
+
+function layerCard(L) {
+  const card = el('div', { class: 'layer' + (L.visible ? '' : ' off') });
+  const head = el('div', { class: 'lh' });
+  head.style.setProperty('--c', FINISHES[L.type].tint);
+  const ttl = el('button', { class: 'ttl', style: 'border:0;background:none;text-align:left;padding:0', 'aria-expanded': String(L.open), onclick: () => { L.open = !L.open; renderLayers(); } },
+    `<b>${layerTitle(L)}</b><small>${layerSub(L)}</small>`);
+  const ops = el('div', { class: 'ops' });
+  ops.append(
+    el('button', { class: 'icon', 'aria-pressed': String(!L.visible), onclick: () => { L.visible = !L.visible; renderLayers(); scheduleTextures(); } }, L.visible ? '隱藏' : '顯示'),
+    el('button', { class: 'icon', onclick: () => { L.open = !L.open; renderLayers(); } }, L.open ? '收合' : '設定'),
+    el('button', { class: 'icon', onclick: () => { state.layers = state.layers.filter((x) => x !== L); renderLayers(); scheduleTextures(); } }, '移除'),
+  );
+  head.append(el('span', { class: 'bar' }), ttl, ops);
+  card.append(head);
+  if (!L.open) return card;
+
+  const body = el('div', { class: 'lb' });
+  const names = sideNames();
+  const refresh = () => { renderLayers(); scheduleTextures(); };
+
+  // 加工面
+  const seg = el('div', { class: 'seg' });
+  for (const [v, n] of [['out', names[0]], ['in', names[1]]]) {
+    seg.append(el('button', { 'aria-pressed': String(L.side === v), onclick: () => { L.side = v; refresh(); } }, n));
+  }
+  body.append(row('加工面', seg));
+
+  // 範圍來源
+  const src = el('select', { 'aria-label': '範圍來源', onchange: (e) => { L.src = e.target.value; refresh(); } });
+  src.innerHTML = Object.entries(SRC_LABEL).map(([k, v]) => `<option value="${k}" ${k === L.src ? 'selected' : ''}>${v}</option>`).join('');
+  body.append(row('範圍', src));
+
+  if (L.src === 'upload') {
+    // 有多個部件時，遮罩檔要指定套用在哪個部件（尺寸與該部件的圖稿相同）
+    const groups = artGroups();
+    if (groups.length > 1) {
+      const gs = el('select', { 'aria-label': '套用部件', onchange: (e) => { L.group = e.target.value; refresh(); } });
+      gs.innerHTML = groups.map((g) => `<option value="${g.id}" ${g.id === (L.group || groups[0].id) ? 'selected' : ''}>${g.name}</option>`).join('');
+      body.append(row('部件', gs));
+    }
+    const wrap = el('div', { class: 'inline' });
+    const th = el('span', { class: 'mask-thumb' });
+    if (L.img) th.style.backgroundImage = `url(${L.img.src})`;
+    const fb = el('span', { class: 'btn ghost sm filebtn' }, L.img ? '更換檔案' : '選擇檔案');
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': '上傳遮罩' });
+    input.addEventListener('change', async () => {
+      const f = input.files[0];
+      if (!f) return;
+      try { L.img = await loadImage(f); L.imgName = f.name; refresh(); } catch (e) { alertInline(e.message); }
+    });
+    fb.append(input);
+    wrap.append(th, fb);
+    if (L.img) {
+      const gg = artGroups();
+      const warn = aspectWarning(L.img, false, gg.find((g) => g.id === L.group) || gg[0]);
+      if (warn) wrap.append(el('small', { class: 'hint', style: 'color:var(--danger)' }, warn));
+    }
+    body.append(row('遮罩檔', wrap));
+  }
+  if (L.src === 'dark' || L.src === 'light') {
+    body.append(row('門檻', rangeCtl(0.05, 0.95, 0.01, L.thr, (v) => `${Math.round(v * 100)}%`, (v) => { L.thr = v; scheduleTextures(); })));
+  }
+  const inv = el('label', { class: 'check' });
+  const invBox = el('input', { type: 'checkbox', onchange: (e) => { L.invert = e.target.checked; refresh(); } });
+  invBox.checked = L.invert;
+  inv.append(invBox, document.createTextNode(' 黑白反轉'));
+  body.append(row('', inv));
+
+  // 各加工的參數
+  const p = L.params;
+  if (L.type === 'foil') {
+    const s = el('select', { 'aria-label': '箔色', onchange: (e) => { p.foil = e.target.value; refresh(); } });
+    s.innerHTML = Object.entries(FOILS).map(([k, f]) => `<option value="${k}" ${k === p.foil ? 'selected' : ''}>${f.name}</option>`).join('');
+    body.append(row('箔色', s));
+  } else if (L.type === 'spotuv') {
+    body.append(row('厚度', rangeCtl(0, 1, 0.05, p.raised, (v) => (v < 0.05 ? '一般' : v < 0.6 ? '中' : '厚版立體'), (v) => { p.raised = v; scheduleTextures(); })));
+  } else if (L.type === 'glitter') {
+    body.append(row('亮粉密度', rangeCtl(0.1, 1, 0.05, p.density, (v) => `${Math.round(v * 100)}%`, (v) => { p.density = v; scheduleTextures(); })));
+  } else if (L.type === 'emboss' || L.type === 'deboss') {
+    body.append(row('深度', rangeCtl(0.1, 0.8, 0.05, p.depth, (v) => `${v.toFixed(2)} mm`, (v) => { p.depth = v; scheduleTextures(); })));
+    body.append(row('邊緣', rangeCtl(0.2, 1.6, 0.1, p.soft, (v) => `${v.toFixed(1)} mm`, (v) => { p.soft = v; scheduleTextures(); })));
+  } else if (L.type === 'diecut') {
+    body.append(el('p', { class: 'hint' }, '鏤空會切穿紙張，內外兩面同時生效。'));
+  }
+  card.append(body);
+  return card;
+}
+
+function row(label, ctl) {
+  const r = el('div', { class: 'row' });
+  r.append(el('label', {}, label), ctl);
+  return r;
+}
+
+function rangeCtl(min, max, step, value, fmtV, onChange) {
+  const w = el('div', { class: 'rng' });
+  const out = el('output', { class: 'valout' }, fmtV(value));
+  const r = el('input', { type: 'range', min, max, step });
+  r.value = value;
+  r.addEventListener('input', () => { out.textContent = fmtV(+r.value); });
+  r.addEventListener('change', () => onChange(+r.value));
+  w.append(r, out);
+  return w;
+}
+
+function bindLayers() {
+  $('#add-type').innerHTML = Object.entries(FINISHES).map(([k, f]) => `<option value="${k}">${f.name}</option>`).join('');
+  $('#add-layer').addEventListener('click', () => {
+    const type = $('#add-type').value;
+    for (const L of state.layers) L.open = false;
+    state.layers.push(newLayer(type, { open: true, src: state.art.out ? 'upload' : 'sample' }));
+    renderLayers();
+    scheduleTextures();
+  });
+}
+
+/* ---------- 5 場景 ---------- */
+
+// 場景偏好（光線、桌面顏色與材質、陰影柔和度）存在瀏覽器，下次打開沿用
+const SCENE_KEYS = ['light', 'az', 'bg', 'soft', 'fill', 'rim', 'tint', 'tableTex', 'quality', 'focal', 'ao', 'env'];
+// 預設值更新時換一個鍵，讓舊的瀏覽器紀錄不會蓋掉新預設
+const PREFS_KEY = 'proofroom-scene-v3';
+function loadScenePrefs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    for (const k of SCENE_KEYS) if (saved[k] !== undefined) state[k] = saved[k];
+    if (!LIGHTS[state.light]) state.light = 'natural';
+    if (!TABLES[state.tableTex]) state.tableTex = 'paper';
+    if (!TINTS[state.tint]) state.tint = 'neutral';
+  } catch { /* 無法讀取時使用內建預設 */ }
+}
+function saveScenePrefs() {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(Object.fromEntries(SCENE_KEYS.map((k) => [k, state[k]]))));
+  } catch { /* 無法儲存時忽略 */ }
+}
+
+function bindScene() {
+  $('#side').addEventListener('change', (e) => { if (e.target.closest('.sec') === $('#light').closest('.sec')) saveScenePrefs(); });
+  const ls = $('#light');
+  ls.innerHTML = Object.entries(LIGHTS).map(([k, l]) => `<option value="${k}">${l.name}</option>`).join('');
+  ls.value = state.light;
+  ls.addEventListener('change', () => {
+    const prev = LIGHTS[state.light];
+    state.light = ls.value;
+    const L = LIGHTS[state.light];
+    if (L.bg) state.bg = L.bg;
+    else if (prev.bg && state.bg === prev.bg) state.bg = '#333333';
+    $('#bg').value = state.bg;
+    setBackground();
+    updateLight();
+  });
+  $('#az').value = state.az;
+  $('#az').addEventListener('input', (e) => { state.az = +e.target.value; updateLight(); });
+  $('#bg').value = state.bg;
+  $('#bg').addEventListener('input', (e) => { state.bg = e.target.value; setBackground(); });
+  const tt = $('#table-tex');
+  tt.innerHTML = Object.entries(TABLES).map(([k, t]) => `<option value="${k}">${t.name}</option>`).join('');
+  tt.value = state.tableTex;
+  tt.addEventListener('change', () => {
+    state.tableTex = tt.value;
+    setTableTexture();
+  });
+  setTableTexture();
+  const fs = $('#focal');
+  fs.value = String(state.focal);
+  camera.fov = fovFor(state.focal); camera.updateProjectionMatrix();
+  fs.addEventListener('change', () => {
+    state.focal = +fs.value;
+    camera.fov = fovFor(state.focal);
+    camera.updateProjectionMatrix();
+    setView('three', true);
+    saveScenePrefs();
+  });
+  const ev = $('#env');
+  ev.value = state.env;
+  ev.addEventListener('change', () => { state.env = ev.value; applyEnv(); });
+  $('#ao').value = state.ao;
+  $('#ao').addEventListener('input', (e) => { state.ao = +e.target.value; });
+  $('#soft').value = state.soft;
+  $('#soft').addEventListener('input', (e) => { state.soft = +e.target.value; updateLight(); });
+  $('#soft').addEventListener('change', () => updateContactShadow());
+  for (const k of ['fill', 'rim']) {
+    $('#' + k).value = state[k];
+    $('#' + k).addEventListener('input', (e) => { state[k] = +e.target.value; invalidate(); });
+  }
+  const tn = $('#tint');
+  tn.innerHTML = Object.entries(TINTS).map(([k, t]) => `<option value="${k}">${t.name}</option>`).join('');
+  tn.value = state.tint;
+  tn.addEventListener('change', () => { state.tint = tn.value; applyTint(); });
+  applyTint();
+  $('#flip').addEventListener('click', () => {
+    state.flip = !state.flip;
+    $('#flip').setAttribute('aria-pressed', String(state.flip));
+    rebuildGeometry(false, true);
+  });
+  $('#quality').value = String(state.quality);
+  $('#quality').addEventListener('change', (e) => { state.quality = +e.target.value; scheduleTextures(); });
+  $('#bleed').addEventListener('change', (e) => { state.bleed = e.target.checked; renderUploads(); scheduleTextures(); });
+
+  $('#open').addEventListener('input', (e) => { state.open = +e.target.value; rebuildGeometry(false); });
+  $('#disc').addEventListener('input', (e) => { state.disc = +e.target.value; rebuildGeometry(false); });
+  $('#bkopen').value = state.bkOpen;
+  $('#bkopen').addEventListener('input', (e) => { state.bkOpen = +e.target.value; rebuildGeometry(false); });
+  $('#bkfan').value = state.bkFan;
+  $('#bkfan').addEventListener('input', (e) => { state.bkFan = +e.target.value; rebuildGeometry(false); });
+  $('#sweep').addEventListener('change', (e) => { state.sweep = e.target.checked; sweepT0 = performance.now(); if (!state.sweep) updateLight(); });
+  for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => {
+    // 動畫進行中：換視角後以新的角度重新取景
+    if (anim.active && !anim.exporting) { const playing = anim.playing; stopAnim(); setView(b.dataset.view, true); startAnim(); if (playing) playAnim(0); return; }
+    setView(b.dataset.view);
+  });
+}
+
+/* ---------- 頂列 ---------- */
+
+function setTab(v) {
+  if (v !== 'photo' && anim.active && !anim.exporting) stopAnim(); // 離開輸出畫面時結束動畫、還原開合
+  const wasPhoto = state.view === 'photo';
+  state.view = v;
+  for (const [id, t] of [['#tab-3d', '3d'], ['#tab-die', 'die']]) $(id).setAttribute('aria-selected', String(v === t));
+  $('#viewdie').hidden = v !== 'die';
+  $('#hud').hidden = v === 'die';
+  $('#stage').classList.toggle('photo', v === 'photo');
+  $('#frame-tag').hidden = $('#photo-frame').hidden = v !== 'photo';
+  if (v === 'die') drawDie();
+  if (wasPhoto !== (v === 'photo')) {
+    // 進出輸出畫面：單品時沿用 3D 預覽的視角（在 3D 預覽擺好的角度直接成為取景），
+    // 多件構圖會重新擺放物件，才需要重新取景
+    if (v === 'photo') renderPhotoComps();
+    applyBackdrop();
+    resize();
+    if (state.photo.comp !== 'single') {
+      rebuildGeometry(false, true);
+      setView(state.lastView || 'top', true);
+    }
+  }
+  // 從上方切回 3D 預覽或展開圖時，側欄回到離開商品照前的步驟
+  if (v !== 'photo' && curStep === 'photo-sec') showStep(lastStep);
+}
+
+/* ---------- 商品照 ---------- */
+
+const backdrop = () => (state.view === 'photo' ? state.photo.bg : 'table');
+function photoSize() {
+  const P = PHOTO_SIZES[state.photo.size];
+  return P.w ? { w: P.w, h: P.h } : { w: state.photo.w, h: state.photo.h };
+}
+
+// 純白：背景為清除色 #ffffff；透明：清除為透明，畫面用棋盤格表示
+function applyBackdrop() {
+  const b = backdrop();
+  table.visible = b === 'table';
+  catcher.visible = b !== 'table';
+  $('#stage').classList.toggle('checker', b === 'transparent');
+  // 純白背景直接當清除色（不經過色調映射）才會是 #ffffff；陰影疊在上面才看得出來（見 renderFrame）
+  if (b === 'white') { scene.background = new THREE.Color(1, 1, 1); scene.fog = null; renderer.setClearAlpha(1); }
+  else if (b === 'transparent') { scene.background = null; scene.fog = null; renderer.setClearAlpha(0); }
+  else { renderer.setClearAlpha(1); scene.fog = tableFog; setBackground(); }
+}
+
+function renderPhotoComps() {
+  const sel = $('#ph-comp');
+  const list = compositionsFor(product(), dims());
+  if (!list.some(([k]) => k === state.photo.comp)) state.photo.comp = 'single';
+  sel.innerHTML = list.map(([k, n]) => `<option value="${k}" ${k === state.photo.comp ? 'selected' : ''}>${n}</option>`).join('');
+  const notes = {
+    spread: '已自動切換為「不附托盤、歌本可翻開、靠近書背」，外盒與歌本攤平。要展示的跨頁在「品項與尺寸」的「攤開頁面」選，各跨頁圖稿在「圖稿」上傳。',
+    openClosed: '左上為闔上、右下為完全打開。',
+    fan: '三件相同的品項，適合展示整套或限定版。',
+  };
+  $('#ph-note').textContent = notes[state.photo.comp] || '';
+  renderVideoAnims();
+}
+
+// 側欄分步驟：左側步驟列一次顯示一個區塊，最後停留的步驟記在瀏覽器（讀寫失敗時從第一步開始）
+const UI_KEY = 'proofroom-ui-v2';
+// 最後一步「輸出圖片」就是商品照模式：進入時切到取景畫面，離開時回到 3D 預覽
+let curStep = 'sec-product', lastStep = 'sec-product';
+function showStep(id) {
+  curStep = id;
+  if (id !== 'photo-sec') lastStep = id;
+  if (id === 'photo-sec' && state.view !== 'photo') setTab('photo');
+  else if (id !== 'photo-sec' && state.view === 'photo') setTab('3d');
+  for (const sec of document.querySelectorAll('.side .sec')) sec.classList.toggle('active', sec.id === id);
+  for (const b of document.querySelectorAll('.rail [data-step]')) b.setAttribute('aria-current', String(b.dataset.step === id));
+  $('#side').scrollTop = 0;
+  if (id !== 'photo-sec') try { localStorage.setItem(UI_KEY, id); } catch { /* 不保存也沒關係 */ }
+}
+function bindSteps() {
+  // 窄螢幕時側欄接在畫面下方：切換步驟後捲回步驟列，並讓目前的步驟出現在步驟列可見範圍
+  const go = (id) => {
+    showStep(id);
+    if (matchMedia('(max-width: 900px)').matches) {
+      $('#rail').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      document.querySelector(`.rail [data-step="${id}"]`).scrollIntoView({ inline: 'center', block: 'nearest' });
+    }
+  };
+  for (const b of document.querySelectorAll('.rail [data-step]')) b.addEventListener('click', () => go(b.dataset.step));
+  let saved = null;
+  try { saved = localStorage.getItem(UI_KEY); } catch { /* 無法讀取 */ }
+  showStep(saved && document.getElementById(saved) ? saved : 'sec-product');
+  // 步驟列上顯示目前的設定摘要；任何設定變動後更新（合併到下一個畫格）
+  let queued = false;
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; updateRail(); }); } };
+  for (const ev of ['change', 'input', 'click', 'drop']) document.addEventListener(ev, later, true);
+  updateRail();
+}
+// 滑桿的白色填滿長度（CSS 變數 --v），值由程式設定時也要跟著更新
+function syncRanges() {
+  for (const r of document.querySelectorAll('input[type="range"]')) r.style.setProperty('--v', `${((r.value - r.min) / (r.max - r.min || 1)) * 100}%`);
+}
+function updateRail() {
+  syncRanges();
+  const d = dims(), P = product();
+  $('#sum-product').textContent = P.name + (d.w && d.h ? `・${fmt(d.w)}×${d.d ? fmt(d.d) + '×' : ''}${fmt(d.h)}` : '');
+  $('#sum-paper').textContent = `${paper().name}・${state.gsm} g`;
+  const ups = ['out', 'in', 'disc'].filter((k) => state.art[k]).length + Object.keys(state.art).filter((k) => k.includes(':') && state.art[k]).length + state.art.spreads.filter(Boolean).length;
+  $('#sum-art').textContent = ups ? `已上傳 ${ups} 個檔案` : '使用範例圖稿';
+  const on = state.layers.filter((L) => L.visible);
+  $('#sum-finish').textContent = on.length ? on.map((L) => (FINISHES[L.type]?.name || L.type).split(/[ （/]/)[0]).join('・') : '無';
+  const comp = $('#ph-comp').selectedOptions[0];
+  $('#sum-photo').textContent = `${PHOTO_SIZES[state.photo.size].name.split('（')[0]}${comp ? `・${comp.textContent.split('（')[0]}` : ''}`;
+  $('#sum-scene').textContent = `${LIGHTS[state.light].name.split('：')[0].split('（')[0]}・${TABLES[state.tableTex].name}`;
+}
+
+function bindPhoto() {
+  const size = $('#ph-size');
+  size.innerHTML = Object.entries(PHOTO_SIZES).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('');
+  size.value = state.photo.size;
+  $('#ph-w').value = state.photo.w; $('#ph-h').value = state.photo.h;
+  // 換輸出尺寸只改變取景框，視角不動
+  const reframe = () => resize();
+  size.addEventListener('change', () => {
+    state.photo.size = size.value;
+    $('#ph-custom').hidden = size.value !== 'custom';
+    if (size.value === 'shop' && state.photo.bg === 'table') { state.photo.bg = 'white'; $('#ph-bg').value = 'white'; applyBackdrop(); }
+    reframe();
+  });
+  for (const id of ['#ph-w', '#ph-h']) $(id).addEventListener('change', () => {
+    state.photo.w = clamp(Math.round(+$('#ph-w').value || 1080), 200, 8000);
+    state.photo.h = clamp(Math.round(+$('#ph-h').value || 1080), 200, 8000);
+    reframe();
+  });
+  // 「歌本攤開」構圖會暫時改掉托盤、歌本與開合設定；換回其他構圖時還原，不影響使用者原本的設定
+  let spreadSaved = null;
+  $('#ph-comp').addEventListener('change', (e) => {
+    stopAnim(); // 動畫的擺放是依構圖固定的，換構圖時先結束
+    state.photo.comp = e.target.value;
+    if (state.photo.comp === 'spread') {
+      // 參考圖的擺法：不附托盤的書型 Digipak，歌本黏在右側內頁、隨外盒攤平
+      const d = dims();
+      spreadSaved ||= { product: state.product, d: { tray: d.tray, booklet: d.booklet, bkView: d.bkView, bkAlign: d.bkAlign }, open: state.open, bkOpen: state.bkOpen };
+      Object.assign(d, { tray: 'none', booklet: 'glued', bkView: 'open', bkAlign: 'spine' });
+      state.open = state.bkOpen = 1; $('#open').value = $('#bkopen').value = 1;
+      renderOptions();
+      rebuildLayout(false);
+    } else if (spreadSaved) {
+      if (spreadSaved.product === state.product) {
+        Object.assign(dims(), spreadSaved.d);
+        state.open = spreadSaved.open; state.bkOpen = spreadSaved.bkOpen;
+        $('#open').value = state.open; $('#bkopen').value = state.bkOpen;
+      }
+      spreadSaved = null;
+      renderOptions();
+      rebuildLayout(false);
+    } else rebuildGeometry(false, true);
+    renderPhotoComps();
+    setView(state.lastView || 'top', true);
+  });
+  $('#ph-bg').value = state.photo.bg;
+  $('#ph-bg').addEventListener('change', (e) => {
+    state.photo.bg = e.target.value;
+    if (state.photo.bg === 'transparent') { state.photo.format = 'png'; $('#ph-format').value = 'png'; }
+    applyBackdrop();
+  });
+  $('#ph-format').value = state.photo.format;
+  $('#ph-format').addEventListener('change', (e) => {
+    state.photo.format = e.target.value;
+    if (state.photo.format === 'jpg' && state.photo.bg === 'transparent') { state.photo.bg = 'white'; $('#ph-bg').value = 'white'; applyBackdrop(); }
+  });
+  $('#ph-batch').addEventListener('change', (e) => { state.photo.batch = e.target.checked; });
+  $('#ph-dl').addEventListener('click', exportPhoto);
+}
+
+// 下載圖片：單張為取景框內的畫面；批次時每個比例重新取景，結束後回到原本的視角
+async function exportPhoto() {
+  if (anim.exporting) return;
+  stopAnim();
+  const btn = $('#ph-dl');
+  btn.disabled = true;
+  const label = btn.textContent;
+  const keep = { size: state.photo.size, pos: camera.position.clone(), target: controls.target.clone() };
+  const fmt = state.photo.format, transparent = state.photo.bg === 'transparent';
+  try {
+    const list = state.photo.batch ? PHOTO_BATCH : [null];
+    // 先把材質解析度提高到輸出需要的密度（批次時取各尺寸中最高的），算好後再輸出，結束後還原
+    let q = state.quality;
+    for (const key of list) {
+      if (key) { state.photo.size = key; resize(); }
+      q = Math.max(q, exportTextureQuality(photoSize().h));
+    }
+    if (state.photo.batch) { state.photo.size = keep.size; resize(); camera.position.copy(keep.pos); controls.target.copy(keep.target); controls.update(); }
+    if (q > state.quality) {
+      btn.textContent = '提高材質解析度中…';
+      $('#busy').hidden = false;
+      exportQuality = q;
+      await regenTextures();
+      $('#busy').hidden = true;
+    }
+    btn.textContent = '輸出中…';
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    for (const key of list) {
+      if (key) { state.photo.size = key; resize(); setView(state.lastView || 'top', true); controls.update(); }
+      const { w, h } = photoSize();
+      exportImage({ width: w, height: h, format: fmt, transparent, name: `proofroom-${state.product}-${key || state.photo.size}-${w}x${h}` });
+      await new Promise((r) => setTimeout(r, 450)); // 連續下載之間稍微間隔，瀏覽器才不會擋掉
+    }
+  } finally {
+    // 批次時每個比例會自動重新取景，結束後回到原本的視角
+    if (state.photo.batch) { state.photo.size = keep.size; resize(); camera.position.copy(keep.pos); controls.target.copy(keep.target); controls.update(); }
+    btn.textContent = label;
+    btn.disabled = false;
+    // 還原平常的材質解析度（高解析度貼圖很佔記憶體，預覽時用不到）
+    if (exportQuality) { exportQuality = 0; texturesUI(); }
+  }
+}
+
+function download(name, url) {
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+function bindTop() {
+  $('#tab-3d').addEventListener('click', () => setTab('3d'));
+  $('#tab-die').addEventListener('click', () => setTab('die'));
+  // 刀模 SVG：有多個部件時可以分開下載（每個部件一張，與上傳圖稿的尺寸相同）
+  const saveSVG = (lay, title, file) => {
+    const url = URL.createObjectURL(new Blob([dielineSVG(lay, title, state.dieSide)], { type: 'image/svg+xml' }));
+    download(file, url);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  const svgPop = $('#svg-pop');
+  $('#btn-svg').addEventListener('click', () => {
+    const groups = artGroups();
+    if (groups.length === 1) { saveSVG(layout, product().name, `dieline-${state.product}-${state.dieSide}.svg`); return; }
+    svgPop.innerHTML = '';
+    for (const g of groups) {
+      svgPop.append(el('button', { class: 'btn ghost', onclick: () => { saveSVG(groupLayout(g), `${product().name} ${g.name}`, `dieline-${state.product}-${g.id}-${state.dieSide}.svg`); svgPop.hidden = true; } }, `${g.name}刀模`));
+    }
+    svgPop.append(el('button', { class: 'btn ghost', onclick: () => { saveSVG(layout, product().name, `dieline-${state.product}-all-${state.dieSide}.svg`); svgPop.hidden = true; } }, '全部（同一張）'));
+    svgPop.hidden = !svgPop.hidden;
+  });
+  document.addEventListener('click', (e) => { if (!svgPop.hidden && !e.target.closest('#svg-pop, #btn-svg')) svgPop.hidden = true; });
+  const ds = $('#die-side');
+  for (const b of ds.children) b.addEventListener('click', () => {
+    state.dieSide = b.dataset.v;
+    for (const x of ds.children) x.setAttribute('aria-pressed', String(x === b));
+    drawDie();
+  });
+  $('#die-art').addEventListener('change', (e) => { state.dieArt = e.target.checked; drawDie(); });
+  $('#die-finish').addEventListener('change', (e) => { state.dieFinish = e.target.checked; drawDie(); });
+}
+
+/* ---------- 環境光遮蔽（縫隙與接觸處的自然暗部） ---------- */
+
+const composer = (() => {
+  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  const c = new EffectComposer(renderer, rt);
+  c.addPass(new RenderPass(scene, camera));
+  const ao = new GTAOPass(scene, camera, 1, 1);
+  // 單位：場景 1 = 100 mm。半徑約 9 mm，剛好涵蓋托盤凹槽、口袋開口、紙張交疊
+  ao.updateGtaoMaterial({ radius: 0.09, distanceExponent: 1.4, thickness: 0.05, scale: 1.2, samples: 16 });
+  ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+  // 透明塑膠、半透明貼片、接觸陰影層不參與遮蔽計算，否則盒內物件會被蓋上一層暗影
+  ao.overrideVisibility = function () {
+    const cache = this._visibilityCache;
+    this.scene.traverse((o) => {
+      cache.set(o, o.visible);
+      if (o.isPoints || o.isLine) o.visible = false;
+      else if (o.isMesh && !Array.isArray(o.material) && (o.material.transparent || o.material.transmission > 0)) o.visible = false;
+    });
+  };
+  c.addPass(ao);
+  c.addPass(new OutputPass());
+  return { c, ao };
+})();
+
+// 任何操作（點選、拖曳滑桿、輸入、拖放檔案）後重畫一段時間；材質與幾何更新後也會各自呼叫 invalidate
+for (const ev of ['input', 'change', 'click', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'drop']) document.addEventListener(ev, () => invalidate(600), true);
+controls.addEventListener('change', () => invalidate());
+
+// fast：轉動鏡頭時略過縫隙陰影。仍走同一條後製流程（只關掉 AO），
+// 若改成直接算圖，每個材質都要再編譯一份著色器，第一次轉動反而會卡
+function renderFrame(direct = false, fast = false) {
+  // 純白／透明背景直接算圖：經過後製（AO + 色調映射）會把白底壓成灰白
+  if (direct || state.ao <= 0 || backdrop() !== 'table') { renderer.render(scene, camera); return; }
+  composer.ao.enabled = !fast;
+  composer.ao.blendIntensity = state.ao;
+  composer.c.render();
+}
+
+function sizeComposer(w, h, pr) {
+  composer.c.setPixelRatio(pr);
+  composer.c.setSize(w, h);
+}
+
+/* ---------- 下載圖片 ---------- */
+
+// 輸出取景框內的畫面，尺寸為 width × height px
+function exportImage({ width: targetW, height: targetH, format, transparent, name }) {
+  const size = renderer.getSize(new THREE.Vector2());
+  const pr = renderer.getPixelRatio();
+  const bg = scene.background, fog = scene.fog;
+  // 只算取景框內：用 view offset 從目前的畫面裁出框的範圍
+  const fr = frameRect;
+  if (fr) { camera.setViewOffset(fr.W, fr.H, fr.x, fr.y, fr.w, fr.h); camera.updateProjectionMatrix(); }
+  if (transparent) { scene.background = null; scene.fog = null; table.visible = false; renderer.setClearAlpha(0); }
+  // 超取樣：以最多 2 倍的尺寸算圖再縮小，細字、燙金邊緣與紙紋更銳利、不鋸齒。
+  // 總像素有上限（後製緩衝區很吃顯示記憶體），大尺寸輸出時倍率會自動降低
+  const maxPx = matchMedia('(pointer: coarse)').matches ? 6e6 : 14e6;
+  const maxDim = Math.min(renderer.capabilities.maxTextureSize, 8192);
+  const ss = Math.max(1, Math.min(2, Math.sqrt(maxPx / (targetW * targetH)), maxDim / targetW, maxDim / targetH));
+  const rw = Math.round(targetW * ss), rh = Math.round(targetH * ss);
+  renderer.setPixelRatio(1);
+  renderer.setSize(rw, rh, false);
+  sizeComposer(rw, rh, 1);
+  renderFrame(transparent); // 透明背景直接算圖，保留透明度
+  const c = document.createElement('canvas');
+  c.width = targetW; c.height = targetH;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  // JPG 沒有透明：先鋪桌面色再轉檔
+  if (format === 'jpg') { x.fillStyle = backdrop() === 'table' ? state.bg : '#ffffff'; x.fillRect(0, 0, targetW, targetH); }
+  x.drawImage(renderer.domElement, 0, 0, rw, rh, 0, 0, targetW, targetH);
+  const url = format === 'jpg' ? c.toDataURL('image/jpeg', 0.95) : c.toDataURL('image/png');
+  scene.background = bg; scene.fog = fog;
+  applyBackdrop();
+  renderer.setPixelRatio(pr);
+  renderer.setSize(size.x, size.y, false);
+  sizeComposer(size.x, size.y, pr);
+  if (fr) { camera.clearViewOffset(); camera.updateProjectionMatrix(); }
+  renderFrame();
+  download(`${name}${transparent ? '-transparent' : ''}.${format}`, url);
+}
+
+/* ================= 動畫與影片 ================= */
+
+// 動畫 = 「時間 → 各項狀態」：開合、取出唱片／光碟、歌本翻頁、從托盤取出光碟、整件旋轉、翻面、光源掃動。
+// 預覽時即時套用；輸出影片時逐格算圖，交給瀏覽器內建的影片編碼器（WebCodecs）壓成 MP4，不會掉格。
+// 播放或輸出結束後還原原本的開合、視角與取景。
+const anim = {
+  active: null, // 目前的動畫（時間軸、長度、開始前的狀態）
+  playing: false, t0: 0,
+  exporting: false, cancel: false,
+  applying: false, // 套用動畫狀態時重建模型，接觸陰影等姿勢套用後再更新
+  discLift: 0, sweep: 0, bounds: null, pivot: null, poseKey: '',
+};
+const MP4_MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
+const easeIO = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+
+// 依序執行的步驟 → 時間軸。步驟：{ set: { 參數: 目標值 }, dur: 秒, hold: 之後停留秒數, linear: 等速 }
+function timeline(base, steps) {
+  const segs = [];
+  let t = 0;
+  const cur = { ...base };
+  for (const st of steps) {
+    if (st.set) {
+      segs.push({ t0: t, t1: t + st.dur, from: { ...cur }, to: { ...cur, ...st.set }, linear: st.linear });
+      Object.assign(cur, st.set);
+      t += st.dur;
+    }
+    t += st.hold || 0;
+  }
+  return {
+    dur: t,
+    at(time) {
+      const v = { ...base };
+      for (const g of segs) {
+        if (time >= g.t1) { Object.assign(v, g.to); continue; }
+        if (time > g.t0) {
+          const k = (time - g.t0) / (g.t1 - g.t0), e = g.linear ? k : easeIO(k);
+          for (const key in g.to) v[key] = g.from[key] + (g.to[key] - g.from[key]) * e;
+        }
+        break;
+      }
+      return v;
+    },
+  };
+}
+
+// 這個品項能做哪些動作
+function animCaps() {
+  const P = product(), d = dims();
+  return {
+    open: P.open !== undefined,
+    disc: P.disc !== undefined,
+    lift: P.id === 'digipak' && d.tray !== 'none', // 從托盤取出光碟
+    booklet: P.id === 'digipak' && bookletOpens(d),
+    flip: !P.upright?.(d), // 站立的紙盒翻面會倒過來，改用轉台
+  };
+}
+const ANIMS = {
+  show: { name: '完整展示（依序打開、取出）', ok: (c) => c.open || c.disc || c.lift },
+  open: { name: '打開與闔上', ok: (c) => c.open },
+  takeout: { name: '取出光碟／唱片', ok: (c) => c.disc || c.lift },
+  turn: { name: '360° 轉台', ok: () => true },
+  flip: { name: '翻面（正面 → 背面）', ok: (c) => c.flip },
+  sweep: { name: '燙金掃光（光源左右掃過）', ok: () => true },
+};
+// 打開到多少比較好看（未列出 = 完全打開）
+const ANIM_OPEN = { fold: 0.8, jewel: 0.72 };
+const ANIM_DISC = 1; // 唱片／光碟抽出的位置（滑桿最右：抽出大半、露出圓標）
+
+function buildAnim(id) {
+  const c = animCaps(), P = product();
+  const openTo = c.lift ? 1 : ANIM_OPEN[P.id] ?? 1; // 取出托盤上的光碟前要先完全攤平
+  const base = { open: state.open, disc: state.disc, bkOpen: state.bkOpen, lift: 0, turn: 0, flip: 0, sweep: 0 };
+  const closed = { ...base, open: c.open ? 0 : base.open, disc: 0, bkOpen: c.booklet ? 0 : base.bkOpen };
+  switch (id) {
+    case 'show': {
+      const steps = [{ hold: 0.6 }];
+      if (c.open) steps.push({ set: { open: openTo }, dur: 2.0, hold: 0.4 });
+      if (c.disc) steps.push({ set: { disc: ANIM_DISC }, dur: 2.4, hold: 0.4 });
+      if (c.lift) steps.push({ set: { lift: 1 }, dur: 2.6, hold: 0.4 });
+      if (c.booklet) steps.push({ set: { bkOpen: 1 }, dur: 2.4, hold: 0.4 });
+      steps.push({ hold: 1.2 });
+      return timeline(closed, steps);
+    }
+    case 'open': {
+      // 可翻開的歌本：外盒打開時歌本保持闔上，外盒完全攤平後歌本才翻開（倒回時先闔上歌本再闔上外盒）
+      if (c.booklet) {
+        return timeline({ ...base, open: 0, bkOpen: 0 }, [
+          { hold: 0.6 },
+          { set: { open: 1 }, dur: 2.2, hold: 0.4 },
+          { set: { bkOpen: 1 }, dur: 2.4, hold: 1.4 },
+        ]);
+      }
+      return timeline({ ...base, open: 0 }, [{ hold: 0.6 }, { set: { open: openTo }, dur: 2.2, hold: 1.4 }]);
+    }
+    case 'takeout': {
+      // 取出光碟時歌本保持闔上，才不會蓋住托盤
+      const st = { ...base, disc: 0, lift: 0, bkOpen: c.booklet ? 0 : base.bkOpen };
+      const steps = [{ hold: 0.6 }];
+      if (c.lift) {
+        if (st.open < 1) steps.push({ set: { open: 1 }, dur: 1.8, hold: 0.3 });
+        steps.push({ set: { lift: 1 }, dur: 2.6, hold: 1.4 });
+      } else steps.push({ set: { disc: ANIM_DISC }, dur: 2.6, hold: 1.4 });
+      return timeline(st, steps);
+    }
+    case 'turn':
+      return { ...timeline(base, [{ set: { turn: 360 }, dur: 9, linear: true }]), loops: true };
+    case 'flip':
+      return timeline(base, [{ hold: 0.8 }, { set: { flip: 1 }, dur: 1.8, hold: 1.4 }]);
+    case 'sweep':
+      return { ...timeline(base, [{ hold: 0.3 }, { set: { sweep: -55 }, dur: 1.5 }, { set: { sweep: 55 }, dur: 3 }, { set: { sweep: 0 }, dur: 1.5, hold: 0.3 }]), loops: true };
+  }
+  return timeline(base, [{ hold: 2 }]);
+}
+
+// 加上速度與「首尾相接」：做完再倒回（轉台、掃光本身就首尾相接）
+function makeSession() {
+  const v = state.video;
+  const tl = buildAnim(v.anim);
+  const mirror = v.loop && !tl.loops;
+  const span = (tl.dur * (mirror ? 2 : 1)) / v.speed;
+  return {
+    dur: span,
+    loop: v.loop || tl.loops,
+    at(sec) {
+      let t = Math.min(Math.max(sec, 0), span) * v.speed;
+      if (mirror && t > tl.dur) t = 2 * tl.dur - t;
+      return tl.at(t);
+    },
+  };
+}
+
+// 把動畫狀態套到場景：需要時重建模型，再套上整件的旋轉／翻面姿勢與光源掃動
+function applyAnim(p, { contact = true } = {}) {
+  let rebuild = !productObj;
+  for (const k of ['open', 'disc', 'bkOpen']) if (Math.abs(state[k] - p[k]) > 1e-4) { state[k] = p[k]; rebuild = true; }
+  if (Math.abs(anim.discLift - p.lift) > 1e-4) { anim.discLift = p.lift; rebuild = true; }
+  if (rebuild) { anim.applying = true; rebuildGeometry(false); anim.applying = false; }
+  const key = `${p.turn.toFixed(3)},${p.flip.toFixed(4)}`;
+  applyPose(p.turn, p.flip);
+  if (contact && (rebuild || key !== anim.poseKey)) updateContactShadow();
+  anim.poseKey = key;
+  if (anim.sweep !== p.sweep || rebuild) { anim.sweep = p.sweep; updateLight(p.sweep); }
+  invalidate();
+}
+
+// 翻到背面後放穩要再轉的角度（繞世界 z 軸，逆時針為正）；同一個物件只算一次
+const flipRests = new WeakMap();
+function flipRestAngle(root) {
+  if (flipRests.has(root)) return flipRests.get(root);
+  const q0 = root.quaternion.clone();
+  root.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI));
+  const { pts, com } = supportPoints(root, (v) => [v.x, v.y]);
+  root.quaternion.copy(q0);
+  root.updateMatrixWorld(true);
+  const a = restAngle(pts, com);
+  flipRests.set(root, a);
+  return a;
+}
+
+// 整件的姿勢：turn = 繞垂直軸旋轉（度，轉台）；flip = 0 → 1 翻到背面（和「翻面」同一軸，翻的時候抬高避免穿過桌面）
+function applyPose(turn, flip) {
+  const root = productObj;
+  if (!root) return;
+  root.position.copy(offset);
+  root.quaternion.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+  if (!turn && !flip) return;
+  const pos = root.position, q = root.quaternion;
+  if (flip) {
+    const b = boundsOf(root, true);
+    const c = b.getCenter(new THREE.Vector3());
+    // 翻轉途中逐漸轉到翻面後放穩的角度（與「翻面」相同，打開的物件以兩個邊緣撐住），最後一格和靜態的翻面一致
+    const z = new THREE.Vector3(0, 0, 1);
+    const qf = new THREE.Quaternion().setFromAxisAngle(z, -Math.PI * flip)
+      .premultiply(new THREE.Quaternion().setFromAxisAngle(z, flipRestAngle(root) * flip));
+    pos.sub(c).applyQuaternion(qf).add(c);
+    q.premultiply(qf);
+    // 翻轉時最低點保持貼著桌面（不穿過桌面，也不懸空）
+    pos.y += b.min.y - boundsOf(root, true).min.y;
+  }
+  if (turn) {
+    const c = anim.pivot || bounds.getCenter(new THREE.Vector3());
+    const pv = new THREE.Vector3(c.x, 0, c.z);
+    const qt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn * DEG);
+    pos.sub(pv).applyQuaternion(qt).add(pv);
+    q.premultiply(qt);
+  }
+  root.updateMatrixWorld(true);
+}
+
+// 每個網格（自身座標的外框 8 個角）換到世界座標，收集起來檢查取景；比整體外框貼近實際外形
+function collectCorners(root, pts) {
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    const b = o.geometry.boundingBox;
+    for (let i = 0; i < 8; i++) pts.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(o.matrixWorld));
+  });
+}
+
+// 這些點超出取景框多少倍（≤ 1 = 都在框內；取景框以中心縮成 margin 倍）
+function frameOverflow(pts, margin) {
+  camera.updateMatrixWorld();
+  const fr = state.view === 'photo' && frameRect;
+  const fx0 = fr ? (fr.x / fr.W) * 2 - 1 : -1, fx1 = fr ? ((fr.x + fr.w) / fr.W) * 2 - 1 : 1;
+  const fy0 = fr ? 1 - ((fr.y + fr.h) / fr.H) * 2 : -1, fy1 = fr ? 1 - (fr.y / fr.H) * 2 : 1;
+  const cx = (fx0 + fx1) / 2, cy = (fy0 + fy1) / 2, hx = ((fx1 - fx0) / 2) * margin, hy = ((fy1 - fy0) / 2) * margin;
+  const v = new THREE.Vector3();
+  let f = 0;
+  for (const p of pts) {
+    v.copy(p).project(camera);
+    if (v.z > 1) return Infinity;
+    f = Math.max(f, Math.abs(v.x - cx) / hx, Math.abs(v.y - cy) / hy);
+  }
+  return f;
+}
+
+// 維持目前的視角與中心，只沿著視線往後退到所有點都在框內；退不回來（中心偏太多）時回傳 false
+function pullBackToFit(pts, margin) {
+  if (tween) { camera.position.copy(tween.to); controls.target.copy(tween.toT); tween = null; }
+  let f = frameOverflow(pts, margin);
+  if (f <= 1) return true;
+  const target = controls.target.clone();
+  const dir = camera.position.clone().sub(target);
+  let d = dir.length();
+  dir.normalize();
+  for (let it = 0; it < 6 && f > 1.005; it++) {
+    if (!isFinite(f)) d *= 1.6; else d *= f;
+    camera.position.copy(target).addScaledVector(dir, d);
+    f = frameOverflow(pts, margin);
+  }
+  if (f > 1.02) return false;
+  const r = anim.bounds ? anim.bounds.getSize(new THREE.Vector3()).length() / 2 : d / 4;
+  controls.minDistance = r * 0.3;
+  controls.maxDistance = Math.max(r * 12, d * 1.5);
+  camera.near = d / 60;
+  camera.far = d * 20;
+  camera.updateProjectionMatrix();
+  tableFog = new THREE.Fog(state.bg, d * 2.2, d * 7);
+  scene.fog = backdrop() === 'table' ? tableFog : null;
+  controls.update();
+  return true;
+}
+
+// 取景：維持目前的視角方向，求出剛好讓整個範圍（box 的 8 個角）落在取景框內的距離，並把畫面置中。
+// margin：佔取景框的比例
+function fitCamera(box, margin = 0.88) {
+  // 還在進行的視角切換直接跳到終點（以新視角取景），否則它之後會把鏡頭拉回去
+  if (tween) { camera.position.copy(tween.to); controls.target.copy(tween.toT); tween = null; }
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  const fr = state.view === 'photo' && frameRect;
+  const tanV = Math.tan((camera.fov * DEG) / 2) * (fr ? fr.h / fr.H : 1) * margin;
+  const tanH = tanV * (fr ? fr.w / fr.h : camera.aspect);
+  const fwd = dir.clone().negate();
+  const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+  const up = new THREE.Vector3().crossVectors(right, fwd);
+  const corners = [];
+  for (let i = 0; i < 8; i++) corners.push(new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+  const target = box.getCenter(new THREE.Vector3());
+  let d = 1;
+  for (let it = 0; it < 4; it++) {
+    // 需要的距離：每個角在畫面上的水平、垂直位置都不超過取景框
+    d = 0;
+    for (const p of corners) {
+      const r = p.clone().sub(target);
+      const z = r.dot(fwd);
+      d = Math.max(d, Math.abs(r.dot(right)) / tanH - z, Math.abs(r.dot(up)) / tanV - z);
+    }
+    // 依投影後的上下左右範圍把目標點移到中間
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of corners) {
+      const r = p.clone().sub(target);
+      const depth = d + r.dot(fwd);
+      const sx = r.dot(right) / depth, sy = r.dot(up) / depth;
+      x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+    }
+    target.addScaledVector(right, ((x0 + x1) / 2) * d).addScaledVector(up, ((y0 + y1) / 2) * d);
+  }
+  // 縮放範圍也要跟著放寬，否則 OrbitControls 會把距離夾回原本的上限
+  const r = box.getSize(new THREE.Vector3()).length() / 2;
+  controls.minDistance = r * 0.3;
+  controls.maxDistance = Math.max(r * 12, d * 1.5);
+  camera.position.copy(target).addScaledVector(dir, d);
+  controls.target.copy(target);
+  camera.near = d / 60;
+  camera.far = d * 20;
+  camera.updateProjectionMatrix();
+  tableFog = new THREE.Fog(state.bg, d * 2.2, d * 7);
+  scene.fog = backdrop() === 'table' ? tableFog : null;
+  controls.update();
+}
+
+// 鏡頭運動：k = 0 → 1 為整段動畫。首尾相接時回到起點
+function applyCam(k) {
+  const a = anim.active;
+  if (!a?.cam0) return;
+  tween = null;
+  const v = a.cam0.pos.clone().sub(a.cam0.target);
+  const mode = state.video.cam;
+  if (mode === 'orbit') v.applyAxisAngle(new THREE.Vector3(0, 1, 0), (a.loop ? -16 * Math.cos(2 * Math.PI * k) : -16 + 32 * easeIO(k)) * DEG);
+  if (mode === 'push') v.multiplyScalar(1 - 0.14 * (a.loop ? Math.sin(Math.PI * k) : easeIO(k)));
+  camera.position.copy(a.cam0.target).add(v);
+  controls.target.copy(a.cam0.target);
+  camera.lookAt(a.cam0.target);
+}
+
+function startAnim() {
+  stopAnim();
+  const ses = makeSession();
+  const snap = { open: state.open, disc: state.disc, bkOpen: state.bkOpen, pos: camera.position.clone(), target: controls.target.clone() };
+  anim.active = { ...ses, snap };
+  anim.pivot = bounds.getCenter(new THREE.Vector3());
+  anim.poseKey = '';
+  // 多件構圖的擺放：取樣整段動畫的開合、取出、歌本狀態，各件的位置與間距以聯集固定
+  const states = [];
+  for (let i = 0; i <= 8; i++) {
+    const p = ses.at((ses.dur * i) / 8);
+    const st = { open: p.open, disc: p.disc, bkOpen: p.bkOpen, lift: p.lift };
+    if (!states.some((q) => Object.keys(st).every((k) => Math.abs(q[k] - st[k]) < 1e-3))) states.push(st);
+  }
+  anim.layout = { states, ref: { open: snap.open, disc: snap.disc, bkOpen: snap.bkOpen, lift: 0 }, puts: [], measures: {} };
+  // 取景：取樣整段動畫（含抽出的唱片、取出的光碟、旋轉），讓取景框容納所有畫面
+  if (state.video.fit) {
+    const box = new THREE.Box3(), pts = [];
+    const N = 16;
+    for (let i = 0; i <= N; i++) {
+      applyAnim(ses.at((ses.dur * i) / N), { contact: false });
+      box.union(boundsOf(productObj, true));
+      collectCorners(productObj, pts);
+    }
+    anim.bounds = box;
+    bounds.copy(box);
+    // 從目前的取景（和靜態構圖相同）開始：整段動畫都在框內就不動；超出時只沿著視線往後退到剛好放得下。
+    // 推近／環繞時多留一些邊
+    const margin = state.video.cam === 'none' ? 0.9 : 0.78;
+    if (!pullBackToFit(pts, margin)) fitCamera(box, margin);
+  } else anim.bounds = bounds.clone();
+  anim.active.cam0 = { pos: camera.position.clone(), target: controls.target.clone() };
+  anim.poseKey = '';
+  applyAnim(ses.at(0));
+  applyCam(0);
+  syncVideoUI();
+}
+
+function stopAnim() {
+  const a = anim.active;
+  anim.playing = false;
+  if (!a) return;
+  anim.active = null; anim.bounds = null; anim.pivot = null; anim.discLift = 0; anim.sweep = 0; anim.camDirty = false; anim.layout = null;
+  state.open = a.snap.open; state.disc = a.snap.disc; state.bkOpen = a.snap.bkOpen;
+  $('#open').value = state.open; $('#disc').value = state.disc; $('#bkopen').value = state.bkOpen;
+  rebuildGeometry(false);
+  camera.position.copy(a.snap.pos); controls.target.copy(a.snap.target); controls.update();
+  updateLight();
+  invalidate();
+  syncVideoUI();
+}
+
+// 動畫暫停時使用者自己轉動或縮放鏡頭：之後的播放與輸出都以使用者調整後的鏡頭為準
+controls.addEventListener('start', () => {
+  if (!anim.active || anim.exporting) return;
+  anim.playing = false;
+  anim.camDirty = true;
+  syncVideoUI(+$('#vd-time').value);
+});
+function adoptCamera() {
+  if (!anim.camDirty || !anim.active) return;
+  anim.active.cam0 = { pos: camera.position.clone(), target: controls.target.clone() };
+  anim.camDirty = false;
+}
+
+function playAnim(k = 0) {
+  if (!anim.active) startAnim();
+  adoptCamera();
+  anim.playing = true;
+  anim.t0 = performance.now() - (k < 0.999 ? k : 0) * anim.active.dur * 1000;
+  syncVideoUI(k);
+}
+
+function seekAnim(k) {
+  const a = anim.active;
+  if (!a) return;
+  adoptCamera();
+  applyAnim(a.at(k * a.dur));
+  applyCam(k);
+  syncVideoUI(k);
+}
+
+// 預覽：即時播放，播完自動重播
+function stepPreview(now) {
+  const a = anim.active;
+  if (!a) { anim.playing = false; return; }
+  let sec = (now - anim.t0) / 1000;
+  if (sec >= a.dur) { sec %= a.dur; anim.t0 = now - sec * 1000; }
+  applyAnim(a.at(sec));
+  applyCam(sec / a.dur);
+  syncVideoUI(sec / a.dur);
+}
+
+function syncVideoUI(k) {
+  const a = anim.active;
+  $('#vd-play').textContent = anim.playing ? '❚❚ 暫停' : '▶ 播放預覽';
+  $('#vd-stop').disabled = !a || anim.exporting;
+  $('#vd-play').disabled = anim.exporting;
+  if (k === undefined) k = a ? 0 : 0;
+  const dur = a ? a.dur : makeSession().dur;
+  $('#vd-time').value = k;
+  $('#vd-tlabel').textContent = `${(k * dur).toFixed(1)} / ${dur.toFixed(1)} 秒`;
+}
+
+// 構圖不適用的動畫與原因（品項本身做不到的動作另外由 animCaps 排除，不列出）
+function compBlocks(comp, c) {
+  const b = {};
+  const multi = !['single', 'reveal'].includes(comp);
+  if (multi) b.flip = '多件構圖翻面會整組一起翻轉';
+  if (comp === 'pair') {
+    b.show = b.open = b.takeout = '背面那件是翻過來放的，打開或取出會穿過桌面';
+  }
+  if (comp === 'openClosed') {
+    b.show = b.open = '這個構圖已固定兩件的開合';
+    if (c.lift) b.takeout = '從托盤取出光碟需要外盒完全攤平';
+  }
+  if (comp === 'reveal' || comp === 'revealPair') b.show = b.takeout = '這個構圖已固定唱片／光碟抽出的位置';
+  if (comp === 'fan' && c.lift) b.show = b.takeout = '堆疊時從托盤取出的光碟會懸空';
+  return b;
+}
+
+// 列出這個品項可用的動畫；目前構圖不適用的選項停用，並在下方說明原因
+function renderVideoAnims() {
+  const c = animCaps(), blocks = compBlocks(state.photo.comp, c);
+  const list = Object.entries(ANIMS).filter(([, a]) => a.ok(c));
+  const usable = list.filter(([k]) => !blocks[k]);
+  // 使用者最後選的動畫（want）在這個構圖可用時就選回它
+  const want = state.video.want || state.video.anim;
+  state.video.anim = usable.some(([k]) => k === want) ? want : (usable[0] || list[0])[0];
+  $('#vd-anim').innerHTML = list.map(([k, a]) => `<option value="${k}"${blocks[k] ? ' disabled' : ''}>${a.name}${blocks[k] ? '（此構圖不適用）' : ''}</option>`).join('');
+  $('#vd-anim').value = state.video.anim;
+  updateVideoNote();
+  syncVideoUI();
+}
+
+const VIDEO_NOTE = '影片尺寸依上方的輸出尺寸（最長邊 1920 px，選 4K 時 3840 px）；透明背景會改為白底。輸出時逐格算圖，需要的時間約為影片長度的數倍。';
+function updateVideoNote() {
+  if (anim.exporting) return;
+  const c = animCaps(), blocks = compBlocks(state.photo.comp, c);
+  const off = Object.entries(ANIMS).filter(([k, a]) => a.ok(c) && blocks[k]);
+  // 同一個原因的動畫合併成一句
+  const byReason = new Map();
+  for (const [k, a] of off) byReason.set(blocks[k], [...(byReason.get(blocks[k]) || []), a.name.split('（')[0]]);
+  const tips = [...byReason].map(([why, names]) => `${names.join('、')}：${why}，此構圖不提供。`);
+  if (state.photo.comp === 'fan') tips.push('三件堆疊時只有最上面一件會動。');
+  $('#vd-note').textContent = [...tips, VIDEO_NOTE].join('\n');
+}
+
+// 影片尺寸：依輸出圖片的尺寸，最長邊 1920 px（選 4K 時 3840 px），長寬取偶數（H.264 的要求）
+function videoSize() {
+  const { w, h } = photoSize();
+  const maxLong = state.photo.size === 'k4' ? 3840 : 1920;
+  const sc = Math.min(1, maxLong / Math.max(w, h));
+  return { w: Math.max(2, Math.round((w * sc) / 2) * 2), h: Math.max(2, Math.round((h * sc) / 2) * 2) };
+}
+
+// 逐格編碼：WebCodecs VideoEncoder → mp4-muxer 封裝成 MP4（H.264；不支援時試 VP9／AV1）
+async function createEncoder(w, h, fps) {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
+  const big = Math.ceil(w / 16) * Math.ceil(h / 16) > 8192; // 超過 1080p 的畫面要用較高的 H.264 等級
+  const cands = [
+    ...(big ? ['avc1.640033', 'avc1.4d0033'] : ['avc1.640028', 'avc1.4d0028', 'avc1.42001f']).map((c) => ({ codec: c, mux: 'avc' })),
+    { codec: 'vp09.00.40.08', mux: 'vp9' },
+    { codec: 'av01.0.08M.08', mux: 'av1' },
+  ];
+  const bitrate = Math.round(Math.min(40e6, w * h * fps * 0.2));
+  let cfg = null, mux = null;
+  for (const c of cands) {
+    const conf = { codec: c.codec, width: w, height: h, bitrate, framerate: fps, ...(c.mux === 'avc' ? { avc: { format: 'avc' } } : {}) };
+    try { if ((await VideoEncoder.isConfigSupported(conf)).supported) { cfg = conf; mux = c.mux; break; } } catch { /* 試下一個 */ }
+  }
+  if (!cfg) return null;
+  const { Muxer, ArrayBufferTarget } = await import(MP4_MUXER_URL);
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({ target, video: { codec: mux, width: w, height: h, frameRate: fps }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+  let err = null;
+  const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { err = e; } });
+  encoder.configure(cfg);
+  return {
+    codec: mux, ext: 'mp4',
+    async add(canvas, i) {
+      if (err) throw err;
+      const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+      encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
+      frame.close();
+      while (encoder.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 4));
+    },
+    async finish() {
+      await encoder.flush();
+      if (err) throw err;
+      encoder.close();
+      muxer.finalize();
+      return new Blob([target.buffer], { type: 'video/mp4' });
+    },
+    close() { try { if (encoder.state !== 'closed') encoder.close(); } catch { /* 已關閉 */ } },
+  };
+}
+
+// 不支援 WebCodecs 時的備案：即時播放並錄下畫面（MediaRecorder，依瀏覽器輸出 MP4 或 WebM）
+function realtimeRecorder(canvas, fps, w, h) {
+  if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) return null;
+  const mime = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
+  if (!mime) return null;
+  return { mime, ext: mime.startsWith('video/mp4') ? 'mp4' : 'webm', bitrate: Math.round(Math.min(40e6, w * h * fps * 0.2)) };
+}
+
+async function exportVideo() {
+  if (anim.exporting) { anim.cancel = true; return; }
+  const btn = $('#vd-dl'), note = $('#vd-note');
+  const label = btn.textContent;
+  const v = state.video, fps = v.fps;
+  const { w, h } = videoSize();
+  anim.exporting = true; anim.cancel = false;
+  btn.textContent = '取消輸出';
+  syncVideoUI();
+  // 超取樣：以 1.5 倍算圖再縮小（畫面較大時自動降低），細字與燙金邊緣較銳利
+  const ss = matchMedia('(pointer: coarse)').matches ? 1 : Math.max(1, Math.min(1.5, Math.sqrt(6e6 / (w * h))));
+  const rw = Math.round(w * ss), rh = Math.round(h * ss);
+  const size = renderer.getSize(new THREE.Vector2()), pr = renderer.getPixelRatio();
+  const fr = frameRect;
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  const ctx = out.getContext('2d');
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  const transparent = backdrop() === 'transparent';
+  let enc = null, sized = false;
+  // 算出時間點 sec 的畫面，畫到 out（影片不支援透明，透明背景改為白底）
+  const frameAt = (sec) => {
+    const a = anim.active;
+    applyAnim(a.at(sec));
+    applyCam(sec / a.dur);
+    updateLight(anim.sweep); updateGlint(anim.sweep); updateFillRim(anim.sweep);
+    renderFrame();
+    if (transparent) { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); } else ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(renderer.domElement, 0, 0, rw, rh, 0, 0, w, h);
+  };
+  try {
+    // 已經在預覽：沿用目前的取景（包含使用者調整過的鏡頭）；否則重新開始並自動取景
+    if (anim.active) { anim.playing = false; adoptCamera(); } else startAnim();
+    const a = anim.active;
+    const frames = Math.max(1, Math.round(a.dur * fps));
+    // 材質解析度提高到影片需要的密度（和輸出圖片相同）
+    const q = exportTextureQuality(h);
+    if (q > state.quality) {
+      note.textContent = '提高材質解析度中…';
+      exportQuality = q;
+      await regenTextures();
+    }
+    note.textContent = '準備影片編碼器…';
+    enc = await createEncoder(w, h, fps);
+    if (fr) { camera.setViewOffset(fr.W, fr.H, fr.x, fr.y, fr.w, fr.h); camera.updateProjectionMatrix(); }
+    renderer.setPixelRatio(1);
+    renderer.setSize(rw, rh, false);
+    sizeComposer(rw, rh, 1);
+    sized = true;
+    let blob, ext;
+    if (enc) {
+      const t0 = performance.now();
+      for (let i = 0; i < frames; i++) {
+        if (anim.cancel) throw new Error('cancel');
+        frameAt(i / fps);
+        await enc.add(out, i);
+        if (i % 2 === 0) {
+          const pct = Math.round(((i + 1) / frames) * 100);
+          const left = ((performance.now() - t0) / (i + 1)) * (frames - i - 1) / 1000;
+          note.textContent = `輸出影片中… ${pct}%（第 ${i + 1} / ${frames} 格，約剩 ${Math.ceil(left)} 秒）`;
+          syncVideoUI(i / frames);
+          await new Promise((r) => setTimeout(r, 0)); // 讓畫面更新進度
+        }
+      }
+      note.textContent = '封裝 MP4…';
+      blob = await enc.finish();
+      ext = 'mp4';
+    } else {
+      const rec = realtimeRecorder(out, fps, w, h);
+      if (!rec) throw new Error('這個瀏覽器不支援影片輸出，請改用最新版 Chrome、Edge 或 Safari');
+      note.textContent = '這個瀏覽器不支援逐格編碼，改為即時錄影（電腦較慢時可能掉格）…';
+      const stream = out.captureStream(fps);
+      const mr = new MediaRecorder(stream, { mimeType: rec.mime, videoBitsPerSecond: rec.bitrate });
+      const chunks = [];
+      mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      const stopped = new Promise((r) => { mr.onstop = r; });
+      mr.start();
+      await new Promise((resolve) => {
+        const t0 = performance.now();
+        const step = (now) => {
+          const sec = (now - t0) / 1000;
+          if (sec >= a.dur || anim.cancel) { resolve(); return; }
+          frameAt(sec);
+          syncVideoUI(sec / a.dur);
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+      mr.stop();
+      await stopped;
+      if (anim.cancel) throw new Error('cancel');
+      blob = new Blob(chunks, { type: rec.mime });
+      ext = rec.ext;
+    }
+    const url = URL.createObjectURL(blob);
+    download(`proofroom-${state.product}-${v.anim}-${w}x${h}.${ext}`, url);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    note.textContent = `已輸出 ${w} × ${h}、${fps} fps、${a.dur.toFixed(1)} 秒（${(blob.size / 1048576).toFixed(1)} MB）。`;
+  } catch (e) {
+    if (e.message === 'cancel') note.textContent = '已取消輸出。';
+    else { console.error(e); note.textContent = '影片輸出失敗：' + (e.message || e); }
+  } finally {
+    enc?.close();
+    if (sized) {
+      renderer.setPixelRatio(pr);
+      renderer.setSize(size.x, size.y, false);
+      sizeComposer(size.x, size.y, pr);
+    }
+    if (fr) { camera.clearViewOffset(); camera.updateProjectionMatrix(); }
+    anim.exporting = false;
+    stopAnim();
+    if (exportQuality) { exportQuality = 0; texturesUI(); }
+    btn.textContent = label;
+    syncVideoUI();
+  }
+}
+
+function bindVideo() {
+  const v = state.video;
+  // 改動畫設定：重新建立時間軸（播放中就從頭重播）
+  const restart = () => { const playing = anim.playing; if (anim.active) { stopAnim(); if (playing) playAnim(0); } syncVideoUI(); };
+  $('#vd-anim').addEventListener('change', (e) => { v.anim = v.want = e.target.value; updateVideoNote(); restart(); });
+  $('#vd-cam').value = v.cam;
+  $('#vd-cam').addEventListener('change', (e) => { v.cam = e.target.value; restart(); });
+  $('#vd-speed').value = String(v.speed);
+  $('#vd-speed').addEventListener('change', (e) => { v.speed = +e.target.value; restart(); });
+  $('#vd-fps').value = String(v.fps);
+  $('#vd-fps').addEventListener('change', (e) => { v.fps = +e.target.value; });
+  $('#vd-loop').checked = v.loop;
+  $('#vd-loop').addEventListener('change', (e) => { v.loop = e.target.checked; restart(); });
+  $('#vd-fit').checked = v.fit;
+  $('#vd-fit').addEventListener('change', (e) => { v.fit = e.target.checked; restart(); });
+  $('#vd-play').addEventListener('click', () => {
+    if (anim.playing) { anim.playing = false; syncVideoUI(+$('#vd-time').value); return; }
+    playAnim(anim.active ? +$('#vd-time').value : 0);
+  });
+  $('#vd-stop').addEventListener('click', () => stopAnim());
+  $('#vd-time').addEventListener('input', (e) => {
+    const k = +e.target.value; // 先讀值：startAnim 會把時間軸歸零
+    if (!anim.active) startAnim();
+    anim.playing = false;
+    seekAnim(k);
+  });
+  $('#vd-dl').addEventListener('click', exportVideo);
+  updateVideoNote();
+}
+
+/* ================= 迴圈 ================= */
+
+let sweepT0 = 0;
+// 輸出畫面的取景框（舞台上的 CSS 像素位置）；不在輸出畫面時為 null
+let frameRect = null;
+function resize() {
+  const r = host.getBoundingClientRect(); // 3D 畫面的範圍（手機上按鈕列在畫面下方，不包含在內）
+  let w = Math.max(1, r.width), h = Math.max(1, r.height);
+  const cs = renderer.domElement.style;
+  cs.width = '100%'; cs.height = '100%';
+  renderer.setSize(w, h, false);
+  sizeComposer(w, h, renderer.getPixelRatio());
+  // 輸出畫面（像 Blender 的相機視窗）和 3D 預覽用完全相同的投影，切換時畫面不會跳動；
+  // 取景框是畫面中央的一塊（上下左右對稱留白），輸出時只算框內（見 exportImage）
+  camera.clearViewOffset();
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  invalidate();
+  frameRect = null;
+  if (state.view === 'photo') {
+    const f = photoSize();
+    // 上下留白對稱（取景框置中，視角才會對準框的中心）：至少要讓出下方視角列與滑桿的高度（窄螢幕時會換行變高）
+    // 按鈕列蓋在畫面上時（桌機）才需要讓位；手機上按鈕列在畫面下方
+    const hudR = $('#hud').getBoundingClientRect();
+    const hudH = hudR.height && hudR.top < r.bottom ? r.bottom - hudR.top + 12 : 0;
+    const mx = 48, my = Math.max(44, hudH);
+    const s = Math.min((w - mx * 2) / f.w, (h - my * 2) / f.h);
+    const fw = Math.max(1, Math.round(f.w * s)), fh = Math.max(1, Math.round(f.h * s));
+    const fx = Math.round((w - fw) / 2), fy = Math.round((h - fh) / 2);
+    frameRect = { x: fx, y: fy, w: fw, h: fh, W: w, H: h };
+    Object.assign($('#photo-frame').style, { left: `${fx}px`, top: `${fy}px`, width: `${fw}px`, height: `${fh}px` });
+    const tag = $('#frame-tag');
+    tag.textContent = `${f.w} × ${f.h} px`;
+    Object.assign(tag.style, { left: `${fx}px`, top: `${fy - 24}px` });
+  }
+  if (state.view === 'die') drawDie();
+}
+
+// 只在畫面需要更新時才重畫：閒置時不耗 GPU（手機、筆電不會一直發熱、掉格）。
+// 轉動鏡頭或視角動畫時用快速算圖（不做縫隙陰影），停下來後再補一張完整品質的畫面
+let renderUntil = 0, hqPending = false;
+const lastCam = new THREE.Matrix4();
+function invalidate(ms = 300) { renderUntil = Math.max(renderUntil, performance.now() + ms); }
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (state.view === 'die' || anim.exporting) return; // 輸出影片時由輸出流程自己逐格算圖
+  if (anim.playing) stepPreview(now);
+  if (tween) {
+    const k = clamp((now - tween.t0) / 550);
+    const e = 1 - Math.pow(1 - k, 3);
+    camera.position.lerpVectors(tween.from, tween.to, e);
+    controls.target.lerpVectors(tween.fromT, tween.toT, e);
+    if (k >= 1) tween = null;
+  }
+  const sw = (state.sweep ? Math.sin((now - sweepT0) / 1000 * 0.6) * 60 : 0) + anim.sweep;
+  if (state.sweep) updateLight(sw);
+  const orbiting = controls.update();
+  // 鏡頭有沒有動（包含程式直接設定的位置）
+  camera.updateMatrixWorld();
+  const moved = !lastCam.equals(camera.matrixWorld);
+  if (moved) lastCam.copy(camera.matrixWorld);
+  const motion = !!tween || orbiting || moved;
+  if (!motion && !state.sweep && !anim.playing && now > renderUntil && !hqPending) return;
+  updateGlint(sw);
+  updateFillRim(sw);
+  // 轉動鏡頭或播放動畫時略過縫隙陰影，保持流暢；停下來後補一張完整品質
+  if (motion || anim.playing) { renderFrame(false, true); hqPending = true; return; }
+  renderFrame();
+  hqPending = false;
+}
+
+// 範例圖稿用的中文字型：不等它載入就先用系統字型畫出畫面，字型到了再重畫範例（上傳的圖稿不受影響）
+const SAMPLE_FONTS = ['800 40px "Noto Sans TC"', '500 40px "Noto Sans TC"'];
+function refreshSampleFonts() {
+  if (SAMPLE_FONTS.every((f) => document.fonts.check(f))) return;
+  Promise.all(SAMPLE_FONTS.map((f) => document.fonts.load(f))).then(() => {
+    if (!SAMPLE_FONTS.every((f) => document.fonts.check(f))) return; // 沒載入成功（離線等）就維持系統字型，不必重算
+    if (!state.art.disc) setLabelImage(discCanvas('vinyl'));
+    composeDisc();
+    rasterCache.key = ''; // 範例圖稿的點陣化結果重算
+    for (const v of spreadMats.values()) v.key = ''; // 歌本跨頁的範例重畫
+    if (bookletOpens(dims())) rebuildGeometry(false);
+    scheduleTextures();
+  }).catch(() => { /* 字型載入失敗時維持系統字型 */ });
+}
+
+async function init() {
+  refreshSampleFonts();
+  loadScenePrefs();
+  setBackground();
+  setupPageCategory();
+  bindProductCat(); bindDims(); bindPaper(); bindLayers(); bindScene(); bindTop(); bindPhoto(); bindVideo(); bindSteps();
+  renderPapers();
+  composeDisc();
+  new ResizeObserver(resize).observe($('#stage'));
+  new ResizeObserver(resize).observe(host);
+  resize();
+  selectProduct(state.product);
+  updateRail();
+  requestAnimationFrame(loop);
+  // 閒置時預先產生各紙材的紙紋（每種第一次用到時要畫上千條纖維），之後第一次切換紙材也不會停頓
+  const idle = window.requestIdleCallback || ((f) => setTimeout(() => f({ timeRemaining: () => 50 }), 200));
+  const kinds = [...new Set([...PAPERS.map((p) => p.detail), ...Object.values(TABLES).map((t) => t.detail).filter(Boolean)])];
+  const warm = () => { const k = kinds.shift(); if (!k) return; getDetail(k); idle(warm, { timeout: 4000 }); };
+  setTimeout(() => idle(warm, { timeout: 4000 }), 3000);
+  // 攝影棚 HDRI 在第一個畫面出來後才解碼，先用內建柔光箱顯示
+  setTimeout(() => loadHDRI().then(applyEnv).catch((e) => console.warn('HDRI 載入失敗，改用內建柔光箱', e)), 50);
+}
+
+// 方便在瀏覽器主控台操作或自動化截圖
+window.proofroom = { THREE, state, scene, camera, renderer, controls, bounds, key, surfaces: () => surfaces, masks: () => lastMasks, setView: (v) => setView(v, true), selectProduct, regen: regenTextures, texWorker: () => !!texWorker };
+
+init();

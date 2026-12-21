@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Proofroom 打樣室</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Montserrat:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<!--APP-->
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <a class="brand-home" id="brand-home" href="index.html" title="回到主頁">
+        <svg class="reg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><path d="M12 1.5v21M1.5 12h21"/><circle cx="12" cy="12" r="2.6" class="fill"/></svg>
+        <span class="brand-name">Proofroom</span>
+      </a>
+      <span class="brand-sub" id="brand-sub">紙材與後加工打樣</span>
+      <!-- 類別頁：目前的工作台，點開可切換到其他類別或回主頁 -->
+      <details class="cat-menu" id="cat-menu" hidden>
+        <summary><span id="cat-cur"></span><svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></summary>
+        <nav class="cat-pop" id="cat-pop" aria-label="切換類別"></nav>
+      </details>
+    </div>
+    <div class="viewtabs" role="tablist" aria-label="檢視模式">
+      <button id="tab-3d" role="tab" aria-selected="true">3D 預覽</button>
+      <button id="tab-die" role="tab" aria-selected="false">展開圖</button>
+    </div>
+    <div class="actions">
+      <div class="dl-wrap" data-download>
+        <button id="btn-svg" class="btn ghost" aria-haspopup="true">下載刀模 SVG</button>
+        <div class="dl-pop svg-pop" id="svg-pop" hidden></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <div id="view3d" class="view"></div>
+    <div id="viewdie" class="view die" hidden>
+      <canvas id="die-canvas"></canvas>
+      <div class="die-bar">
+        <div class="seg" id="die-side" role="radiogroup" aria-label="檢視面">
+          <button data-v="out" aria-pressed="true">外側</button><button data-v="in" aria-pressed="false">內側</button>
+        </div>
+        <label class="check"><input type="checkbox" id="die-art" checked> 圖稿</label>
+        <label class="check"><input type="checkbox" id="die-finish" checked> 後加工範圍</label>
+        <div class="legend">
+          <span><i style="--c:#e6007e"></i>裁切</span><span><i class="dash" style="--c:#0093d0"></i>折線</span><span><i class="dot" style="--c:#e5484d"></i>出血 3 mm</span>
+        </div>
+        <div class="legend fin" id="die-fin-legend" aria-label="後加工範圍"></div>
+      </div>
+    </div>
+    <div class="hud" id="hud">
+      <div class="views" role="group" aria-label="視角">
+        <button data-view="top">俯視</button><button data-view="three">斜 45°</button><button data-view="low">低角度</button><button data-view="side">側面</button><button id="flip" aria-pressed="false">翻面</button>
+      </div>
+      <div class="hud-sliders">
+        <label class="hs" id="hs-open"><span>開合</span><input type="range" id="open" min="0" max="1" step="0.01"></label>
+        <label class="hs" id="hs-disc"><span id="disc-label">取出唱片</span><input type="range" id="disc" min="0" max="1" step="0.01"></label>
+        <label class="hs" id="hs-bk" hidden><span>翻開歌本</span><input type="range" id="bkopen" min="0" max="1" step="0.01"></label>
+        <label class="hs" id="hs-fan" hidden><span>頁面散開</span><input type="range" id="bkfan" min="0" max="1" step="0.01"></label>
+        <label class="check hs"><input type="checkbox" id="sweep"> 自動掃光</label>
+      </div>
+    </div>
+    <div class="busy" id="busy" hidden><span></span>產生材質中</div>
+    <div class="photo-frame" id="photo-frame" hidden><i></i><i></i><i></i><i></i></div>
+    <div class="frame-tag" id="frame-tag" hidden></div>
+  </main>
+
+  <nav class="rail" id="rail" aria-label="設定步驟">
+    <button data-step="sec-product"><i>01</i><span><b>品項與尺寸</b><small id="sum-product"></small></span></button>
+    <button data-step="sec-paper"><i>02</i><span><b>紙材</b><small id="sum-paper"></small></span></button>
+    <button data-step="sec-art"><i>03</i><span><b>圖稿</b><small id="sum-art"></small></span></button>
+    <button data-step="sec-finish"><i>04</i><span><b>後加工</b><small id="sum-finish"></small></span></button>
+    <button data-step="sec-scene"><i>05</i><span><b>光線與場景</b><small id="sum-scene"></small></span></button>
+    <button data-step="photo-sec" class="rail-out"><i>06</i><span><b>輸出圖片／影片</b><small id="sum-photo"></small></span></button>
+    <p class="rail-note">點選任一步驟調整設定，每一步下方是目前的設定摘要；最後一步輸出圖片。</p>
+  </nav>
+
+  <aside class="side" id="side">
+    <section class="sec photo-sec" id="photo-sec">
+      <h2><span class="n">06 / OUTPUT</span>輸出圖片與影片</h2>
+      <p class="lead">前面的設定都完成後，在這裡輸出圖片或動畫影片：社群貼文、電商主圖、4K 或印刷用的高解析度都可以。虛線框就是輸出範圍，可以轉動畫面或切換構圖來取景。</p>
+      <div class="row">
+        <label for="ph-size">尺寸</label>
+        <select id="ph-size"></select>
+      </div>
+      <div class="dims" id="ph-custom" hidden>
+        <label class="num"><span>寬</span><input id="ph-w" type="number" min="200" max="8000" step="10"><em>px</em></label>
+        <label class="num"><span>高</span><input id="ph-h" type="number" min="200" max="8000" step="10"><em>px</em></label>
+      </div>
+      <div class="row">
+        <label for="ph-comp">構圖</label>
+        <select id="ph-comp"></select>
+      </div>
+      <div class="row">
+        <label for="ph-bg">背景</label>
+        <select id="ph-bg">
+          <option value="table">桌面（依「光線與場景」設定）</option>
+          <option value="white">純白（電商）</option>
+          <option value="transparent">透明背景（PNG，保留陰影）</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="ph-format">格式</label>
+        <select id="ph-format"><option value="jpg">JPG</option><option value="png">PNG</option></select>
+      </div>
+      <label class="check"><input type="checkbox" id="ph-batch"> 同時輸出 IG 1:1、4:5、限動 9:16、橫幅 16:9</label>
+      <button class="btn" id="ph-dl" data-download>下載圖片</button>
+      <p class="hint" id="ph-note"></p>
+      <div class="grp-label vd-head">影片</div>
+      <div class="row">
+        <label for="vd-anim">動畫</label>
+        <select id="vd-anim"></select>
+      </div>
+      <div class="row">
+        <label for="vd-cam">鏡頭運動</label>
+        <select id="vd-cam">
+          <option value="none">固定</option>
+          <option value="push">緩慢推近</option>
+          <option value="orbit">左右環繞</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="vd-speed">速度</label>
+        <select id="vd-speed"><option value="0.7">慢</option><option value="1">標準</option><option value="1.4">快</option></select>
+      </div>
+      <div class="row">
+        <label for="vd-fps">影格率</label>
+        <select id="vd-fps"><option value="30">30 fps</option><option value="60">60 fps（更流暢，輸出較久）</option></select>
+      </div>
+      <label class="check"><input type="checkbox" id="vd-loop"> 首尾相接（做完再倒回，社群自動重播不會跳）</label>
+      <label class="check"><input type="checkbox" id="vd-fit"> 自動取景（框內容納打開、取出後的範圍）</label>
+      <div class="vd-bar">
+        <button class="btn ghost" id="vd-play">▶ 播放預覽</button>
+        <button class="btn ghost" id="vd-stop" disabled>■ 停止</button>
+      </div>
+      <div class="vd-time"><input type="range" id="vd-time" min="0" max="1" step="0.001" value="0" aria-label="動畫時間"><span id="vd-tlabel">0.0 / 0.0 秒</span></div>
+      <button class="btn" id="vd-dl" data-download>下載影片（MP4）</button>
+      <p class="hint" id="vd-note"></p>
+    </section>
+
+    <section class="sec" id="sec-product">
+      <h2><span class="n">01 / PRODUCT</span>品項與尺寸</h2>
+      <p class="lead" id="product-lead">先選類別與品項，再調整尺寸與結構選項。紙張磅數會影響厚度與折線的圓弧。</p>
+      <div class="seg cat" id="prod-cat" role="tablist" aria-label="品項類別">
+        <button data-g="print" role="tab">一般印刷</button><button data-g="album" role="tab">專輯包裝</button><button data-g="box" role="tab">刀模包裝</button>
+      </div>
+      <div class="chips" id="products-print"></div>
+      <div class="chips" id="products-album"></div>
+      <div class="grp-label" id="box-std-label" hidden>公版刀模</div>
+      <div class="chips" id="products-box"></div>
+      <!-- 自訂刀模：上傳自己的刀模檔（開發中） -->
+      <div class="custom-die" id="custom-die" hidden>
+        <div class="grp-label">自訂刀模</div>
+        <div class="chip soon" aria-disabled="true"><b>上傳刀模檔</b><small>SVG／DXF・開發中</small></div>
+      </div>
+      <div class="cur-product" id="cur-product" aria-live="polite"></div>
+      <div class="row" id="preset-row">
+        <label for="preset">常用尺寸</label>
+        <select id="preset"></select>
+      </div>
+      <div class="dims" id="dims">
+        <label class="num" data-f="w"><span>寬</span><input id="dim-w" type="number" min="20" max="1200" step="0.5"><em>mm</em></label>
+        <label class="num" data-f="h"><span>高</span><input id="dim-h" type="number" min="20" max="1200" step="0.5"><em>mm</em></label>
+        <label class="num" data-f="d"><span>深</span><input id="dim-d" type="number" min="5" max="600" step="0.5"><em>mm</em></label>
+        <label class="num" data-f="s"><span>書背</span><input id="dim-s" type="number" min="0" max="30" step="0.5"><em>mm</em></label>
+        <label class="num" data-f="r"><span>圓角</span><input id="dim-r" type="number" min="0" max="30" step="0.5"><em>mm</em></label>
+      </div>
+      <div class="opts" id="pkg-opts"></div>
+      <div class="row">
+        <label for="gsm">紙張磅數</label>
+        <select id="gsm"></select>
+      </div>
+      <p class="meta" id="sheet-info"></p>
+    </section>
+
+    <section class="sec" id="sec-paper">
+      <h2><span class="n">02 / PAPER</span>紙材</h2>
+      <p class="lead">紙材決定表面紋理、光澤與紙色；表面處理（上膜）會改變反光。</p>
+      <div class="papers" id="papers"></div>
+      <div class="row">
+        <label for="paper-color">紙色</label>
+        <div class="inline"><input type="color" id="paper-color"><button class="link" id="paper-color-reset">還原預設</button></div>
+      </div>
+      <div class="row">
+        <label for="lam">表面處理</label>
+        <select id="lam"></select>
+      </div>
+      <div class="row">
+        <label for="edge-on">刷邊上色</label>
+        <div class="inline"><input type="checkbox" id="edge-on"><input type="color" id="edge-color" value="#c9a04a" aria-label="刷邊顏色"></div>
+      </div>
+    </section>
+
+    <section class="sec" id="sec-art">
+      <h2><span class="n">03 / ARTWORK</span>圖稿</h2>
+      <p class="lead">上傳各部件的印刷圖稿（可拖放）。沒有上傳的部件會顯示範例，方便先確認效果。</p>
+      <div class="uploads" id="uploads"></div>
+      <label class="check"><input type="checkbox" id="bleed" checked> 上傳的檔案含 3 mm 出血</label>
+      <p class="hint">格式：PNG 或 JPG（RGB 色彩），建議 300 dpi；PNG 的透明處會露出紙色。可下載刀模 SVG 當底圖，比例不符時會拉伸對齊。</p>
+    </section>
+
+    <section class="sec" id="sec-finish">
+      <h2><span class="n">04 / FINISH</span>後加工</h2>
+      <p class="lead">燙金、局部光、壓凸等加工各自是一個圖層，用遮罩檔指定範圍；可以隨時開關比較。</p>
+      <div id="layers" class="layers"></div>
+      <div class="add">
+        <select id="add-type" aria-label="後加工種類"></select>
+        <button class="btn" id="add-layer">新增後加工</button>
+      </div>
+      <p class="hint">遮罩檔與圖稿同尺寸。<b>黑色（或不透明）區域 = 加工範圍</b>，白色或透明為不加工；反過來的檔案可勾選「反轉」。</p>
+    </section>
+
+    <section class="sec" id="sec-scene">
+      <h2><span class="n">05 / SCENE</span>光線與場景</h2>
+      <p class="lead">調整光線角度與桌面，讓紙紋、燙金反光更明顯；下方的視角按鈕與滑桿可以轉動與開合。</p>
+      <div class="row">
+        <label for="light">光線</label>
+        <select id="light"></select>
+      </div>
+      <div class="row">
+        <label for="az">光源角度</label>
+        <input type="range" id="az" min="-180" max="180" step="1">
+      </div>
+      <div class="row">
+        <label for="soft">陰影柔和度</label>
+        <input type="range" id="soft" min="0" max="1" step="0.05">
+      </div>
+      <div class="row">
+        <label for="fill">補光</label>
+        <input type="range" id="fill" min="0" max="1" step="0.05">
+      </div>
+      <div class="row">
+        <label for="rim">輪廓光</label>
+        <input type="range" id="rim" min="0" max="1" step="0.05">
+      </div>
+      <div class="row">
+        <label for="tint">陰影色調</label>
+        <select id="tint"></select>
+      </div>
+      <div class="row">
+        <label for="bg">桌面顏色</label>
+        <input type="color" id="bg">
+      </div>
+      <div class="row">
+        <label for="table-tex">桌面材質</label>
+        <select id="table-tex"></select>
+      </div>
+      <details class="adv">
+        <summary>進階設定</summary>
+        <div class="adv-body">
+        <div class="row">
+          <label for="env">反射環境</label>
+          <select id="env">
+            <option value="hdri">真實攝影棚（HDRI）</option>
+            <option value="studio">內建柔光箱</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="focal">鏡頭焦距</label>
+          <select id="focal">
+            <option value="35">35 mm（廣角）</option>
+            <option value="50">50 mm（標準）</option>
+            <option value="85">85 mm（商品攝影）</option>
+            <option value="105">105 mm（長焦）</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="ao">縫隙陰影</label>
+          <input type="range" id="ao" min="0" max="1" step="0.05">
+        </div>
+        <div class="row">
+          <label for="quality">材質解析度</label>
+          <select id="quality">
+            <option value="1024">標準（1024）</option>
+            <option value="2048">高（2048）</option>
+            <option value="4096">極高（4096）</option>
+          </select>
+        </div>
+        </div>
+      </details>
+      <p class="hint"><b>設定完成</b>：到最後一步「輸出圖片」選尺寸與構圖後下載；右上角「下載刀模 SVG」給完稿用。</p>
+    </section>
+    <p class="foot">3D 畫面為示意，實際色彩與效果請以實體打樣為準。</p>
+  </aside>
+</div>
+<!--/APP-->
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
