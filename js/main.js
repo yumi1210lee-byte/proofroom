@@ -290,7 +290,7 @@ scene.add(glint);
 function updateGlint(sweep = 0) {
   const L = LIGHTS[state.light];
   const c = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
-  const r = bounds.isEmpty() ? 2 : bounds.getSize(new THREE.Vector3()).length() / 2;
+  const r = lightRadius();
   const v = camera.position.clone().sub(c);
   const a = (state.az + sweep) * DEG;
   // 鏡射方向（桌面法線向上）：水平分量反向、高度不變；再往主光方位偏移，亮光只佔產品的一部分
@@ -316,7 +316,7 @@ const rimLight = new THREE.RectAreaLight(0xffffff, 0, 1, 1);
 scene.add(fillLight, rimLight);
 function updateFillRim(sweep = 0) {
   const c = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
-  const r = bounds.isEmpty() ? 2 : bounds.getSize(new THREE.Vector3()).length() / 2;
+  const r = lightRadius();
   // 補光：主光的對面、低角度（約 22°）
   const a = (state.az + sweep) * DEG + Math.PI, e = 22 * DEG;
   fillLight.position.copy(c).add(new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(r * 4));
@@ -554,8 +554,32 @@ let productObj = null;
 let offset = null;
 const bounds = new THREE.Box3();
 
+// 同一件擺在很多位置：每個零件只畫一次、由顯示卡重複（InstancedMesh），幾十件也不會變慢。
+// src：parent 底下已擺好的一件（會被移除）；spots：[x, y] 位移
+function instanceTiles(parent, src, spots) {
+  parent.updateMatrixWorld(true);
+  const inv = parent.matrixWorld.clone().invert(), local = new THREE.Matrix4(), m = new THREE.Matrix4();
+  src.traverseVisible((o) => {
+    if (!o.isMesh) return;
+    local.multiplyMatrices(inv, o.matrixWorld);
+    const im = new THREE.InstancedMesh(o.geometry, o.material, spots.length);
+    im.renderOrder = o.renderOrder;
+    // 鏡像的零件（行列式為負）：鏡像放在物件本身，three.js 才會判斷對正反面
+    const mirror = local.determinant() < 0;
+    if (mirror) im.scale.x = -1;
+    spots.forEach(([x, y], i) => {
+      m.makeTranslation(x, y, 0).multiply(local);
+      if (mirror) m.premultiply(new THREE.Matrix4().makeScale(-1, 1, 1));
+      im.setMatrixAt(i, m);
+    });
+    parent.add(im);
+  });
+  parent.remove(src);
+}
+// 打光範圍的半徑：依取景範圍；排滿畫面的構圖四周還有件，光要照得更開，亮度才均勻
+const lightRadius = () => (bounds.isEmpty() ? 2 : (bounds.getSize(new THREE.Vector3()).length() / 2) * (productObj?.userData.spreadLight || 1));
 function disposeTree(o) {
-  o.traverse((c) => { if (c.geometry) c.geometry.dispose(); });
+  o.traverse((c) => { if (c.geometry) c.geometry.dispose(); if (c.isInstancedMesh) c.dispose(); });
 }
 
 // all：連平常不算進取景的部分（例如抽出的唱片）也算進去，動畫取景用
@@ -563,7 +587,7 @@ function boundsOf(root, all = false) {
   const box = new THREE.Box3(), tmp = new THREE.Box3();
   root.updateMatrixWorld(true);
   const walk = (o) => {
-    if (o.userData.noBounds && !all) return;
+    if (o.userData.bleed || (o.userData.noBounds && !all)) return; // bleed：排到畫面外的件，不影響取景
     if (o.isMesh && o.material !== undefined) {
       o.geometry.computeBoundingBox();
       tmp.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
@@ -768,7 +792,7 @@ function allCompositions(P, d) {
   if (P.open !== undefined) list.push(['openClosed', '闔上＋打開（對角）']);
   if (P.disc !== undefined) list.push(['reveal', '唱片／光碟抽出一半'], ['revealPair', '一件收好＋一件抽出（並排）']);
   if (P.id === 'digipak' && d.booklet !== 'none') list.push(['spread', '歌本攤開（黏貼式，參考圖）']);
-  list.push(['fan', '多件扇形堆疊'], ['stagger', '錯位排列']);
+  list.push(['fan', '多件扇形堆疊'], ['stagger', '錯位排列'], ['tile', '多張平鋪（排滿畫面）']);
   if (P.group === 'print') list.push(['stack', '一疊＋一張展示']);
   list.push(['float', '懸浮'], ['podium', '放在台座上']);
   return list;
@@ -796,6 +820,14 @@ const COMP_PARAMS = {
     { k: 'pivot', name: '轉軸', def: 'center', choices: [['center', '各自中心'], ['corner', '左下角（像手牌）'], ['bottom', '下緣中點']] },
     { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: -4, unit: 'deg' },
     { k: 'sides', name: '正反面', def: 'front', choices: [['front', '全部正面'], ['alt', '正反交錯'], ['top', '最上面翻面']] },
+  ],
+  tile: [
+    { k: 'gx', name: '左右間距', min: 0, max: 1, step: 0.01, def: 0.2, unit: 'M' },
+    { k: 'gy', name: '前後間距', min: 0, max: 1, step: 0.01, def: 0.2, unit: 'M' },
+    { k: 'shift', name: '每排錯開', min: -0.5, max: 0.5, step: 0.01, def: 0.21, unit: 'pct' },
+    { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: 35, unit: 'deg' },
+    { k: 'lift', name: '離桌高度', min: 0, max: 0.4, step: 0.005, def: 0.05, unit: 'M' },
+    { k: 'sides', name: '正反面', def: 'front', choices: [['front', '全部同一面'], ['row', '每排交錯'], ['check', '逐張交錯']] },
   ],
   // when：只在某些選項下顯示（例如斜靠時才有傾斜角度）
   stack: [
@@ -982,6 +1014,35 @@ function arrange(root, instance, comp) {
       rig.rotation.z = cp.rot * DEG;
       break;
     }
+    case 'tile': {
+      // 同一件排成斜的陣列，一直排到畫面外。每一面只建立一件，由 instanceTiles 重複
+      const M = Math.max(W, H), px = W + cp.gx * M, py = H + cp.gy * M;
+      const reach = M * 4.2, z = cp.lift * M; // reach：從中心排到多遠
+      const spots = [[], []]; // 正面、翻面各自的位置
+      const rows = Math.ceil(reach / py);
+      for (let j = -rows; j <= rows; j++) {
+        const x0 = j * cp.shift * px, from = Math.ceil((-reach - x0) / px), to = Math.floor((reach - x0) / px);
+        for (let i = from; i <= to; i++) {
+          const x = x0 + i * px, y = -j * py;
+          if (Math.hypot(x, y) > reach) continue;
+          spots[cp.sides === 'row' ? Math.abs(j) % 2 : cp.sides === 'check' ? Math.abs(i + j) % 2 : 0].push([x, y]);
+        }
+      }
+      // 唱片／光碟收在裡面，不會伸到旁邊那件底下
+      [{ disc: 0 }, { disc: 0, flip: !state.flip }].forEach((ov, k) => {
+        if (!spots[k].length) return;
+        put(ov, 0, 0, 0, z);
+        instanceTiles(rig, rig.children[rig.children.length - 1], spots[k]);
+      });
+      rig.userData.bleed = true;
+      rig.rotation.z = cp.rot * DEG;
+      // 取景範圍：中央約一件半寬的方形（看不見的框），四周的件自然被畫面裁掉
+      const guide = new THREE.Mesh(new THREE.BoxGeometry(M * 1.45, M * 1.45, z + probe.t).translate(0, 0, (z + probe.t) / 2), new THREE.MeshBasicMaterial({ visible: false }));
+      root.add(guide);
+      root.userData.spreadLight = 1.7;
+      root.userData.floor = true;
+      break;
+    }
     case 'stack': {
       // 一疊整齊（可稍微散亂）的卡片，最上面是正面；展示卡斜靠在疊的前緣、平放，或不放
       // 疊在下面的都闔上（對折卡疊成一疊時是摺好的）；只有展示卡用目前的開合
@@ -1118,7 +1179,7 @@ function applyTint() {
 function updateLight(sweep = 0) {
   const L = LIGHTS[state.light];
   const c = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
-  const r = bounds.isEmpty() ? 2 : bounds.getSize(new THREE.Vector3()).length() / 2;
+  const r = lightRadius();
   const a = (state.az + sweep) * DEG, e = L.elev * DEG;
   const dir = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
   key.position.copy(c).addScaledVector(dir, r * 5);
@@ -1127,7 +1188,10 @@ function updateLight(sweep = 0) {
   key.angle = L.spread;
   key.color.set(L.warm ? 0xffe4c0 : 0xffffff);
   // 吊著的件離牆較遠，光源放大讓牆上的影子像攝影棚柔光箱一樣散開
-  key.shadow.radius = (3 + state.soft * 40) * (isHung() ? 4 : 1); // PCSS 的光源大小（貼圖像素）：越大，遠離接觸處的陰影越散
+  // 照得更開的構圖：陰影貼圖攤到更大的範圍，解析度加倍、柔邊也跟著放大，邊緣才不會有鋸齒
+  const wide = !!productObj?.userData.spreadLight, size = wide && !matchMedia('(pointer: coarse)').matches ? 4096 : 2048;
+  if (key.shadow.mapSize.x !== size) { key.shadow.mapSize.set(size, size); key.shadow.map?.dispose(); key.shadow.map = null; }
+  key.shadow.radius = (3 + state.soft * 40) * (isHung() ? 4 : wide ? (3 * size) / 2048 : 1); // PCSS 的光源大小（貼圖像素）：越大，遠離接觸處的陰影越散
   key.shadow.camera.near = r * 1.5;
   key.shadow.camera.far = r * 12; // far / near = 8：PCSS 著色器以此換算深度（pcssLin），兩者要一起改
   // three.js 只在光錐角度改變時才重算投影矩陣，近遠平面變了要自己更新；否則換成較大的尺寸後陰影與光影投影會消失
@@ -2817,6 +2881,7 @@ function renderPhotoComps() {
     fan: '多件相同的品項，適合展示整套或限定版。',
     stagger: '多件斜向錯開排成一列，預設正反交錯，一次看到兩面。',
     stack: '一疊卡片加一張展示卡，常用於名片。疊在下面的都是正面朝上、闔上的狀態。',
+    tile: '同一件斜排成滿版，四周延伸到畫面外；滾輪拉近拉遠可以改變畫面中的件數。桌面換成品牌色，效果最明顯。',
     float: '各件懸浮在桌面上方；離桌高度從每件最低點算起，影子落在桌面上。',
     podium: '台座的顏色預設跟著「光線與場景」的桌面顏色，稍微亮一點。',
   };
@@ -3345,12 +3410,16 @@ function applyPose(turn, flip) {
 // 每個網格（自身座標的外框 8 個角）換到世界座標，收集起來檢查取景；比整體外框貼近實際外形
 function collectCorners(root, pts) {
   root.updateMatrixWorld(true);
-  root.traverse((o) => {
-    if (!o.isMesh || !o.visible) return;
-    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-    const b = o.geometry.boundingBox;
-    for (let i = 0; i < 8; i++) pts.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(o.matrixWorld));
-  });
+  const walk = (o) => {
+    if (o.userData.bleed) return;
+    if (o.isMesh && o.visible) {
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      const b = o.geometry.boundingBox;
+      for (let i = 0; i < 8; i++) pts.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(o.matrixWorld));
+    }
+    o.children.forEach(walk);
+  };
+  walk(root);
 }
 
 // 這些點超出取景框多少倍（≤ 1 = 都在框內；取景框以中心縮成 margin 倍）
@@ -3582,6 +3651,7 @@ function compBlocks(comp, c) {
     b.turn = '掛在牆上轉一整圈會穿過牆面';
     if (!isHung()) b.flip ||= '貼在牆上或裱框時不能翻面';
   }
+  if (comp === 'tile') b.show = b.open = b.takeout = '排得很近，打開或取出會壓到旁邊那件';
   if (comp === 'fan' && c.lift) b.show = b.takeout = '堆疊時從托盤取出的光碟會懸空';
   return b;
 }
