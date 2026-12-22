@@ -246,6 +246,16 @@
         <input type="range" id="rim" min="0" max="1" step="0.05">
       </div>
       <div class="row">
+        <label for="gobo">光影投影</label>
+        <select id="gobo"></select>
+      </div>
+      <div class="gobo-opts" id="gobo-opts" hidden>
+        <div class="row"><label for="gobo-size">圖案大小</label><input type="range" id="gobo-size" min="0.5" max="2.2" step="0.05"></div>
+        <div class="row"><label for="gobo-soft">邊緣柔和</label><input type="range" id="gobo-soft" min="0" max="1" step="0.05"></div>
+        <div class="row"><label for="gobo-strength">陰影深淺</label><input type="range" id="gobo-strength" min="0.2" max="0.95" step="0.05"></div>
+        <div class="row"><label for="gobo-rot">圖案旋轉</label><input type="range" id="gobo-rot" min="-90" max="90" step="1"></div>
+      </div>
+      <div class="row">
         <label for="tint">陰影色調</label>
         <select id="tint"></select>
       </div>

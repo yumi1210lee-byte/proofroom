@@ -77,7 +77,7 @@ const state = {
     newLayer('spotuv', { params: { raised: 0.35 } }),
     newLayer('emboss', { params: { depth: 0.35, soft: 0.6 } }),
   ],
-  light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048,
+  light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20,
   view: '3d', dieSide: 'out', dieArt: true, dieFinish: true,
   bkOpen: 1, // 可翻開的歌本翻開多少（0 = 闔上，1 = 攤平在「攤開頁面」）
   bkFan: 0.6, // 翻開途中其他頁面跟著散開的程度
@@ -1062,6 +1062,7 @@ function updateLight(sweep = 0) {
   key.shadow.radius = 3 + state.soft * 40; // PCSS 的光源大小（貼圖像素）：越大，遠離接觸處的陰影越散
   key.shadow.camera.near = r * 1.5;
   key.shadow.camera.far = r * 12; // far / near = 8：PCSS 著色器以此換算深度（pcssLin），兩者要一起改
+  key.map = goboTexture();
   const hdri = scene.environment === envs.hdri;
   scene.environmentIntensity = L.env * (hdri ? HDRI_GAIN : 1);
   scene.environmentRotation.y = (state.az + sweep - (hdri ? HDRI_KEY_AZ : SOFTBOX_AZ)) * DEG;
@@ -1144,6 +1145,129 @@ function grainTexture() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 8;
   return (grainCache = t);
+}
+
+/* ---------- 光影投影（窗影、葉影） ---------- */
+
+// 在主光前面放一張圖案（gobo），經由聚光燈的投影貼圖（SpotLight.map）落在紙面與桌面上。
+// 白 = 光照到；深色 = 被窗框或葉子擋住（亮度 1 - 強度）。圖案跟著主光的方向與角度投影，
+// 低角度的光會把圖案拉長。大小、柔和度、強度與旋轉在「光線與場景」調整
+const GOBOS = {
+  none: { name: '無' },
+  window: { name: '窗框' },
+  blinds: { name: '百葉窗' },
+  leaves: { name: '樹葉' },
+  windowLeaves: { name: '窗框＋樹葉' },
+  palm: { name: '棕櫚葉' },
+};
+let goboTex = null, goboKey = '';
+function goboTexture() {
+  if (state.gobo === 'none') return null;
+  const k = [state.gobo, state.goboSize, state.goboSoft, state.goboStrength, state.goboRot, state.light].join();
+  if (k === goboKey && goboTex) return goboTex;
+  goboKey = k;
+  // 投影貼圖涵蓋整個聚光燈的光錐；物件（半徑 r）只佔中間一部分。
+  // U = 物件半徑在貼圖上的像素數（主光距離 5r、光錐半角 spread），圖案大小都以 U 為單位
+  const S = 1024, U = S / 2 / (5 * Math.tan(LIGHTS[state.light].spread));
+  const c = goboTex?.image || document.createElement('canvas');
+  c.width = c.height = S;
+  const ctx = c.getContext('2d');
+  const dark = Math.round((1 - state.goboStrength) * 255), shade = `rgb(${dark},${dark},${dark})`;
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const u = U * state.goboSize;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.translate(S / 2, S / 2);
+  ctx.rotate(state.goboRot * DEG);
+  const fill = (col) => { ctx.fillStyle = col; ctx.fillRect(-S * 1.5, -S * 1.5, S * 3, S * 3); };
+  // 窗框：窗外（牆）是暗的；窗格的十字框剛好落在物件上
+  const windowPanes = () => {
+    fill(shade);
+    const pw = 0.85 * u, ph = 1.05 * u, bar = 0.08 * u;
+    ctx.fillStyle = '#fff';
+    // 2 欄 × 4 列，中間的窗框剛好通過畫面中心
+    for (let i = -1; i <= 0; i++) for (let j = -2; j <= 1; j++) ctx.fillRect(i * (pw + bar) + bar / 2, j * (ph + bar) + bar / 2, pw, ph);
+  };
+  // 葉子：枝條兩側長出橢圓葉片，集中在畫面看得到的範圍（中心約 ±1.6 U）
+  const leaves = (n) => {
+    ctx.fillStyle = ctx.strokeStyle = shade;
+    for (let b = 0; b < n; b++) {
+      let x = (rnd() - 0.5) * 3.4 * U, y = (rnd() - 0.5) * 3.4 * U, ang = rnd() * Math.PI * 2;
+      const segs = 4 + Math.floor(rnd() * 4), len = (0.16 + rnd() * 0.08) * u;
+      ctx.lineWidth = 0.02 * u;
+      for (let i = 0; i < segs; i++) {
+        const nx = x + Math.cos(ang) * len, ny = y + Math.sin(ang) * len;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke();
+        for (const sd of [-1, 1]) {
+          if (rnd() < 0.15) continue;
+          const la = ang + sd * (0.5 + rnd() * 0.5), ll = (0.26 + rnd() * 0.16) * u, lw = ll * (0.36 + rnd() * 0.14);
+          ctx.save(); ctx.translate(nx + Math.cos(la) * ll * 0.5, ny + Math.sin(la) * ll * 0.5); ctx.rotate(la);
+          ctx.beginPath(); ctx.ellipse(0, 0, ll / 2, lw / 2, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        }
+        x = nx; y = ny; ang += (rnd() - 0.5) * 0.6;
+      }
+    }
+  };
+  // 棕櫚葉：從畫面一側伸進來的幾片大葉，中軸兩側是細長、往前斜的葉片
+  const palm = () => {
+    fill('#fff');
+    ctx.strokeStyle = ctx.fillStyle = shade;
+    for (let f = 0; f < 3; f++) {
+      const ox = -1.7 * U + rnd() * 0.3 * U, oy = (-0.9 + f * 0.9 + rnd() * 0.3) * U;
+      const a0 = (rnd() - 0.5) * 0.5 + (f - 1) * 0.35, L = (2.0 + rnd() * 0.6) * u, bend = (rnd() - 0.5) * 0.5;
+      ctx.lineWidth = 0.025 * u;
+      const at = (t) => [ox + Math.cos(a0 + bend * t) * L * t, oy + Math.sin(a0 + bend * t) * L * t];
+      ctx.beginPath(); ctx.moveTo(...at(0)); for (let t = 0.04; t <= 1.001; t += 0.04) ctx.lineTo(...at(t)); ctx.stroke();
+      for (let t = 0.08; t < 0.98; t += 0.06) {
+        const [px, py] = at(t), dir = a0 + bend * t, ll = (0.62 * Math.sin(Math.PI * Math.min(1, t * 1.05)) + 0.08) * u, w = 0.04 * u;
+        // 每片小葉是細長的橢圓，從中軸往前斜伸出
+        for (const sd of [-1, 1]) {
+          const la = dir + sd * (0.55 + rnd() * 0.15);
+          ctx.beginPath(); ctx.ellipse(px + Math.cos(la) * ll / 2, py + Math.sin(la) * ll / 2, ll / 2, w, la, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+  };
+  switch (state.gobo) {
+    case 'window': windowPanes(); break;
+    case 'blinds': {
+      fill(shade);
+      const w = 2.8 * u, h = 2.8 * u, p = 0.16 * u;
+      ctx.fillStyle = '#fff';
+      for (let y = -h / 2; y < h / 2; y += p) ctx.fillRect(-w / 2, y, w, p * 0.56);
+      break;
+    }
+    case 'leaves': fill('#fff'); leaves(Math.round(14 / state.goboSize ** 2)); break;
+    case 'windowLeaves': windowPanes(); leaves(Math.round(6 / state.goboSize ** 2)); break;
+    case 'palm': palm(); break;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // 邊緣柔和：對亮度做三次方框模糊（近似高斯），模糊半徑跟著圖案大小；越柔和，擋光物離紙越遠的感覺
+  const R = Math.max(1, Math.round(state.goboSoft * 0.09 * u));
+  const img = ctx.getImageData(0, 0, S, S), d = img.data, a = new Float32Array(S * S), tmp = new Float32Array(S * S);
+  for (let i = 0; i < S * S; i++) a[i] = d[i * 4];
+  const pass = (src, dst, horiz) => {
+    const n = 2 * R + 1;
+    for (let o = 0; o < S; o++) {
+      const base = horiz ? o * S : o, stride = horiz ? 1 : S;
+      const at = (i) => src[base + (i < 0 ? 0 : i >= S ? S - 1 : i) * stride];
+      let sum = 0;
+      for (let i = -R; i <= R; i++) sum += at(i);
+      for (let i = 0; i < S; i++) {
+        dst[base + i * stride] = sum / n;
+        sum += at(i + R + 1) - at(i - R);
+      }
+    }
+  };
+  for (let k = 0; k < 3; k++) { pass(a, tmp, true); pass(tmp, a, false); }
+  for (let i = 0; i < S * S; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = a[i]; d[i * 4 + 3] = 255; }
+  ctx.putImageData(img, 0, 0);
+  if (!goboTex) {
+    goboTex = new THREE.CanvasTexture(c);
+    goboTex.colorSpace = THREE.NoColorSpace; // 直接當成光的倍率
+  }
+  goboTex.needsUpdate = true;
+  return goboTex;
 }
 
 function setBackground() {
@@ -2057,7 +2181,7 @@ function bindLayers() {
 /* ---------- 5 場景 ---------- */
 
 // 場景偏好（光線、桌面顏色與材質、陰影柔和度）存在瀏覽器，下次打開沿用
-const SCENE_KEYS = ['light', 'az', 'bg', 'soft', 'fill', 'rim', 'tint', 'tableTex', 'quality', 'focal', 'ao', 'env'];
+const SCENE_KEYS = ['light', 'az', 'bg', 'soft', 'fill', 'rim', 'tint', 'tableTex', 'quality', 'focal', 'ao', 'env', 'gobo', 'goboSize', 'goboSoft', 'goboStrength', 'goboRot'];
 // 預設值更新時換一個鍵，讓舊的瀏覽器紀錄不會蓋掉新預設
 const PREFS_KEY = 'proofroom-scene-v3';
 function loadScenePrefs() {
@@ -2067,6 +2191,7 @@ function loadScenePrefs() {
     if (!LIGHTS[state.light]) state.light = 'natural';
     if (!TABLES[state.tableTex]) state.tableTex = 'paper';
     if (!TINTS[state.tint]) state.tint = 'neutral';
+    if (!GOBOS[state.gobo]) state.gobo = 'none';
   } catch { /* 無法讀取時使用內建預設 */ }
 }
 function saveScenePrefs() {
@@ -2092,6 +2217,16 @@ function bindScene() {
   });
   $('#az').value = state.az;
   $('#az').addEventListener('input', (e) => { state.az = +e.target.value; updateLight(); });
+  // 光影投影：選了圖案才顯示調整滑桿；調整時重畫圖案貼圖
+  const gb = $('#gobo');
+  gb.innerHTML = Object.entries(GOBOS).map(([k, g]) => `<option value="${k}">${g.name}</option>`).join('');
+  gb.value = state.gobo;
+  $('#gobo-opts').hidden = state.gobo === 'none';
+  gb.addEventListener('change', () => { state.gobo = gb.value; $('#gobo-opts').hidden = state.gobo === 'none'; updateLight(); invalidate(); });
+  for (const [id, k] of [['#gobo-size', 'goboSize'], ['#gobo-soft', 'goboSoft'], ['#gobo-strength', 'goboStrength'], ['#gobo-rot', 'goboRot']]) {
+    $(id).value = state[k];
+    $(id).addEventListener('input', (e) => { state[k] = +e.target.value; updateLight(); invalidate(); });
+  }
   $('#bg').value = state.bg;
   $('#bg').addEventListener('input', (e) => {
     state.bg = e.target.value; setBackground();
@@ -2321,7 +2456,7 @@ function updateRail() {
   $('#sum-finish').textContent = on.length ? on.map((L) => (FINISHES[L.type]?.name || L.type).split(/[ （/]/)[0]).join('・') : '無';
   const comp = $('#ph-comp').selectedOptions[0];
   $('#sum-photo').textContent = `${PHOTO_SIZES[state.photo.size].name.split('（')[0]}${comp ? `・${comp.textContent.split('（')[0]}` : ''}`;
-  $('#sum-scene').textContent = `${LIGHTS[state.light].name.split('：')[0].split('（')[0]}・${TABLES[state.tableTex].name}`;
+  $('#sum-scene').textContent = `${LIGHTS[state.light].name.split('：')[0].split('（')[0]}・${TABLES[state.tableTex].name}${state.gobo !== 'none' ? `・${GOBOS[state.gobo].name}` : ''}`;
 }
 
 function bindPhoto() {
