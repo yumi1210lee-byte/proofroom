@@ -1313,7 +1313,7 @@ const mountMats = {};
 function mountMat(kind) {
   if (mountMats[kind]) return mountMats[kind];
   const M = {
-    clip: () => new THREE.MeshStandardMaterial({ color: 0xb9b9b8, roughness: 0.34, metalness: 1 }),
+    clip: () => new THREE.MeshStandardMaterial({ color: 0x9b9b9a, roughness: 0.36, metalness: 1 }),
     wire: () => new THREE.MeshStandardMaterial({ color: 0xd9d9d6, roughness: 0.22, metalness: 1 }),
     // 鋼索：絞線的溝槽用貼圖表現（ropeMaps）
     rope: () => new THREE.MeshStandardMaterial({ color: 0xe2e2df, roughness: 0.42, metalness: 0.6, ...ropeMaps() }),
@@ -1330,8 +1330,8 @@ function frameMat() {
   const key = 'frame-' + state.frameTone;
   return (mountMats[key] ||= new THREE.MeshStandardMaterial({ color: col, roughness: rough, metalness: state.frameTone === 'metal' ? 0.85 : 0 }));
 }
-// 細管（夾子的鐵線）：把折線的每個轉角磨圓後掃成圓管。pts：[x, y, z, 轉角半徑]
-function bentWire(pts, r, mat) {
+// 把折線的每個轉角磨圓。pts：[x, y, z, 轉角半徑]
+function roundPath(pts) {
   const V = pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)), out = [V[0]];
   for (let i = 1; i < V.length - 1; i++) {
     const P = V[i], a = V[i - 1].clone().sub(P), b = V[i + 1].clone().sub(P);
@@ -1340,7 +1340,33 @@ function bentWire(pts, r, mat) {
     for (let k = 0; k <= 8; k++) { const t = k / 8; out.push(p.clone().multiplyScalar((1 - t) ** 2).addScaledVector(P, 2 * t * (1 - t)).addScaledVector(q, t * t)); }
   }
   out.push(V[V.length - 1]);
-  return new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(out, false, 'centripetal'), 200, r, 10), mat);
+  return out;
+}
+// 夾子的鐵線：沿磨圓後的折線掃成圓管
+const bentWire = (pts, r, mat) => new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(roundPath(pts), false, 'centripetal'), 200, r, 10), mat);
+// 折彎的薄鐵片：path 是側面看的中線（Vector3，只用 y、z），厚 t，沿 x 從 x0 到 x1。
+//   內外兩面沿彎曲處平滑，切邊是平的
+function bentSheet(path, t, x0, x1) {
+  const pos = [], nor = [], A = new THREE.Vector3(), B = new THREE.Vector3();
+  const quad = (p, n) => { // p：依序繞一圈的四個角；n：各角的法線。繞的方向和法線相反時反過來
+    A.copy(p[1]).sub(p[0]).cross(B.copy(p[2]).sub(p[0]));
+    for (const k of A.dot(n[0]) >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) { pos.push(...p[k].toArray()); nor.push(...n[k].toArray()); }
+  };
+  const last = path.length - 1;
+  const N = path.map((_, i) => { const a = path[Math.max(i - 1, 0)], b = path[Math.min(i + 1, last)]; return new THREE.Vector3(0, b.z - a.z, a.y - b.y).normalize(); });
+  const at = (i, side, x) => path[i].clone().addScaledVector(N[i], (side * t) / 2).setX(x);
+  for (let i = 0; i < last; i++) {
+    for (const s of [1, -1]) {
+      const n0 = N[i].clone().multiplyScalar(s), n1 = N[i + 1].clone().multiplyScalar(s);
+      quad([at(i, s, x0), at(i + 1, s, x0), at(i + 1, s, x1), at(i, s, x1)], [n0, n1, n1, n0]);
+    }
+    for (const [x, d] of [[x0, -1], [x1, 1]]) { const n = new THREE.Vector3(d, 0, 0); quad([at(i, 1, x), at(i + 1, 1, x), at(i + 1, -1, x), at(i, -1, x)], [n, n, n, n]); }
+  }
+  for (const [i, j] of [[0, 1], [last, last - 1]]) { const n = path[i].clone().sub(path[j]).setX(0).normalize(); quad([at(i, 1, x0), at(i, -1, x0), at(i, -1, x1), at(i, 1, x1)], [n, n, n, n]); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  return geo;
 }
 
 // 用鋼索吊著的品項：離牆一段距離，影子落在後方的牆上
@@ -1440,29 +1466,24 @@ function gripAt(g, x, top) {
   const t = full < 14 ? Math.max(full * Math.cos(a), 0.2) : Math.min(thickness(), 3);
   return { z: full < 14 ? (f + k) / 2 : f - t / 2 / Math.max(Math.cos(a), 0.3), t, a };
 }
-// 長尾夾：銀色鋼片折成三角形的夾身（上面是寬的夾背、下面夾住紙），前後兩支鐵線把手往上翻、在上方靠攏
+// 長尾夾：一片薄鋼片折三面成夾身（上面是夾背、前後兩片往下夾住紙，左右兩端是空的），前後兩支鐵線把手往上翻、在上方靠攏
 //   x：夾子中心；top：紙的上緣；zc：紙厚的中心；T：紙厚
 // 市面上最小的長尾夾（Micro）：寬 1/2 吋。實際尺寸固定，不隨品項放大
 const CLIP_W = 12.7;
 function binderClip(x, top, zc, T, cw) {
   const g = new THREE.Group();
-  const ch = cw * 0.62, up = cw * 0.1, d = Math.max(cw * 0.46, T + 2), jaw = T / 2 + 0.5, wire = cw * 0.031;
-  const s = new THREE.Shape();
-  s.moveTo(-d / 2, up); s.lineTo(d / 2, up); s.lineTo(jaw, up - ch); s.lineTo(-jaw, up - ch); s.closePath();
-  const bev = cw * 0.02;
-  const body = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: cw - 2 * bev, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 3 }).translate(0, 0, -(cw - 2 * bev) / 2).rotateY(-Math.PI / 2), mountMat('clip'));
-  body.position.set(x, top, zc);
-  g.add(body);
+  const ch = cw * 0.62, up = cw * 0.1, d = Math.max(cw * 0.46, T + 2), wire = cw * 0.031;
+  const t = cw * 0.028, rr = cw * 0.066, y0 = top + up - ch, y1 = top + up; // t：鋼片厚；rr：夾口捲邊的外半徑
+  const steel = (path, a, b) => g.add(new THREE.Mesh(bentSheet(path, t, x + a * cw, x + b * cw), mountMat('clip')));
+  const jaw = T / 2 + t / 2, bend = cw * 0.05;
+  steel(roundPath([[0, y0, zc - jaw], [0, y0 + ch * 0.12, zc - jaw, bend], [0, y1 - t / 2, zc - d / 2, bend], [0, y1 - t / 2, zc + d / 2, bend], [0, y0 + ch * 0.12, zc + jaw, bend], [0, y0, zc + jaw]]), -0.5, 0.5);
   // 把手（同實物）：兩隻腳往外折、插在夾口捲邊裡，兩側往上收成細頸，再張開成寬的圓環
-  const hl = cw * 0.98, y0 = top + up - ch, y1 = top + up, gap = cw * 0.1; // hl：高出夾背的長度；gap：前後兩個環離中心的距離
+  const hl = cw * 0.98, gap = cw * 0.1; // hl：高出夾背的長度；gap：前後兩個環離中心的距離
   for (const sz of [-1, 1]) {
-    // 夾口捲邊：中間一段加左右兩小段，缺口處露出把手的腳
-    for (const [a, b] of [[-0.5, -0.36], [-0.17, 0.17], [0.36, 0.5]]) {
-      const roll = new THREE.Mesh(new THREE.CylinderGeometry(wire * 1.75, wire * 1.75, (b - a) * cw, 16).rotateZ(Math.PI / 2), mountMat('clip'));
-      roll.position.set(x + ((a + b) / 2) * cw, y0, zc + sz * (jaw + wire * 1.2));
-      g.add(roll);
-    }
-    const z0 = jaw + wire * 1.2, z1 = d / 2 + bev + wire * 1.1;
+    // 夾口：鋼片往外捲成管狀包住鐵線。中間一段加左右兩小段，缺口處露出把手的腳
+    const curl = Array.from({ length: 25 }, (_, i) => { const a = Math.PI + (i / 24) * 1.8 * Math.PI; return new THREE.Vector3(0, y0 + Math.sin(a) * (rr - t / 2), zc + sz * (T / 2 + rr + Math.cos(a) * (rr - t / 2))); });
+    for (const [a, b] of [[-0.5, -0.36], [-0.17, 0.17], [0.36, 0.5]]) steel(curl, a, b);
+    const z0 = T / 2 + rr, z1 = d / 2 + t / 2 + wire * 1.1;
     const zAt = (h) => zc + sz * (h < 0 ? z0 + (z1 - z0) * (1 + h / ch) : z1 + (gap - z1) * (h / hl));
     // [離中心的距離, 高出夾背多少, 轉角半徑]，都以夾寬為單位
     const half = [[0.46, -ch / cw, 0], [0.235, -ch / cw, 0.07], [0.165, 0, 0.12], [0.095, 0.5, 0.2], [0.285, 0.74, 0.13], [0.2, 0.98, 0.17]];
