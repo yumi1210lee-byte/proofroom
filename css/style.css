@@ -357,6 +357,8 @@ input[type="range"]:hover { border-color: var(--ink-2); }
 .views button:hover { background: var(--raised); color: var(--ink); }
 .views button[aria-pressed="true"] { background: var(--sel); color: var(--sel-ink); }
 .hud-sliders { gap: 16px; padding: 5px 14px; }
+#roll-reset { min-width: 4ch; text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+#roll-reset:disabled { opacity: .5; cursor: default; text-decoration: none; }
 .hs { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); }
 .hs input[type="range"] { width: 120px; }
 .hs[hidden] { display: none; }
@@ -408,6 +410,7 @@ input[type="range"]:hover { border-color: var(--ink-2); }
   .hud { position: static; padding: 8px; }
   .views, .hud-sliders { backdrop-filter: none; background: transparent; }
   /* 滑桿：每條一行、標籤固定寬度，外框用圓角矩形（膠囊形換行後文字會超出圓弧） */
+  #hs-roll { grid-template-columns: auto minmax(0, 1fr) auto; }
   .hud-sliders { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; width: 100%; padding: 10px 14px; border-radius: 16px; }
   .hs { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 10px; }
   .hs input[type="range"] { width: 100%; }

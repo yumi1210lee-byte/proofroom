@@ -68,6 +68,7 @@
         <label class="hs" id="hs-disc"><span id="disc-label">取出唱片</span><input type="range" id="disc" min="0" max="1" step="0.01"></label>
         <label class="hs" id="hs-bk" hidden><span>翻開歌本</span><input type="range" id="bkopen" min="0" max="1" step="0.01"></label>
         <label class="hs" id="hs-fan" hidden><span>頁面散開</span><input type="range" id="bkfan" min="0" max="1" step="0.01"></label>
+        <div class="hs" id="hs-roll" title="也可以按住 Alt（Mac：Option）在畫面上拖曳"><label for="roll">畫面傾斜</label><input type="range" id="roll" min="-180" max="180" step="1" value="0"><button type="button" class="linkbtn" id="roll-reset" title="轉正" aria-label="轉正" disabled>0°</button></div>
         <label class="check hs"><input type="checkbox" id="sweep"> 自動掃光</label>
       </div>
     </div>
@@ -231,10 +232,12 @@
       </div>
       <div class="gobo-opts" id="wall-opts" hidden>
         <div class="row"><label for="mount">掛法</label><select id="mount"></select></div>
-        <div class="row" id="frame-tone-row"><label for="frame-tone">框／桿顏色</label><select id="frame-tone"></select></div>
+        <div class="row" id="hang-gap-row"><label for="hang-gap">離牆距離</label><input type="range" id="hang-gap" min="0.03" max="0.8" step="0.01"></div>
+        <div class="row" id="frame-tone-row"><label for="frame-tone">畫框顏色</label><select id="frame-tone"></select></div>
         <label class="check"><input type="checkbox" id="floor"> 顯示地板</label>
         <div class="sub-rows" id="floor-rows">
           <div class="row"><label for="floor-color">地板顏色</label><input type="color" id="floor-color"></div>
+          <div class="row"><label for="floor-tex">地板材質</label><select id="floor-tex"></select></div>
           <div class="row"><label for="floor-gap">離地距離</label><input type="range" id="floor-gap" min="0.01" max="1.5" step="0.01"></div>
         </div>
       </div>
