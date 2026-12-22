@@ -281,6 +281,11 @@ input[type="range"]:hover { border-color: var(--ink-2); }
 .icon:hover { color: var(--ink); border-color: var(--ink-2); }
 .lb { display: grid; gap: 9px; padding: 2px 12px 12px 14px; }
 .lb .row { grid-template-columns: 72px minmax(0, 1fr); }
+.comp-opts { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--panel-2); }
+.comp-opts .row > label { display: flex; flex-direction: column; line-height: 1.3; }
+.comp-opts .row > label small { color: var(--muted); font: 11px var(--mono); }
+.linkbtn { justify-self: start; border: 0; background: none; padding: 2px 0; color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.linkbtn:hover { color: var(--ink); }
 .seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line-2); border-radius: 999px; }
 .seg button { border: 0; background: none; padding: 3px 12px; font-size: 12px; color: var(--ink-2); border-radius: 999px; }
 .seg button[aria-pressed="true"] { background: var(--sel); color: var(--sel-ink); }

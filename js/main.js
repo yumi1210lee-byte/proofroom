@@ -83,7 +83,7 @@ const state = {
   // 影片：動畫、鏡頭運動、速度、影格率、首尾相接、自動取景
   video: { anim: 'show', cam: 'push', speed: 1, fps: 30, loop: false, fit: true },
   // 商品照模式：輸出尺寸、構圖、背景
-  photo: { size: 'ig45', w: 1080, h: 1350, comp: 'single', bg: 'table', format: 'jpg', batch: false },
+  photo: { size: 'ig45', w: 1080, h: 1350, comp: 'single', cp: {}, bg: 'table', format: 'jpg', batch: false },
 };
 
 // 商品照的輸出尺寸（px）
@@ -698,12 +698,57 @@ function settle(obj) {
 
 // 依品項列出可用的構圖。open：可開合；disc：可取出唱片／光碟
 function compositionsFor(P, d) {
-  const list = [['single', '單品（依目前的開合與視角）'], ['pair', '正反面並排'], ['diag', '對角雙件（參考商品照擺法）']];
+  const list = [['single', '單品（依目前的開合與視角）'], ['pair', '正反面並排'], ['diag', '對角雙件']];
   if (P.open !== undefined) list.push(['openClosed', '闔上＋打開（對角）']);
   if (P.disc !== undefined) list.push(['reveal', '唱片／光碟抽出一半'], ['revealPair', '一件收好＋一件抽出（並排）']);
   if (P.id === 'digipak' && d.booklet !== 'none') list.push(['spread', '歌本攤開（黏貼式，參考圖）']);
-  list.push(['fan', '三件扇形堆疊']);
+  list.push(['fan', '多件扇形堆疊']);
   return list;
+}
+
+// 構圖的可調參數。位置是單件寬（W）或高（H）的倍數，換尺寸也適用；介面上換算成 mm 顯示。
+// 預設值就是原本固定的擺法
+const COMP_PARAMS = {
+  pair: [
+    { k: 'gap', name: '間距', min: 0, max: 0.8, step: 0.01, def: 0.12, unit: 'W' },
+    { k: 'dy', name: '前後錯開', min: -1, max: 1, step: 0.01, def: 0, unit: 'H' },
+  ],
+  diag: [
+    { k: 'dx', name: '左右距離', min: -1.5, max: 1.5, step: 0.01, def: 0.56, unit: 'W' },
+    { k: 'dy', name: '前後距離', min: -2, max: 2, step: 0.01, def: 1.16, unit: 'H' },
+    { k: 'rot2', name: '第二件角度', min: -90, max: 90, step: 1, def: 0, unit: 'deg' },
+    { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: 0, unit: 'deg' },
+    { k: 'sides', name: '正反面', def: 'same', choices: [['same', '兩件同一面'], ['back2', '第二件翻面'], ['back1', '第一件翻面']] },
+  ],
+  fan: [
+    { k: 'count', name: '件數', min: 2, max: 7, step: 1, def: 3, unit: 'n' },
+    { k: 'spread', name: '展開角度', min: -120, max: 120, step: 1, def: 20, unit: 'deg' },
+    { k: 'sx', name: '左右錯開', min: -1.5, max: 1.5, step: 0.01, def: 0.16, unit: 'W' },
+    { k: 'sy', name: '前後錯開', min: -1.5, max: 1.5, step: 0.01, def: -0.05, unit: 'H' },
+    { k: 'pivot', name: '轉軸', def: 'center', choices: [['center', '各自中心'], ['corner', '左下角（像手牌）'], ['bottom', '下緣中點']] },
+    { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: -4, unit: 'deg' },
+    { k: 'sides', name: '正反面', def: 'front', choices: [['front', '全部正面'], ['alt', '正反交錯'], ['top', '最上面翻面']] },
+  ],
+};
+let compUnit = { W: 100, H: 100 }; // 最近一次排構圖時單件的寬高（mm），介面換算距離用
+function compParams(comp) {
+  const defs = COMP_PARAMS[comp] || [];
+  const cur = (state.photo.cp[comp] ||= {});
+  for (const q of defs) if (!(q.k in cur)) cur[q.k] = q.def;
+  return cur;
+}
+// 兩個旋轉後的矩形（中心 x、y，寬 w、高 h，角度 deg）是否重疊：分離軸檢查
+function rectsOverlap(a, b) {
+  const corners = (r) => {
+    const c = Math.cos(r.deg * DEG), s = Math.sin(r.deg * DEG);
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [r.x + (c * u * r.w - s * v * r.h) / 2, r.y + (s * u * r.w + c * v * r.h) / 2]);
+  };
+  const A = corners(a), B = corners(b);
+  return [a.deg, a.deg + 90, b.deg, b.deg + 90].every((d) => {
+    const ax = Math.cos(d * DEG), ay = Math.sin(d * DEG);
+    const pa = A.map(([x, y]) => x * ax + y * ay), pb = B.map(([x, y]) => x * ax + y * ay);
+    return Math.max(...pa) > Math.min(...pb) + 0.01 && Math.max(...pb) > Math.min(...pa) + 0.01;
+  });
 }
 
 // 單件的佔地大小（mm，本地座標；翻面後重新讓底面貼齊桌面）
@@ -718,6 +763,9 @@ function arrange(root, instance, comp) {
   // 否則每一格都依當下的外形重新置中與量間距，打開時闔上的部分會跟著滑動
   const fz = anim.active && anim.layout;
   let putIndex = 0;
+  // 整體旋轉：所有件放在同一個群組裡一起轉
+  const rig = new THREE.Group();
+  root.add(rig);
   // 位置與間距以播放前的狀態（和靜態構圖相同）決定；貼齊桌面的高度取整段動畫最低的位置，打開時不會穿過桌面
   const frozenFootprint = (ov) => {
     const fp = (st) => {
@@ -747,7 +795,7 @@ function arrange(root, instance, comp) {
     o.position.x -= f.cx; o.position.y -= f.cy; // 以自身中心擺放
     holder.position.set(x, y, z);
     holder.rotation.z = deg * DEG;
-    root.add(holder);
+    rig.add(holder);
     return f;
   };
   const measure = (ov) => {
@@ -756,17 +804,31 @@ function arrange(root, instance, comp) {
   };
   const probe = measure({}); // 目前狀態的尺寸，用來決定間距
   const W = probe.w, H = probe.h, gap = Math.max(W, H) * 0.12;
+  compUnit = { W, H };
+  const cp = compParams(comp);
   const discOut = product().disc !== undefined ? 0.55 : undefined;
   switch (comp) {
-    case 'pair':
-      put({ flip: false, disc: 0 }, -(W + gap) / 2, 0);
-      put({ flip: true, disc: 0 }, (W + gap) / 2, 0);
+    case 'pair': {
+      const g = cp.gap * W;
+      put({ flip: false, disc: 0 }, -(W + g) / 2, cp.dy * H / 2);
+      put({ flip: true, disc: 0 }, (W + g) / 2, -cp.dy * H / 2);
       break;
-    case 'diag': case 'spread':
+    }
+    case 'spread':
       // 參考商品照的擺法：左上一件、右下一件，錯開約半個寬度
       put({}, -W * 0.28, H * 0.58);
       put({}, W * 0.28, -H * 0.58);
       break;
+    case 'diag': {
+      // 左上一件、右下一件；兩件重疊時第二件疊在第一件上面
+      const a = { x: -cp.dx * W / 2, y: cp.dy * H / 2, w: W, h: H, deg: 0 };
+      const b = { x: cp.dx * W / 2, y: -cp.dy * H / 2, w: W, h: H, deg: cp.rot2 };
+      const side = (i) => (cp.sides === 'back' + i ? { flip: !state.flip } : {});
+      put(side(1), a.x, a.y, a.deg);
+      put(side(2), b.x, b.y, b.deg, rectsOverlap(a, b) ? probe.t + 0.3 : 0);
+      rig.rotation.z = cp.rot * DEG;
+      break;
+    }
     case 'openClosed': {
       // 依闔上與全開各自的佔地錯開，上下間距至少兩者半高相加再留一點空，打開的蓋子不會壓到另一件
       const closed = measure({ open: 0 }), opened = measure({ open: 1 });
@@ -784,12 +846,34 @@ function arrange(root, instance, comp) {
       put({ disc: discOut, withDisc: true }, (W + gap) / 2 + W * 0.2, 0);
       break;
     case 'fan': {
-      // 三件由下往上疊，每件轉一點角度；上層抬高一個厚度避免穿插。
-      // 動畫時只有最上面一件會動，下面兩件維持動畫開始時的狀態（疊在一起的東西不會一起打開），
+      // 多件由下往上疊，每件轉一點角度；上層抬高一個厚度避免穿插。
+      // 動畫時只有最上面一件會動，下面幾件維持動畫開始時的狀態（疊在一起的東西不會一起打開），
       // 疊的高度也以開始時的厚度計算，不會因為打開後變高而懸空
       const still = fz ? { ...fz.states[0] } : {};
       const t = fz ? measure(still).t : probe.t;
-      [-14, -5, 6].forEach((deg, i) => put(i < 2 ? still : {}, (i - 1) * W * 0.16, (i - 1) * -H * 0.05, deg, i * (t + 0.4)));
+      const n = Math.round(cp.count), mid = (n - 1) / 2;
+      // 轉軸：各自中心旋轉；或所有件共用同一個點（左下角、下緣中點）旋轉，像攤開的手牌
+      const pv = { center: null, corner: [-W / 2, -H / 2], bottom: [0, -H / 2] }[cp.pivot];
+      const placed = [];
+      for (let i = 0; i < n; i++) {
+        const u = n > 1 ? i / (n - 1) - 0.5 : 0, deg = cp.spread * u;
+        let x = (i - mid) * cp.sx * W, y = (i - mid) * cp.sy * H;
+        if (pv) {
+          // 以共用轉軸旋轉：件的中心繞轉軸轉 deg
+          const c = Math.cos(deg * DEG), s = Math.sin(deg * DEG);
+          x += pv[0] - (c * pv[0] - s * pv[1]); y += pv[1] - (s * pv[0] + c * pv[1]);
+        }
+        const top = i === n - 1;
+        const flip = cp.sides === 'alt' ? i % 2 === 1 : cp.sides === 'top' && top;
+        const ov = top ? {} : { ...still };
+        if (flip) ov.flip = !state.flip;
+        // 只有壓在下面某一件上時才抬高（疊在那件上面）；分開擺的件都貼齊桌面
+        const r = { x, y, w: W, h: H, deg };
+        r.z = placed.reduce((z, q) => (rectsOverlap(q, r) ? Math.max(z, q.z + t + 0.3) : z), 0);
+        placed.push(r);
+        put(ov, x, y, deg, r.z);
+      }
+      rig.rotation.z = cp.rot * DEG;
       break;
     }
     default:
@@ -2013,10 +2097,58 @@ function renderPhotoComps() {
   const notes = {
     spread: '已自動切換為「不附托盤、歌本可翻開、靠近書背」，外盒與歌本攤平。要展示的跨頁在「品項與尺寸」的「攤開頁面」選，各跨頁圖稿在「圖稿」上傳。',
     openClosed: '左上為闔上、右下為完全打開。',
-    fan: '三件相同的品項，適合展示整套或限定版。',
+    fan: '多件相同的品項，適合展示整套或限定版。',
   };
   $('#ph-note').textContent = notes[state.photo.comp] || '';
+  renderCompOpts();
   renderVideoAnims();
+}
+
+// 構圖的調整滑桿：拖動時即時重排（合併到下一個畫格），鏡頭不動
+let compQueued = false;
+function queueCompRebuild() {
+  if (compQueued) return;
+  compQueued = true;
+  requestAnimationFrame(() => { compQueued = false; rebuildGeometry(false, false); });
+}
+function compValueText(q, v) {
+  if (q.unit === 'deg') return `${Math.round(v)}°`;
+  if (q.unit === 'n') return `${Math.round(v)} 件`;
+  return `${Math.round(v * compUnit[q.unit])} mm`;
+}
+function renderCompOpts() {
+  const box = $('#ph-comp-opts');
+  const comp = state.photo.comp, defs = COMP_PARAMS[comp];
+  box.innerHTML = '';
+  box.hidden = !defs;
+  if (!defs) return;
+  const cp = compParams(comp);
+  const readouts = [];
+  for (const q of defs) {
+    const id = `cp-${q.k}`, row = el('div', { class: 'row' });
+    const label = el('label', { for: id }, q.name);
+    let ctl;
+    if (q.choices) {
+      ctl = el('select', { id, onchange: () => { cp[q.k] = ctl.value; queueCompRebuild(); } });
+      ctl.innerHTML = q.choices.map(([v, n]) => `<option value="${v}" ${v === cp[q.k] ? 'selected' : ''}>${n}</option>`).join('');
+    } else {
+      const out = el('small');
+      label.append(out);
+      ctl = el('input', { id, type: 'range', min: q.min, max: q.max, step: q.step });
+      ctl.value = cp[q.k];
+      const show = () => { out.textContent = compValueText(q, cp[q.k]); };
+      readouts.push(show);
+      ctl.addEventListener('input', () => { cp[q.k] = +ctl.value; show(); syncRanges(); queueCompRebuild(); });
+      show();
+    }
+    row.append(label, ctl);
+    box.append(row);
+  }
+  const reset = el('button', { class: 'linkbtn', type: 'button', onclick: () => { state.photo.cp[comp] = {}; renderCompOpts(); queueCompRebuild(); } }, '恢復預設擺法');
+  box.append(reset);
+  // 排好之後單件的寬高才確定，距離的 mm 數重新顯示一次
+  requestAnimationFrame(() => readouts.forEach((f) => f()));
+  syncRanges();
 }
 
 // 側欄分步驟：左側步驟列一次顯示一個區塊，最後停留的步驟記在瀏覽器（讀寫失敗時從第一步開始）
@@ -2742,7 +2874,7 @@ function updateVideoNote() {
   const byReason = new Map();
   for (const [k, a] of off) byReason.set(blocks[k], [...(byReason.get(blocks[k]) || []), a.name.split('（')[0]]);
   const tips = [...byReason].map(([why, names]) => `${names.join('、')}：${why}，此構圖不提供。`);
-  if (state.photo.comp === 'fan') tips.push('三件堆疊時只有最上面一件會動。');
+  if (state.photo.comp === 'fan') tips.push('多件堆疊時只有最上面一件會動。');
   $('#vd-note').textContent = [...tips, VIDEO_NOTE].join('\n');
 }
 
