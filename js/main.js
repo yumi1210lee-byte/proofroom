@@ -1311,6 +1311,8 @@ function applyWallMode() {
   for (const b of document.querySelectorAll('[data-view]')) b.textContent = VIEW_LABELS[b.dataset.view][state.wall ? 1 : 0];
   const lab = document.querySelector('label[for="bg"]');
   if (lab) lab.textContent = state.wall ? '牆面顏色' : '桌面顏色';
+  const tl = document.querySelector('label[for="table-tex"]');
+  if (tl) tl.textContent = state.wall ? '牆面材質' : '桌面材質';
   $('#wall-opts').hidden = !state.wall;
   $('#frame-tone-row').hidden = !['hanger', 'frame', 'frameMat'].includes(state.mount);
   $('#floor-rows').hidden = !state.floor;
