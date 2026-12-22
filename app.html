@@ -8,10 +8,60 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Montserrat:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700;800&display=swap">
 <link rel="stylesheet" href="css/style.css">
+<script>
+// 啟動檢查：主程式載入或啟動失敗時，把原因顯示在畫面上，不會只留下空白的介面。
+// 刻意用一般 script（不是 module），主程式整個載不進來時也能執行
+window.proofroomBoot = (() => {
+  let done = false, box = null;
+  const PREFS = ['proofroom-scene-v3', 'proofroom-ui-v2'];
+  const TEXT = {
+    file: ['請用網址開啟', '直接雙擊開啟這個檔案時，瀏覽器不允許載入主程式。請改用網站的網址開啟。'],
+    webgl: ['瀏覽器無法開啟 3D 畫面', '瀏覽器目前沒有提供 3D 繪圖（WebGL）。請先把瀏覽器完全關閉再重新開啟；還是不行的話，到瀏覽器設定搜尋「圖形加速」並打開，或換一個瀏覽器。'],
+    lost: ['3D 畫面中斷了', '顯示卡暫時停止了這個頁面的繪圖。通常幾秒內會自動恢復；沒有恢復時請重新載入（上傳的圖稿需要重新選擇）。'],
+    load: ['程式沒有載入完整', '有檔案下載失敗，可能是網路不穩或被瀏覽器外掛擋住。請重新載入。'],
+    slow: ['還在載入', '網路較慢時需要多等一下；一直沒有出現畫面的話請重新載入。'],
+    error: ['啟動時發生錯誤', '請先重新載入；還是一樣的話，按「清除場景設定」再試一次。'],
+  };
+  function hide() { if (box) box.remove(); box = null; }
+  function show(kind, detail) {
+    const run = () => {
+      hide();
+      const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x) e.textContent = x; return e; };
+      box = el('div', 'boot-msg'); box.setAttribute('role', 'alert');
+      const row = el('div', 'boot-row'), again = el('button', 'btn', '重新載入');
+      again.onclick = () => location.reload();
+      row.append(again);
+      if (kind === 'error') {
+        const reset = el('button', 'btn ghost', '清除場景設定');
+        reset.onclick = () => { try { PREFS.forEach((k) => localStorage.removeItem(k)); } catch (e) { /* 無法存取 */ } location.reload(); };
+        row.append(reset);
+      }
+      box.append(el('b', '', TEXT[kind][0]), el('p', '', TEXT[kind][1]), row);
+      if (detail) box.append(el('code', '', detail));
+      (document.getElementById('stage') || document.body).append(box);
+    };
+    if (document.body) run(); else addEventListener('DOMContentLoaded', run);
+  }
+  function fail(err) {
+    if (done) return;
+    done = true;
+    const msg = String((err && err.message) || err || '');
+    show(location.protocol === 'file:' ? 'file' : /webgl/i.test(msg) ? 'webgl' : /import|module|fetch|load/i.test(msg) ? 'load' : 'error', msg.slice(0, 300));
+  }
+  // 捕捉階段才收得到 <script> 與模組下載失敗的事件（不會冒泡）
+  addEventListener('error', (e) => {
+    if (done) return;
+    if (e.target && e.target.tagName === 'SCRIPT') fail('load: ' + (e.target.src || 'module'));
+    else if (e.message) fail(e.error || e.message);
+  }, true);
+  const timer = setTimeout(() => { if (!done) show('slow'); }, 15000);
+  return { ok() { done = true; clearTimeout(timer); hide(); }, fail, lost: () => show('lost'), restored: hide };
+})();
+</script>
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  "three": "./vendor/three-0.170.0/build/three.module.min.js",
+  "three/addons/": "./vendor/three-0.170.0/examples/jsm/"
 } }
 </script>
 </head>

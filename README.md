@@ -174,6 +174,7 @@
 ## 專案結構
 
 ```
+vendor/             three.js 0.170（只含用到的檔案，MIT 授權）；線上版不依賴外部 CDN
 index.html          主頁（三個工作台的入口，不載入 three.js）
 app.html            工作台介面骨架（?c=album|print|box 指定類別）
 css/style.css       樣式（深色主題）

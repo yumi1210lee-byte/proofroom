@@ -46,7 +46,9 @@ const envTag = `<script type="application/octet-stream" id="asset-studio-env">${
 function appPage(cat) {
   const c = CATEGORIES.find((x) => x.id === cat);
   const flags = cat ? `window.__PROOFROOM_CATEGORY__ = '${cat}';` : '';
-  let html = read('app.html');
+  // 離線單檔讀不到同資料夾的模組（file://），three.js 改從 CDN 載入
+  let html = read('app.html').split('./vendor/three-0.170.0/build/three.module.min.js').join('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js')
+    .split('./vendor/three-0.170.0/').join('https://cdn.jsdelivr.net/npm/three@0.170.0/');
   if (c) html = html.replace(/<title>[^<]*<\/title>/, `<title>Proofroom 打樣室・${c.name}</title>`);
   html = html.replace('<link rel="stylesheet" href="css/style.css">', () => `<style>\n${css}</style>`);
   return html.replace('<script type="module" src="js/main.js"></script>',

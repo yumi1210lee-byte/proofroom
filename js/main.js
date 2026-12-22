@@ -113,7 +113,15 @@ const sideNames = () => product().sides || ['外側', '內側'];
 /* ================= 3D 場景 ================= */
 
 const host = $('#view3d');
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+// 顯示卡資源吃緊時，要求較高的設定可能開不起來：依序降低要求再試，都失敗才放棄（由啟動檢查顯示原因）
+const renderer = (() => {
+  const base = { antialias: true, preserveDrawingBuffer: true, alpha: true };
+  let last;
+  for (const o of [base, { ...base, antialias: false }, { ...base, antialias: false, powerPreference: 'low-power' }]) {
+    try { return new THREE.WebGLRenderer(o); } catch (e) { last = e; }
+  }
+  throw last;
+})();
 // 觸控裝置（手機、平板）最高 1.5 倍解析度，桌機最高 2 倍：畫面差異不大，運算量少很多
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, matchMedia('(pointer: coarse)').matches ? 1.5 : 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -3861,4 +3869,20 @@ async function init() {
 // 方便在瀏覽器主控台操作或自動化截圖
 window.proofroom = { THREE, state, scene, camera, renderer, controls, bounds, key, surfaces: () => surfaces, masks: () => lastMasks, setView: (v) => setView(v, true), selectProduct, regen: regenTextures, texWorker: () => !!texWorker };
 
-init();
+// 顯示卡中斷（驅動程式重置、切換顯示卡、記憶體不足）：說明狀況，恢復後重算只存在顯示卡上的貼圖
+renderer.domElement.addEventListener('webglcontextlost', () => window.proofroomBoot?.lost());
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  slateTex = null;
+  setTableTexture();
+  applyGround(floor.material, state.floorTex);
+  // 環境反射也只存在顯示卡上，重新產生
+  envs.studio = new THREE.PMREMGenerator(renderer).fromScene(studioEnvironment(), 0.035).texture;
+  envs.hdri = null;
+  applyEnv();
+  loadHDRI().then(applyEnv).catch(() => { /* 沿用內建柔光箱 */ });
+  updateContactShadow();
+  window.proofroomBoot?.restored();
+  invalidate(1000);
+});
+
+init().then(() => window.proofroomBoot?.ok(), (e) => { console.error(e); window.proofroomBoot?.fail(e); });
