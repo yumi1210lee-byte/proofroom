@@ -29,7 +29,7 @@ const LIGHTS = {
   natural: { name: '商品柔光（預設）', env: 0.5, key: 2.3, elev: 38, spread: 0.5, glint: 2.6 },
   daylight: { name: '窗邊日光', env: 0.35, key: 3.0, elev: 28, spread: 0.45, warm: true, glint: 1.8 },
   grazing: { name: '側光：凸顯壓紋與紙紋', env: 0.25, key: 3.4, elev: 10, spread: 0.8, glint: 0.8 },
-  dramatic: { name: '暗調：凸顯燙金與局部光', env: 0.35, key: 0.8, elev: 60, spread: 0.4, glint: 5, bg: '#2a2b2e' },
+  dramatic: { name: '暗調：凸顯燙金與局部光', env: 0.35, key: 0.8, elev: 60, spread: 0.4, glint: 5 },
 };
 const TABLES = {
   plain: { name: '素面' },
@@ -79,7 +79,7 @@ const state = {
     newLayer('spotuv', { params: { raised: 0.35 } }),
     newLayer('emboss', { params: { depth: 0.35, soft: 0.6 } }),
   ],
-  light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, mount: 'clips', hangGap: 0.18, frameTone: 'black', floor: false, floorTex: 'plain', floorColor: '#6e6e6d', floorGap: 0.35,
+  light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, mount: 'clips', hangGap: 0.18, frameTone: 'black',
   view: '3d', dieSide: 'out', dieArt: true, dieFinish: true,
   bkOpen: 1, // 可翻開的歌本翻開多少（0 = 闔上，1 = 攤平在「攤開頁面」）
   bkFan: 0.6, // 翻開途中其他頁面跟著散開的程度
@@ -373,21 +373,16 @@ float mottle(vec2 mm) {
   vec2 q = vec2(mFbm(p), mFbm(p + vec2(5.2, 1.3)));
   return 0.7 * mFbm(p + 1.6 * q) + 0.3 * mFbm(mm / 7.0);
 }`;
-// axes：平面所在的兩個世界座標軸（桌面 xz、地板 xy）
-function addMottle(m, axes) {
-  m.userData.mottle = { value: 0 };
-  m.customProgramCacheKey = () => 'mottle-' + axes;
-  m.onBeforeCompile = (sh) => {
-    sh.uniforms.uMottle = m.userData.mottle;
-    sh.vertexShader = sh.vertexShader
-      .replace('void main() {', 'varying vec2 vTP;\nvoid main() {')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTP = (modelMatrix * vec4(transformed, 1.0)).' + axes + ' * 100.0;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('void main() {', MOTTLE_GLSL + '\nvoid main() {')
-      .replace('#include <map_fragment>', '#include <map_fragment>\n\tdiffuseColor.rgb *= 1.0 + uMottle * mottle(vTP);');
-  };
-}
-addMottle(table.material, 'xz');
+table.material.userData.mottle = { value: 0 };
+table.material.onBeforeCompile = (sh) => {
+  sh.uniforms.uMottle = table.material.userData.mottle;
+  sh.vertexShader = sh.vertexShader
+    .replace('void main() {', 'varying vec2 vTP;\nvoid main() {')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTP = (modelMatrix * vec4(transformed, 1.0)).xz * 100.0;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('void main() {', MOTTLE_GLSL + '\nvoid main() {')
+    .replace('#include <map_fragment>', '#include <map_fragment>\n\tdiffuseColor.rgb *= 1.0 + uMottle * mottle(vTP);');
+};
 table.rotation.x = -Math.PI / 2;
 table.receiveShadow = true;
 scene.add(table);
@@ -675,7 +670,6 @@ function rebuildGeometry(frame, recenter = frame) {
   productObj = root;
   // 動畫進行中取景範圍固定為整段動畫的範圍，燈光與鏡頭不會跟著每一格的外形跳動
   bounds.copy(anim.bounds || boundsOf(root));
-  updateFloor();
   updateSlateTile();
   updateHangLines();
   updateLight();
@@ -1096,8 +1090,6 @@ function setView(name, instant) {
     dist = (r / sinH) * Math.max(1, 1 / aspect) * 1.08;
   }
   const to = c.clone().add(dir.multiplyScalar(dist));
-  // 牆面＋地板：鏡頭不低於地板（牆的下方是 +Z）
-  if (floor.visible) to.z = Math.min(to.z, floor.position.z - dist * 0.02);
   controls.minDistance = r * 0.3;
   controls.maxDistance = r * 12;
   tableFog = new THREE.Fog(state.bg, dist * 2.2, dist * 7);
@@ -1146,11 +1138,9 @@ function updateLight(sweep = 0) {
   scene.environmentRotation.y = (state.az + sweep - (hdri ? HDRI_KEY_AZ : SOFTBOX_AZ)) * DEG;
 }
 
-// 桌面（牆面）與地板共用同一組材質選項
-function setTableTexture() { applyGround(table.material, state.tableTex); }
-function applyGround(m, key) {
-  const T = TABLES[key];
-  // 板岩的貼圖由桌面與地板共用，換材質時不能釋放
+function setTableTexture() {
+  const T = TABLES[state.tableTex], m = table.material;
+  // 板岩的貼圖只算一次、之後重複使用，換材質時不能釋放
   for (const k of ['map', 'normalMap']) { if (m[k] && !m[k].userData.shared) m[k].dispose(); m[k] = null; }
   if (T.slate) {
     const { map, normal } = slateTextures();
@@ -1323,7 +1313,7 @@ const mountMats = {};
 function mountMat(kind) {
   if (mountMats[kind]) return mountMats[kind];
   const M = {
-    clip: () => new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.32, metalness: 0.6 }),
+    clip: () => new THREE.MeshStandardMaterial({ color: 0xb9b9b8, roughness: 0.34, metalness: 1 }),
     wire: () => new THREE.MeshStandardMaterial({ color: 0xd9d9d6, roughness: 0.22, metalness: 1 }),
     line: () => new THREE.MeshStandardMaterial({ color: 0xcdc8bf, roughness: 0.35 }),
     mat: () => new THREE.MeshStandardMaterial({ color: 0xf3f1ea, roughness: 0.92 }),
@@ -1352,7 +1342,7 @@ function updateHangLines() {
   hangLines.clear();
   if (!isHung() || !productObj) return;
   const L = Math.max(dims().w || 0, dims().h || 0, 60) / 100;
-  const r = clamp(L * 0.0011, 0.0018, 0.007);
+  const r = clamp(L * 0.0011, 0.0016, 0.0055);
   productObj.updateMatrixWorld(true);
   productObj.traverse((o) => {
     if (!o.userData.hang) return;
@@ -1376,11 +1366,15 @@ function gripAt(g, x, top) {
   if (f === undefined) return null;
   const f0 = hit(x - 1, 1e4, -1), f1 = hit(x + 1, 1e4, -1);
   const a = f0 === undefined || f1 === undefined ? 0 : -Math.atan2(f1 - f0, 2);
-  const t = Math.min(thickness(), 3);
-  return { z: f - t / 2 / Math.max(Math.cos(a), 0.3), t, a };
+  // 從背面再找一次：前後兩面之間就是要夾的厚度（盒子、封套是整件；半開的卡片只有那一片）
+  const k = hit(x, -1e4, 1), full = k === undefined ? Infinity : f - k;
+  const t = full < 14 ? Math.max(full * Math.cos(a), 0.2) : Math.min(thickness(), 3);
+  return { z: full < 14 ? (f + k) / 2 : f - t / 2 / Math.max(Math.cos(a), 0.3), t, a };
 }
-// 長尾夾：黑色鋼片折成三角形的夾身（上面是寬的夾背、下面夾住紙），前後兩支鐵線把手往上翻、在上方靠攏
+// 長尾夾：銀色鋼片折成三角形的夾身（上面是寬的夾背、下面夾住紙），前後兩支鐵線把手往上翻、在上方靠攏
 //   x：夾子中心；top：紙的上緣；zc：紙厚的中心；T：紙厚
+// 市面上最小的長尾夾（Micro）：寬 1/2 吋。實際尺寸固定，不隨品項放大
+const CLIP_W = 12.7;
 function binderClip(x, top, zc, T, cw) {
   const g = new THREE.Group();
   const ch = cw * 0.62, up = cw * 0.1, d = Math.max(cw * 0.46, T + 2), jaw = T / 2 + 0.5, wire = cw * 0.026;
@@ -1421,10 +1415,11 @@ function mountOnWall(obj) {
   switch (state.mount) {
     case 'clips': {
       // 上緣左右各一個長尾夾；離牆的距離在 rebuildGeometry 整組抬高（hangLift），釣線由 updateHangLines 產生
-      const cw = clamp(W * 0.115, 15, 51);
       for (const sx of [-1, 1]) {
-        const x = cx + sx * (W / 2 - Math.max(cw * 0.72, W * 0.09));
-        const at = T > cw * 0.6 ? gripAt(g, x, top) : null;
+        const x = cx + sx * (W / 2 - Math.max(CLIP_W * 0.8, W * 0.075));
+        const at = T > 2 ? gripAt(g, x, top) : null;
+        // 盒裝或很厚的品項夾不進最小的夾子，依厚度換大一點的
+        const cw = Math.max(CLIP_W, (at ? at.t : T) * 1.5);
         const c = at ? binderClip(0, top, 0, at.t, cw) : binderClip(x, top, T / 2, T, cw);
         if (at) { c.position.set(x, 0, at.z); c.rotation.y = at.a; }
         c.traverse((o) => { if (o.isMesh) o.userData.prop = true; });
@@ -1466,19 +1461,6 @@ function mountOnWall(obj) {
   return g;
 }
 
-// 地板：牆面模式時在物件下方（牆的下方是 +Z）放一片水平的地板，從牆面往外延伸
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(Math.PI), new THREE.MeshStandardMaterial({ color: 0x6e6e6d, roughness: 0.95 }));
-addMottle(floor.material, 'xy');
-floor.receiveShadow = true;
-floor.visible = false;
-scene.add(floor);
-function updateFloor() {
-  floor.visible = state.wall && state.floor && backdrop() === 'table';
-  if (!floor.visible) return;
-  const size = bounds.getSize(new THREE.Vector3());
-  floor.material.color.set(state.floorColor);
-  floor.position.set(bounds.getCenter(new THREE.Vector3()).x, 100, bounds.max.z + state.floorGap * Math.max(size.x, size.z));
-}
 // 切換桌面／牆面：鏡頭 up、旋轉限制、視角按鈕名稱
 function applyWallMode() {
   camera.up.set(0, state.wall ? 0 : 1, state.wall ? -1 : 0);
@@ -1494,10 +1476,9 @@ function applyWallMode() {
   if (lab) lab.textContent = state.wall ? '牆面顏色' : '桌面顏色';
   const tl = document.querySelector('label[for="table-tex"]');
   if (tl) tl.textContent = state.wall ? '牆面材質' : '桌面材質';
-  $('#wall-opts').hidden = $('#floor-opts').hidden = !state.wall;
+  $('#wall-opts').hidden = !state.wall;
   $('#frame-tone-row').hidden = !state.mount.startsWith('frame');
   $('#hang-gap-row').hidden = state.mount !== 'clips';
-  $('#floor-rows').hidden = !state.floor;
 }
 
 /* ---------- 光影投影（窗影、葉影） ---------- */
@@ -2534,7 +2515,7 @@ function bindLayers() {
 /* ---------- 5 場景 ---------- */
 
 // 場景偏好（光線、桌面顏色與材質、陰影柔和度）存在瀏覽器，下次打開沿用
-const SCENE_KEYS = ['light', 'az', 'bg', 'soft', 'fill', 'rim', 'tint', 'tableTex', 'quality', 'focal', 'ao', 'env', 'gobo', 'goboSize', 'goboSoft', 'goboStrength', 'goboRot', 'wall', 'mount', 'hangGap', 'frameTone', 'floor', 'floorTex', 'floorColor', 'floorGap'];
+const SCENE_KEYS = ['light', 'az', 'bg', 'soft', 'fill', 'rim', 'tint', 'tableTex', 'quality', 'focal', 'ao', 'env', 'gobo', 'goboSize', 'goboSoft', 'goboStrength', 'goboRot', 'wall', 'mount', 'hangGap', 'frameTone'];
 // 預設值更新時換一個鍵，讓舊的瀏覽器紀錄不會蓋掉新預設
 const PREFS_KEY = 'proofroom-scene-v3';
 function loadScenePrefs() {
@@ -2546,7 +2527,6 @@ function loadScenePrefs() {
     if (!TINTS[state.tint]) state.tint = 'neutral';
     if (!GOBOS[state.gobo]) state.gobo = 'none';
     if (!MOUNTS[state.mount]) state.mount = 'clips'; // 舊版的膠帶、掛軸已移除
-    if (!TABLES[state.floorTex]) state.floorTex = 'plain';
     if (!FRAME_TONES[state.frameTone]) state.frameTone = 'black';
   } catch { /* 無法讀取時使用內建預設 */ }
 }
@@ -2557,19 +2537,14 @@ function saveScenePrefs() {
 }
 
 function bindScene() {
-  $('#side').addEventListener('change', (e) => { if (e.target.closest('.sec') === $('#light').closest('.sec')) saveScenePrefs(); });
+  $('#side').addEventListener('change', (e) => { if (e.target.closest('#sec-comp, #sec-scene')) saveScenePrefs(); });
   const ls = $('#light');
   ls.innerHTML = Object.entries(LIGHTS).map(([k, l]) => `<option value="${k}">${l.name}</option>`).join('');
   ls.value = state.light;
   ls.addEventListener('change', () => {
-    const prev = LIGHTS[state.light];
-    state.light = ls.value;
-    const L = LIGHTS[state.light];
-    if (L.bg) state.bg = L.bg;
-    else if (prev.bg && state.bg === prev.bg) state.bg = '#333333';
-    $('#bg').value = state.bg;
-    setBackground();
+    state.light = ls.value; // 只換光線，桌面（牆面）顏色維持使用者選的
     updateLight();
+    invalidate();
   });
   $('#az').value = state.az;
   $('#az').addEventListener('input', (e) => { state.az = +e.target.value; updateLight(); });
@@ -2586,17 +2561,6 @@ function bindScene() {
   ft.addEventListener('change', () => { state.frameTone = ft.value; rebuildGeometry(false); });
   $('#hang-gap').value = state.hangGap;
   $('#hang-gap').addEventListener('input', (e) => { state.hangGap = +e.target.value; rebuildGeometry(false, true); });
-  const fx = $('#floor-tex');
-  fx.innerHTML = Object.entries(TABLES).map(([k, t]) => `<option value="${k}">${t.name}</option>`).join('');
-  fx.value = state.floorTex;
-  fx.addEventListener('change', () => { state.floorTex = fx.value; applyGround(floor.material, state.floorTex); });
-  applyGround(floor.material, state.floorTex);
-  $('#floor').checked = state.floor;
-  $('#floor').addEventListener('change', (e) => { state.floor = e.target.checked; applyWallMode(); updateFloor(); invalidate(); });
-  $('#floor-color').value = state.floorColor;
-  $('#floor-color').addEventListener('input', (e) => { state.floorColor = e.target.value; updateFloor(); invalidate(); });
-  $('#floor-gap').value = state.floorGap;
-  $('#floor-gap').addEventListener('input', (e) => { state.floorGap = +e.target.value; updateFloor(); invalidate(); });
   applyWallMode();
   // 光影投影：選了圖案才顯示調整滑桿；調整時重畫圖案貼圖
   const gb = $('#gobo');
@@ -2728,7 +2692,6 @@ function photoSize() {
 function applyBackdrop() {
   const b = backdrop();
   table.visible = b === 'table';
-  updateFloor();
   catcher.visible = b !== 'table';
   $('#stage').classList.toggle('checker', b === 'transparent');
   // 純白背景直接當清除色（不經過色調映射）才會是 #ffffff；陰影疊在上面才看得出來（見 renderFrame）
@@ -3874,7 +3837,6 @@ renderer.domElement.addEventListener('webglcontextlost', () => window.proofroomB
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   slateTex = null;
   setTableTexture();
-  applyGround(floor.material, state.floorTex);
   // 環境反射也只存在顯示卡上，重新產生
   envs.studio = new THREE.PMREMGenerator(renderer).fromScene(studioEnvironment(), 0.035).texture;
   envs.hdri = null;
