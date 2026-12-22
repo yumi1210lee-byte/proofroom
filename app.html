@@ -82,15 +82,16 @@
     <button data-step="sec-paper"><i>02</i><span><b>紙材</b><small id="sum-paper"></small></span></button>
     <button data-step="sec-art"><i>03</i><span><b>圖稿</b><small id="sum-art"></small></span></button>
     <button data-step="sec-finish"><i>04</i><span><b>後加工</b><small id="sum-finish"></small></span></button>
-    <button data-step="sec-scene"><i>05</i><span><b>光線與場景</b><small id="sum-scene"></small></span></button>
-    <button data-step="photo-sec" class="rail-out"><i>06</i><span><b>輸出圖片／影片</b><small id="sum-photo"></small></span></button>
+    <button data-step="sec-comp"><i>05</i><span><b>構圖</b><small id="sum-comp"></small></span></button>
+    <button data-step="sec-scene"><i>06</i><span><b>光線與場景</b><small id="sum-scene"></small></span></button>
+    <button data-step="photo-sec" class="rail-out"><i>07</i><span><b>輸出圖片／影片</b><small id="sum-photo"></small></span></button>
     <p class="rail-note">點選任一步驟調整設定，每一步下方是目前的設定摘要；最後一步輸出圖片。</p>
   </nav>
 
   <aside class="side" id="side">
     <section class="sec photo-sec" id="photo-sec">
-      <h2><span class="n">06 / OUTPUT</span>輸出圖片與影片</h2>
-      <p class="lead">前面的設定都完成後，在這裡輸出圖片或動畫影片：社群貼文、電商主圖、4K 或印刷用的高解析度都可以。虛線框就是輸出範圍，可以轉動畫面或切換構圖來取景。</p>
+      <h2><span class="n">07 / OUTPUT</span>輸出圖片與影片</h2>
+      <p class="lead">前面的設定都完成後，在這裡輸出圖片或動畫影片：社群貼文、電商主圖、4K 或印刷用的高解析度都可以。虛線框就是輸出範圍，可以轉動畫面來取景；要換擺法請回到「構圖」。</p>
       <div class="row">
         <label for="ph-size">尺寸</label>
         <select id="ph-size"></select>
@@ -99,11 +100,6 @@
         <label class="num"><span>寬</span><input id="ph-w" type="number" min="200" max="8000" step="10"><em>px</em></label>
         <label class="num"><span>高</span><input id="ph-h" type="number" min="200" max="8000" step="10"><em>px</em></label>
       </div>
-      <div class="row">
-        <label for="ph-comp">構圖</label>
-        <select id="ph-comp"></select>
-      </div>
-      <div class="comp-opts" id="ph-comp-opts" hidden></div>
       <div class="row">
         <label for="ph-bg">背景</label>
         <select id="ph-bg">
@@ -118,7 +114,6 @@
       </div>
       <label class="check"><input type="checkbox" id="ph-batch"> 同時輸出 IG 1:1、4:5、限動 9:16、橫幅 16:9</label>
       <button class="btn" id="ph-dl" data-download>下載圖片</button>
-      <p class="hint" id="ph-note"></p>
       <div class="grp-label vd-head">影片</div>
       <div class="row">
         <label for="vd-anim">動畫</label>
@@ -223,9 +218,9 @@
       <p class="hint">遮罩檔與圖稿同尺寸。<b>黑色（或不透明）區域 = 加工範圍</b>，白色或透明為不加工；反過來的檔案可勾選「反轉」。</p>
     </section>
 
-    <section class="sec" id="sec-scene">
-      <h2><span class="n">05 / SCENE</span>光線與場景</h2>
-      <p class="lead">調整光線角度與桌面，讓紙紋、燙金反光更明顯；下方的視角按鈕與滑桿可以轉動與開合。</p>
+    <section class="sec" id="sec-comp">
+      <h2><span class="n">05 / COMPOSITION</span>構圖</h2>
+      <p class="lead">先選放在桌面或掛在牆上，再選擺放方式。選好的構圖會一直留在畫面上，下一步可以邊看邊調整光線。</p>
       <div class="row">
         <label for="wall">場景</label>
         <select id="wall"><option value="table">桌面</option><option value="wall">牆面（海報、掛畫）</option></select>
@@ -234,6 +229,19 @@
         <div class="row"><label for="mount">掛法</label><select id="mount"></select></div>
         <div class="row" id="hang-gap-row"><label for="hang-gap">離牆距離</label><input type="range" id="hang-gap" min="0.03" max="0.8" step="0.01"></div>
         <div class="row" id="frame-tone-row"><label for="frame-tone">畫框顏色</label><select id="frame-tone"></select></div>
+      </div>
+      <div class="row">
+        <label for="ph-comp">構圖</label>
+        <select id="ph-comp"></select>
+      </div>
+      <div class="comp-opts" id="ph-comp-opts" hidden></div>
+      <p class="hint" id="ph-note"></p>
+    </section>
+
+    <section class="sec" id="sec-scene">
+      <h2><span class="n">06 / SCENE</span>光線與場景</h2>
+      <p class="lead">調整光線角度與桌面（牆面），讓紙紋、燙金反光更明顯，畫面維持上一步選的構圖；下方的視角按鈕與滑桿可以轉動與開合。</p>
+      <div class="gobo-opts" id="floor-opts" hidden>
         <label class="check"><input type="checkbox" id="floor"> 顯示地板</label>
         <div class="sub-rows" id="floor-rows">
           <div class="row"><label for="floor-color">地板顏色</label><input type="color" id="floor-color"></div>
@@ -316,7 +324,7 @@
         </div>
         </div>
       </details>
-      <p class="hint"><b>設定完成</b>：到最後一步「輸出圖片」選尺寸與構圖後下載；右上角「下載刀模 SVG」給完稿用。</p>
+      <p class="hint"><b>設定完成</b>：到最後一步「輸出圖片」選尺寸後下載；右上角「下載刀模 SVG」給完稿用。</p>
     </section>
     <p class="foot">3D 畫面為示意，實際色彩與效果請以實體打樣為準。</p>
   </aside>

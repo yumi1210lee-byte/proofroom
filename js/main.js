@@ -545,6 +545,8 @@ function composeDisc() {
 function mkCanvas(S) { const c = document.createElement('canvas'); c.width = c.height = S; return c; }
 
 let layout = null;
+let curStep = 'sec-product', lastStep = 'sec-product'; // 目前的步驟、離開輸出畫面時要回去的步驟（見 showStep）
+let builtComp = 'single'; // 畫面上目前的擺法
 let productObj = null;
 let offset = null;
 const bounds = new THREE.Box3();
@@ -648,7 +650,8 @@ function rebuildGeometry(frame, recenter = frame) {
   };
   const root = new THREE.Group();
   root.rotation.x = -Math.PI / 2;
-  if (state.view === 'photo' && state.photo.comp !== 'single') arrange(root, instance, state.photo.comp);
+  builtComp = activeComp();
+  if (builtComp !== 'single') arrange(root, instance, builtComp);
   else root.add(instance());
   root.scale.setScalar(0.01);
   root.traverse((o) => { if (o.isMesh) { const u = Array.isArray(o.material) ? {} : o.material.userData; o.castShadow = !u.noShadow; o.receiveShadow = !u.noReceive; } });
@@ -747,14 +750,23 @@ function settle(obj) {
 /* ---------- 商品照構圖 ---------- */
 
 // 依品項列出可用的構圖。open：可開合；disc：可取出唱片／光碟
+// 牆面只留適合掛著的構圖。用釣線吊著時只能同一排：上下排開（對角、闔上＋打開、歌本攤開）時，
+// 下面那件的釣線會橫過上面那件；扇形、錯位、疊放、懸浮與台座會互相卡住。
+// 貼牆與裱框沒有釣線，可以對角排，但打開或抽出唱片的擺法不適用
+const WALL_COMPS = ['single', 'pair', 'reveal', 'revealPair'];
+const FLUSH_COMPS = ['single', 'pair', 'diag'];
 function compositionsFor(P, d) {
+  const all = allCompositions(P, d);
+  if (!state.wall) return all;
+  const ok = state.mount === 'clips' ? WALL_COMPS : FLUSH_COMPS;
+  return all.filter(([k]) => ok.includes(k));
+}
+function allCompositions(P, d) {
   const list = [['single', '單品（依目前的開合與視角）'], ['pair', '正反面並排'], ['diag', '對角雙件']];
   if (P.open !== undefined) list.push(['openClosed', '闔上＋打開（對角）']);
   if (P.disc !== undefined) list.push(['reveal', '唱片／光碟抽出一半'], ['revealPair', '一件收好＋一件抽出（並排）']);
   if (P.id === 'digipak' && d.booklet !== 'none') list.push(['spread', '歌本攤開（黏貼式，參考圖）']);
   list.push(['fan', '多件扇形堆疊'], ['stagger', '錯位排列']);
-  // 疊放、懸浮與台座是桌面的擺法，掛在牆上時不適用
-  if (state.wall) return list;
   if (P.group === 'print') list.push(['stack', '一疊＋一張展示']);
   list.push(['float', '懸浮'], ['podium', '放在台座上']);
   return list;
@@ -853,7 +865,7 @@ function arrange(root, instance, comp) {
   // 動畫進行中：每件的擺放位置與間距固定（anim.layout），和播放前的靜態構圖一樣。
   // 否則每一格都依當下的外形重新置中與量間距，打開時闔上的部分會跟著滑動
   const fz = anim.active && anim.layout;
-  let putIndex = 0, hungCount = 0;
+  let putIndex = 0;
   // 整體旋轉：所有件放在同一個群組裡一起轉
   const rig = new THREE.Group();
   root.add(rig);
@@ -885,8 +897,6 @@ function arrange(root, instance, comp) {
       o.position.z -= f.minz; // 貼齊桌面（取整段動畫最低的位置，不會穿過桌面）
     } else f = footprint(o);
     o.position.x -= f.cx; o.position.y -= f.cy; // 以自身中心擺放
-    // 吊著的件：不在同一排的，後面的件依序往前掛一點，釣線才不會穿過別件
-    if (isHung() && !['pair', 'revealPair'].includes(comp)) z += hungCount++ * Math.max(dims().w || 0, dims().h || 0, 60) * 0.07;
     holder.position.set(x, y, z);
     holder.rotation.set(tilt * DEG, roll * DEG, deg * DEG, 'ZXY');
     rig.add(holder);
@@ -1476,7 +1486,7 @@ function applyWallMode() {
   if (lab) lab.textContent = state.wall ? '牆面顏色' : '桌面顏色';
   const tl = document.querySelector('label[for="table-tex"]');
   if (tl) tl.textContent = state.wall ? '牆面材質' : '桌面材質';
-  $('#wall-opts').hidden = !state.wall;
+  $('#wall-opts').hidden = $('#floor-opts').hidden = !state.wall;
   $('#frame-tone-row').hidden = !state.mount.startsWith('frame');
   $('#hang-gap-row').hidden = state.mount !== 'clips';
   $('#floor-rows').hidden = !state.floor;
@@ -1895,7 +1905,7 @@ function rebuildLayout(frame) {
   layout = product().layout(dims());
   updateSheetInfo();
   renderUploads(); // 上傳欄位、建議尺寸與遮罩的部件選項都依版面而定
-  if (state.view === 'photo') renderPhotoComps();
+  renderPhotoComps();
   renderLayers();
   clearTimeout(texTimer);
   texturesUI({ placeholder: true });
@@ -2557,11 +2567,11 @@ function bindScene() {
   $('#az').addEventListener('input', (e) => { state.az = +e.target.value; updateLight(); });
   // 場景：桌面／牆面。切換後重新組裝（掛法道具）並回到正面（俯視）取景
   $('#wall').value = state.wall ? 'wall' : 'table';
-  $('#wall').addEventListener('change', (e) => { state.wall = e.target.value === 'wall'; applyWallMode(); setRoll(0); renderPhotoComps(); rebuildGeometry('top', true); });
+  $('#wall').addEventListener('change', (e) => { state.wall = e.target.value === 'wall'; applyWallMode(); setRoll(0); syncCompList(); rebuildGeometry('top', true); });
   const mt = $('#mount');
   mt.innerHTML = Object.entries(MOUNTS).map(([k, m]) => `<option value="${k}">${m.name}</option>`).join('');
   mt.value = state.mount;
-  mt.addEventListener('change', () => { state.mount = mt.value; applyWallMode(); renderVideoAnims(); rebuildGeometry(keepView(), true); });
+  mt.addEventListener('change', () => { state.mount = mt.value; applyWallMode(); syncCompList(); rebuildGeometry(keepView(), true); });
   const ft = $('#frame-tone');
   ft.innerHTML = Object.entries(FRAME_TONES).map(([k, [n]]) => `<option value="${k}">${n}</option>`).join('');
   ft.value = state.frameTone;
@@ -2594,7 +2604,7 @@ function bindScene() {
   $('#bg').addEventListener('input', (e) => {
     state.bg = e.target.value; setBackground();
     // 台座顏色跟著桌面時一起更新
-    if (state.view === 'photo' && state.photo.comp === 'podium' && compParams('podium').tone === 'table') queueCompRebuild();
+    if (activeComp() === 'podium' && compParams('podium').tone === 'table') queueCompRebuild();
   });
   const tt = $('#table-tex');
   tt.innerHTML = Object.entries(TABLES).map(([k, t]) => `<option value="${k}">${t.name}</option>`).join('');
@@ -2674,21 +2684,31 @@ function setTab(v) {
   $('#frame-tag').hidden = $('#photo-frame').hidden = v !== 'photo';
   if (v === 'die') drawDie();
   if (wasPhoto !== (v === 'photo')) {
-    // 進出輸出畫面：單品時沿用 3D 預覽的視角（在 3D 預覽擺好的角度直接成為取景），
-    // 多件構圖會重新擺放物件，才需要重新取景
-    if (v === 'photo') renderPhotoComps();
+    // 進出輸出畫面：沿用前面步驟擺好的視角，直接成為取景
     applyBackdrop();
     resize();
-    if (state.photo.comp !== 'single') {
-      rebuildGeometry(false, true);
-      setView(state.lastView || 'top', true);
-    }
   }
   // 從上方切回 3D 預覽或展開圖時，側欄回到離開商品照前的步驟
   if (v !== 'photo' && curStep === 'photo-sec') showStep(lastStep);
 }
 
 /* ---------- 商品照 ---------- */
+
+// 「構圖」「光線與場景」「輸出」三步都顯示選好的構圖；前面編輯品項、紙材、圖稿、加工時只看單品
+const COMP_STEPS = ['sec-comp', 'sec-scene', 'photo-sec'];
+const activeComp = () => (COMP_STEPS.includes(curStep) ? state.photo.comp : 'single');
+// 換步驟後，畫面上的擺法和這一步該顯示的不同時才重新擺放與取景（同樣的構圖之間切換時視角不動）
+function syncStepComp() {
+  if (activeComp() !== builtComp) {
+    rebuildGeometry(false, true);
+    setView(state.lastView || 'top', true);
+  } else if (state.view === 'photo' && builtComp !== 'single' && productObj) {
+    // 多件構圖比輸出框寬或高時，沿著目前的視線退到剛好放得下
+    const pts = [];
+    collectCorners(productObj, pts);
+    if (!pullBackToFit(pts, 0.92)) setView(state.lastView || 'top', true);
+  }
+}
 
 const backdrop = () => (state.view === 'photo' ? state.photo.bg : 'table');
 function photoSize() {
@@ -2709,6 +2729,14 @@ function applyBackdrop() {
   else { renderer.setClearAlpha(1); scene.fog = tableFog; setBackground(); }
 }
 
+// 換場景或掛法後，目前的構圖不適用時先改成單品，並記住它；換回來時自動恢復
+let changeComp = null, droppedComp = null;
+function syncCompList() {
+  const list = compositionsFor(product(), dims()), has = (k) => list.some(([q]) => q === k);
+  if (!has(state.photo.comp)) { droppedComp = state.photo.comp; changeComp('single'); }
+  else if (droppedComp && state.photo.comp === 'single' && has(droppedComp)) { const c = droppedComp; droppedComp = null; changeComp(c); }
+  else renderPhotoComps();
+}
 function renderPhotoComps() {
   const sel = $('#ph-comp');
   const list = compositionsFor(product(), dims());
@@ -2723,7 +2751,7 @@ function renderPhotoComps() {
     float: '各件懸浮在桌面上方；離桌高度從每件最低點算起，影子落在桌面上。',
     podium: '台座的顏色預設跟著「光線與場景」的桌面顏色，稍微亮一點。',
   };
-  $('#ph-note').textContent = notes[state.photo.comp] || '';
+  $('#ph-note').textContent = [notes[state.photo.comp], state.wall && '牆面只列出適合掛著的構圖，其他擺法請切回「桌面」。'].filter(Boolean).join('');
   renderCompOpts();
   renderVideoAnims();
 }
@@ -2753,7 +2781,7 @@ function renderCompOpts() {
   for (const q of defs) {
     if (q.when && !q.when(cp)) continue;
     const id = `cp-${q.k}`, row = el('div', { class: 'row' });
-    const label = el('label', { for: id }, q.name);
+    const label = el('label', { for: id }, state.wall ? q.name.replace('前後', '上下') : q.name);
     let ctl;
     if (q.choices) {
       // 選項可能決定其他欄位是否顯示（when），改了就重畫面板
@@ -2782,12 +2810,12 @@ function renderCompOpts() {
 // 側欄分步驟：左側步驟列一次顯示一個區塊，最後停留的步驟記在瀏覽器（讀寫失敗時從第一步開始）
 const UI_KEY = 'proofroom-ui-v2';
 // 最後一步「輸出圖片」就是商品照模式：進入時切到取景畫面，離開時回到 3D 預覽
-let curStep = 'sec-product', lastStep = 'sec-product';
 function showStep(id) {
   curStep = id;
   if (id !== 'photo-sec') lastStep = id;
   if (id === 'photo-sec' && state.view !== 'photo') setTab('photo');
   else if (id !== 'photo-sec' && state.view === 'photo') setTab('3d');
+  syncStepComp();
   for (const sec of document.querySelectorAll('.side .sec')) sec.classList.toggle('active', sec.id === id);
   for (const b of document.querySelectorAll('.rail [data-step]')) b.setAttribute('aria-current', String(b.dataset.step === id));
   $('#side').scrollTop = 0;
@@ -2826,7 +2854,8 @@ function updateRail() {
   const on = state.layers.filter((L) => L.visible);
   $('#sum-finish').textContent = on.length ? on.map((L) => (FINISHES[L.type]?.name || L.type).split(/[ （/]/)[0]).join('・') : '無';
   const comp = $('#ph-comp').selectedOptions[0];
-  $('#sum-photo').textContent = `${PHOTO_SIZES[state.photo.size].name.split('（')[0]}${comp ? `・${comp.textContent.split('（')[0]}` : ''}`;
+  $('#sum-photo').textContent = `${PHOTO_SIZES[state.photo.size].name.split('（')[0]}・${state.photo.format.toUpperCase()}`;
+  $('#sum-comp').textContent = `${state.wall ? `牆面・${MOUNTS[state.mount].name.split('＋')[0]}` : '桌面'}${comp ? `・${comp.textContent.split('（')[0]}` : ''}`;
   $('#sum-scene').textContent = `${LIGHTS[state.light].name.split('：')[0].split('（')[0]}・${TABLES[state.tableTex].name}${state.gobo !== 'none' ? `・${GOBOS[state.gobo].name}` : ''}`;
 }
 
@@ -2850,9 +2879,9 @@ function bindPhoto() {
   });
   // 「歌本攤開」構圖會暫時改掉托盤、歌本與開合設定；換回其他構圖時還原，不影響使用者原本的設定
   let spreadSaved = null;
-  $('#ph-comp').addEventListener('change', (e) => {
+  changeComp = (comp) => {
     stopAnim(); // 動畫的擺放是依構圖固定的，換構圖時先結束
-    state.photo.comp = e.target.value;
+    state.photo.comp = comp;
     if (state.photo.comp === 'spread') {
       // 參考圖的擺法：不附托盤的書型 Digipak，歌本黏在右側內頁、隨外盒攤平
       const d = dims();
@@ -2873,7 +2902,8 @@ function bindPhoto() {
     } else rebuildGeometry(false, true);
     renderPhotoComps();
     setView(state.lastView || 'top', true);
-  });
+  };
+  $('#ph-comp').addEventListener('change', (e) => { droppedComp = null; changeComp(e.target.value); });
   $('#ph-bg').value = state.photo.bg;
   $('#ph-bg').addEventListener('change', (e) => {
     state.photo.bg = e.target.value;
