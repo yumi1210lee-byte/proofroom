@@ -77,7 +77,7 @@ const state = {
     newLayer('spotuv', { params: { raised: 0.35 } }),
     newLayer('emboss', { params: { depth: 0.35, soft: 0.6 } }),
   ],
-  light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20,
+  light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, mount: 'tape', frameTone: 'black', floor: false, floorColor: '#8c8478', floorGap: 0.35,
   view: '3d', dieSide: 'out', dieArt: true, dieFinish: true,
   bkOpen: 1, // 可翻開的歌本翻開多少（0 = 闔上，1 = 攤平在「攤開頁面」）
   bkFan: 0.6, // 翻開途中其他頁面跟著散開的程度
@@ -598,8 +598,11 @@ function rebuildGeometry(frame, recenter = frame) {
     const upright = P.upright?.(k.d), flipped = ov.flip ?? state.flip;
     // 站立的物件（例如直立的紙盒）翻面時繞垂直軸轉，看背面而不是倒過來
     flipper.rotation[upright ? 'z' : 'y'] = flipped ? Math.PI : 0;
-    flipper.add(P.build({ ...k, open: ov.open ?? k.open, discOut: ov.disc ?? k.discOut, bkOpen: ov.bkOpen ?? k.bkOpen, discLift: ov.lift ?? k.discLift }));
-    return flipped && !upright ? settle(flipper) : flipper;
+    // 裱框掛在牆上時，唱片／光碟收在封套裡
+    const framed = state.wall && state.mount.startsWith('frame');
+    flipper.add(P.build({ ...k, open: ov.open ?? k.open, discOut: ov.disc ?? (framed ? 0 : k.discOut), bkOpen: ov.bkOpen ?? k.bkOpen, discLift: ov.lift ?? k.discLift }));
+    const placed = flipped && !upright ? settle(flipper) : flipper;
+    return state.wall && !upright ? mountOnWall(placed) : placed;
   };
   const root = new THREE.Group();
   root.rotation.x = -Math.PI / 2;
@@ -619,6 +622,7 @@ function rebuildGeometry(frame, recenter = frame) {
   productObj = root;
   // 動畫進行中取景範圍固定為整段動畫的範圍，燈光與鏡頭不會跟著每一格的外形跳動
   bounds.copy(anim.bounds || boundsOf(root));
+  updateFloor();
   updateLight();
   if (!anim.applying) updateContactShadow(); // 動畫套用姿勢後才更新接觸陰影
   // frame：true = 俯視重新取景（換品項）；或指定視角名稱（改尺寸、換擺放時沿用目前的視角）
@@ -1000,6 +1004,9 @@ function updateContactShadow() {
 /* ---------- 視角 ---------- */
 
 const VIEWS = { top: [0, 1, 0.06], three: [0.42, 0.95, 0.9], low: [0.18, 0.34, 1], side: [1, 0.42, 0.12] };
+// 牆面模式：桌面當成牆（法線 +Y），牆的上方是 -Z；鏡頭的 up 改成 -Z，「俯視」變成正面平視
+const VIEWS_WALL = { top: [0, 1, 0], three: [0.6, 0.78, -0.1], low: [0.12, 0.88, 0.42], side: [0.92, 0.38, -0.05] };
+const VIEW_LABELS = { top: ['俯視', '正面'], three: ['斜 45°', '斜側'], low: ['低角度', '仰角'], side: ['側面', '側面'] };
 let tween = null;
 
 // 桌面背景的遠景霧（取景時依距離計算；切換背景時沿用，不必重新取景）
@@ -1008,7 +1015,7 @@ function setView(name, instant) {
   state.lastView = name; // 記住目前的視角：改尺寸或換擺放後重新取景時沿用
   const c = bounds.getCenter(new THREE.Vector3());
   const r = bounds.getSize(new THREE.Vector3()).length() / 2;
-  const dir = new THREE.Vector3(...VIEWS[name]).normalize();
+  const dir = new THREE.Vector3(...(state.wall ? VIEWS_WALL : VIEWS)[name]).normalize();
   // 輸出畫面時以取景框為準：框的高度只佔畫面的一部分，等效的視角較小、比例為框的比例
   const fr = state.view === 'photo' && frameRect;
   const tanH = Math.tan((camera.fov * DEG) / 2) * (fr ? fr.h / fr.H : 1);
@@ -1023,6 +1030,8 @@ function setView(name, instant) {
     dist = (r / sinH) * Math.max(1, 1 / aspect) * 1.08;
   }
   const to = c.clone().add(dir.multiplyScalar(dist));
+  // 牆面＋地板：鏡頭不低於地板（牆的下方是 +Z）
+  if (floor.visible) to.z = Math.min(to.z, floor.position.z - dist * 0.02);
   controls.minDistance = r * 0.3;
   controls.maxDistance = r * 12;
   tableFog = new THREE.Fog(state.bg, dist * 2.2, dist * 7);
@@ -1145,6 +1154,166 @@ function grainTexture() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 8;
   return (grainCache = t);
+}
+
+/* ---------- 牆面場景 ---------- */
+
+// 牆面模式不轉動場景：桌面直接當成牆，只把鏡頭的 up 改成 -Z（物件本地座標的 +Y = 牆的上方）。
+// 光線、陰影、接觸陰影都相對於表面，和桌面時一樣正確；跟重力有關的只有掛法道具和地板
+const MOUNTS = {
+  none: { name: '直接貼牆' },
+  tape: { name: '紙膠帶' },
+  clear: { name: '透明膠帶' },
+  clips: { name: '長尾夾＋釘子' },
+  hanger: { name: '木桿掛軸' },
+  frame: { name: '畫框' },
+  frameMat: { name: '畫框＋卡紙襯邊' },
+};
+const FRAME_TONES = { black: ['黑色', '#161616', 0.45], white: ['白色', '#eeece6', 0.5], oak: ['橡木', '#b8895c', 0.62], walnut: ['胡桃木', '#5b3e2c', 0.55], metal: ['金屬銀', '#b8b8b6', 0.3] };
+const mountMats = {};
+function mountMat(kind) {
+  if (mountMats[kind]) return mountMats[kind];
+  const M = {
+    tape: () => new THREE.MeshStandardMaterial({ color: 0xece4d2, roughness: 0.82, transparent: true, opacity: 0.94 }),
+    clear: () => new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.12, transparent: true, opacity: 0.22, clearcoat: 1, depthWrite: false }),
+    clip: () => new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.32, metalness: 0.6 }),
+    wire: () => new THREE.MeshStandardMaterial({ color: 0xd9d9d6, roughness: 0.22, metalness: 1 }),
+    nail: () => new THREE.MeshStandardMaterial({ color: 0xa9a49a, roughness: 0.35, metalness: 1 }),
+    string: () => new THREE.MeshStandardMaterial({ color: 0xd8cfbf, roughness: 0.9 }),
+    mat: () => new THREE.MeshStandardMaterial({ color: 0xf3f1ea, roughness: 0.92 }),
+    // 玻璃：底色全黑、以相加混合疊上去，只留下環境的反光，不會讓畫面整片變灰
+    glass: () => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.04, metalness: 0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, envMapIntensity: 0.6 }),
+  }[kind];
+  return (mountMats[kind] = M());
+}
+function frameMat() {
+  const [, col, rough] = FRAME_TONES[state.frameTone];
+  const key = 'frame-' + state.frameTone;
+  return (mountMats[key] ||= new THREE.MeshStandardMaterial({ color: col, roughness: rough, metalness: state.frameTone === 'metal' ? 0.85 : 0 }));
+}
+// 細管（繩子、夾子的鐵線）：沿著幾個點的平滑曲線
+const tube = (pts, r, mat) => new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), 48, r, 8), mat);
+function nail(x, y, z) {
+  const g = new THREE.Group();
+  const head = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 0.6, 24).rotateX(Math.PI / 2), mountMat('nail'));
+  head.position.set(x, y, z + 3.2);
+  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 3.2, 12).rotateX(Math.PI / 2), mountMat('nail'));
+  pin.position.set(x, y, z + 1.6);
+  g.add(head, pin);
+  return g;
+}
+// 依物件（本地座標，+Y 是牆的上方、+Z 離開牆面）的外框加上掛法的道具
+function mountOnWall(obj) {
+  if (state.mount === 'none') return obj;
+  const b = boundsOf(obj);
+  const W = b.max.x - b.min.x, H = b.max.y - b.min.y, cx = (b.min.x + b.max.x) / 2, cy = (b.min.y + b.max.y) / 2;
+  const T = b.max.z - b.min.z, m = Math.min(W, H);
+  const g = new THREE.Group();
+  g.add(obj);
+  obj.position.z -= b.min.z;
+  const add = (mesh) => { mesh.castShadow = mesh.receiveShadow = true; mesh.userData.prop = true; g.add(mesh); return mesh; };
+  const top = cy + H / 2, bot = cy - H / 2, left = cx - W / 2, right = cx + W / 2;
+  switch (state.mount) {
+    case 'tape': case 'clear': {
+      // 四角各一段斜貼的膠帶，一半在紙上、一半在牆上
+      const L = clamp(m * 0.22, 26, 75), w = Math.min(18, L * 0.4);
+      for (const [sx, sy] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+        const t = add(new THREE.Mesh(new THREE.BoxGeometry(L, w, 0.08), mountMat(state.mount)));
+        t.position.set(cx + sx * (W / 2 - w * 0.12), cy + sy * (H / 2 - w * 0.12), T + 0.05);
+        t.rotation.z = sx * sy > 0 ? -Math.PI / 4 : Math.PI / 4;
+        t.castShadow = state.mount === 'tape';
+      }
+      break;
+    }
+    case 'clips': {
+      // 上緣兩個長尾夾，鐵線往上掛在釘子上；紙離牆約 2 mm，影子落在牆上
+      const cw = clamp(W * 0.1, 19, 41), ch = cw * 0.55, lift = 2;
+      obj.position.z += lift;
+      for (const sx of [-1, 1]) {
+        const x = cx + sx * (W / 2 - Math.max(cw * 0.9, W * 0.14));
+        const body = add(new THREE.Mesh(new RoundedBoxGeometry(cw, ch, 3.2, 2, 0.5), mountMat('clip')));
+        body.position.set(x, top - ch * 0.38, lift + T / 2);
+        const hy = top + ch * 0.12, py = top + cw * 0.9;
+        for (const dx of [-1, 1]) add(tube([[x + dx * cw * 0.32, hy, lift + T + 1.4], [x + dx * cw * 0.2, (hy + py) / 2, lift + T + 1.2], [x, py, 2.6]], 0.45, mountMat('wire')));
+        g.add(nail(x, py, 0));
+      }
+      break;
+    }
+    case 'hanger': {
+      // 上下兩根木桿夾住紙，上桿兩端用繩子掛在一根釘子上
+      const hb = clamp(H * 0.03, 10, 22), depth = hb * 0.8, ext = clamp(W * 0.03, 6, 20);
+      obj.position.z += depth * 0.5;
+      for (const y of [top - hb * 0.3, bot + hb * 0.3]) {
+        const bar = add(new THREE.Mesh(new RoundedBoxGeometry(W + 2 * ext, hb, depth, 2, 1.5), frameMat()));
+        bar.position.set(cx, y, depth / 2);
+      }
+      const ax = cx, ay = top + H * 0.2;
+      for (const sx of [-1, 1]) add(tube([[cx + sx * (W / 2 - ext), top + hb * 0.2, depth * 0.6], [cx + sx * W * 0.2, (top + ay) / 2 + H * 0.01, depth * 0.45], [ax, ay, 2.6]], 0.7, mountMat('string')));
+      g.add(nail(ax, ay, 0));
+      break;
+    }
+    case 'frame': case 'frameMat': {
+      // 畫框：外框四根木條、背板，選擇卡紙襯邊時圖外圍一圈白色卡紙；最前面一片玻璃
+      const mw = state.mount === 'frameMat' ? m * 0.12 : 0;
+      const fw = clamp(m * 0.055, 12, 40), fd = clamp(fw * 0.95, 16, 34);
+      const iw = W + 2 * mw, ih = H + 2 * mw, back = 3;
+      obj.position.z += back;
+      const mat = frameMat();
+      const bar = (w, h, x, y) => { const m2 = add(new THREE.Mesh(new RoundedBoxGeometry(w, h, fd, 2, 1.2), mat)); m2.position.set(x, y, fd / 2); };
+      bar(iw + 2 * fw, fw, cx, cy + ih / 2 + fw / 2);
+      bar(iw + 2 * fw, fw, cx, cy - ih / 2 - fw / 2);
+      bar(fw, ih, cx - iw / 2 - fw / 2, cy);
+      bar(fw, ih, cx + iw / 2 + fw / 2, cy);
+      // 背板（卡紙色）
+      const board = add(new THREE.Mesh(new THREE.BoxGeometry(iw, ih, back), mountMat('mat')));
+      board.position.set(cx, cy, back / 2);
+      if (mw) {
+        // 卡紙：比圖小一圈（壓住四邊約 3 mm）的開窗
+        const o = new THREE.Shape(), lap = Math.min(3, m * 0.02);
+        o.moveTo(-iw / 2, -ih / 2); o.lineTo(iw / 2, -ih / 2); o.lineTo(iw / 2, ih / 2); o.lineTo(-iw / 2, ih / 2); o.closePath();
+        const hole = new THREE.Path();
+        hole.moveTo(-W / 2 + lap, -H / 2 + lap); hole.lineTo(-W / 2 + lap, H / 2 - lap); hole.lineTo(W / 2 - lap, H / 2 - lap); hole.lineTo(W / 2 - lap, -H / 2 + lap); hole.closePath();
+        o.holes.push(hole);
+        const matBoard = add(new THREE.Mesh(new THREE.ExtrudeGeometry(o, { depth: 1.5, bevelEnabled: true, bevelThickness: 0.3, bevelSize: 0.3, bevelSegments: 1 }), mountMat('mat')));
+        matBoard.position.set(cx, cy, back + T + 0.05);
+      }
+      const glass = add(new THREE.Mesh(new THREE.PlaneGeometry(iw, ih), mountMat('glass')));
+      glass.position.set(cx, cy, fd - 2.5);
+      glass.castShadow = false;
+      break;
+    }
+  }
+  return g;
+}
+
+// 地板：牆面模式時在物件下方（牆的下方是 +Z）放一片水平的地板，從牆面往外延伸
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(Math.PI), new THREE.MeshStandardMaterial({ color: 0x8c8478, roughness: 0.9 }));
+floor.receiveShadow = true;
+floor.visible = false;
+scene.add(floor);
+function updateFloor() {
+  floor.visible = state.wall && state.floor && backdrop() === 'table';
+  if (!floor.visible) return;
+  const size = bounds.getSize(new THREE.Vector3());
+  floor.material.color.set(state.floorColor);
+  floor.position.set(bounds.getCenter(new THREE.Vector3()).x, 100, bounds.max.z + state.floorGap * Math.max(size.x, size.z));
+}
+// 切換桌面／牆面：鏡頭 up、旋轉限制、視角按鈕名稱
+function applyWallMode() {
+  camera.up.set(0, state.wall ? 0 : 1, state.wall ? -1 : 0);
+  controls._quat.setFromUnitVectors(camera.up, new THREE.Vector3(0, 1, 0));
+  controls._quatInverse.copy(controls._quat).invert();
+  // 牆面：只能從牆前方看（方位角 ±80°），上下都可以；桌面：不能轉到桌面下
+  controls.minAzimuthAngle = state.wall ? -80 * DEG : -Infinity;
+  controls.maxAzimuthAngle = state.wall ? 80 * DEG : Infinity;
+  controls.minPolarAngle = state.wall ? 0.08 : 0;
+  controls.maxPolarAngle = state.wall ? Math.PI - 0.08 : Math.PI * 0.47;
+  for (const b of document.querySelectorAll('[data-view]')) b.textContent = VIEW_LABELS[b.dataset.view][state.wall ? 1 : 0];
+  const lab = document.querySelector('label[for="bg"]');
+  if (lab) lab.textContent = state.wall ? '牆面顏色' : '桌面顏色';
+  $('#wall-opts').hidden = !state.wall;
+  $('#frame-tone-row').hidden = !['hanger', 'frame', 'frameMat'].includes(state.mount);
+  $('#floor-rows').hidden = !state.floor;
 }
 
 /* ---------- 光影投影（窗影、葉影） ---------- */
@@ -2181,7 +2350,7 @@ function bindLayers() {
 /* ---------- 5 場景 ---------- */
 
 // 場景偏好（光線、桌面顏色與材質、陰影柔和度）存在瀏覽器，下次打開沿用
-const SCENE_KEYS = ['light', 'az', 'bg', 'soft', 'fill', 'rim', 'tint', 'tableTex', 'quality', 'focal', 'ao', 'env', 'gobo', 'goboSize', 'goboSoft', 'goboStrength', 'goboRot'];
+const SCENE_KEYS = ['light', 'az', 'bg', 'soft', 'fill', 'rim', 'tint', 'tableTex', 'quality', 'focal', 'ao', 'env', 'gobo', 'goboSize', 'goboSoft', 'goboStrength', 'goboRot', 'wall', 'mount', 'frameTone', 'floor', 'floorColor', 'floorGap'];
 // 預設值更新時換一個鍵，讓舊的瀏覽器紀錄不會蓋掉新預設
 const PREFS_KEY = 'proofroom-scene-v3';
 function loadScenePrefs() {
@@ -2192,6 +2361,8 @@ function loadScenePrefs() {
     if (!TABLES[state.tableTex]) state.tableTex = 'paper';
     if (!TINTS[state.tint]) state.tint = 'neutral';
     if (!GOBOS[state.gobo]) state.gobo = 'none';
+    if (!MOUNTS[state.mount]) state.mount = 'tape';
+    if (!FRAME_TONES[state.frameTone]) state.frameTone = 'black';
   } catch { /* 無法讀取時使用內建預設 */ }
 }
 function saveScenePrefs() {
@@ -2217,6 +2388,24 @@ function bindScene() {
   });
   $('#az').value = state.az;
   $('#az').addEventListener('input', (e) => { state.az = +e.target.value; updateLight(); });
+  // 場景：桌面／牆面。切換後重新組裝（掛法道具）並回到正面（俯視）取景
+  $('#wall').value = state.wall ? 'wall' : 'table';
+  $('#wall').addEventListener('change', (e) => { state.wall = e.target.value === 'wall'; applyWallMode(); rebuildGeometry('top', true); });
+  const mt = $('#mount');
+  mt.innerHTML = Object.entries(MOUNTS).map(([k, m]) => `<option value="${k}">${m.name}</option>`).join('');
+  mt.value = state.mount;
+  mt.addEventListener('change', () => { state.mount = mt.value; applyWallMode(); rebuildGeometry(keepView(), true); });
+  const ft = $('#frame-tone');
+  ft.innerHTML = Object.entries(FRAME_TONES).map(([k, [n]]) => `<option value="${k}">${n}</option>`).join('');
+  ft.value = state.frameTone;
+  ft.addEventListener('change', () => { state.frameTone = ft.value; rebuildGeometry(false); });
+  $('#floor').checked = state.floor;
+  $('#floor').addEventListener('change', (e) => { state.floor = e.target.checked; applyWallMode(); updateFloor(); invalidate(); });
+  $('#floor-color').value = state.floorColor;
+  $('#floor-color').addEventListener('input', (e) => { state.floorColor = e.target.value; updateFloor(); invalidate(); });
+  $('#floor-gap').value = state.floorGap;
+  $('#floor-gap').addEventListener('input', (e) => { state.floorGap = +e.target.value; updateFloor(); invalidate(); });
+  applyWallMode();
   // 光影投影：選了圖案才顯示調整滑桿；調整時重畫圖案貼圖
   const gb = $('#gobo');
   gb.innerHTML = Object.entries(GOBOS).map(([k, g]) => `<option value="${k}">${g.name}</option>`).join('');
@@ -2330,6 +2519,7 @@ function photoSize() {
 function applyBackdrop() {
   const b = backdrop();
   table.visible = b === 'table';
+  updateFloor();
   catcher.visible = b !== 'table';
   $('#stage').classList.toggle('checker', b === 'transparent');
   // 純白背景直接當清除色（不經過色調映射）才會是 #ffffff；陰影疊在上面才看得出來（見 renderFrame）
@@ -2980,7 +3170,7 @@ function applyCam(k) {
   tween = null;
   const v = a.cam0.pos.clone().sub(a.cam0.target);
   const mode = state.video.cam;
-  if (mode === 'orbit') v.applyAxisAngle(new THREE.Vector3(0, 1, 0), (a.loop ? -16 * Math.cos(2 * Math.PI * k) : -16 + 32 * easeIO(k)) * DEG);
+  if (mode === 'orbit') v.applyAxisAngle(camera.up, (a.loop ? -16 * Math.cos(2 * Math.PI * k) : -16 + 32 * easeIO(k)) * DEG);
   if (mode === 'push') v.multiplyScalar(1 - 0.14 * (a.loop ? Math.sin(Math.PI * k) : easeIO(k)));
   camera.position.copy(a.cam0.target).add(v);
   controls.target.copy(a.cam0.target);
