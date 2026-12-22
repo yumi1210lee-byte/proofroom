@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { HorizontalBlurShader } from 'three/addons/shaders/HorizontalBlurShader.js';
 import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves } from './products.js';
 import { PAPERS, LAMINATIONS, FOILS, FINISHES, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
@@ -608,7 +609,8 @@ function rebuildGeometry(frame, recenter = frame) {
   root.traverse((o) => { if (o.isMesh) { const u = Array.isArray(o.material) ? {} : o.material.userData; o.castShadow = !u.noShadow; o.receiveShadow = !u.noReceive; } });
   if (recenter || !offset) {
     const b = boundsOf(root);
-    offset = new THREE.Vector3(-(b.min.x + b.max.x) / 2, -b.min.y + 0.0004, -(b.min.z + b.max.z) / 2);
+    // 懸浮構圖的桌面固定在本地 z = 0（物件最低點不貼桌）
+    offset = new THREE.Vector3(-(b.min.x + b.max.x) / 2, root.userData.floor ? 0.0004 : -b.min.y + 0.0004, -(b.min.z + b.max.z) / 2);
   }
   root.position.copy(offset);
   releaseSpreads();
@@ -702,7 +704,9 @@ function compositionsFor(P, d) {
   if (P.open !== undefined) list.push(['openClosed', '闔上＋打開（對角）']);
   if (P.disc !== undefined) list.push(['reveal', '唱片／光碟抽出一半'], ['revealPair', '一件收好＋一件抽出（並排）']);
   if (P.id === 'digipak' && d.booklet !== 'none') list.push(['spread', '歌本攤開（黏貼式，參考圖）']);
-  list.push(['fan', '多件扇形堆疊']);
+  list.push(['fan', '多件扇形堆疊'], ['stagger', '錯位排列']);
+  if (P.group === 'print') list.push(['stack', '一疊＋一張展示']);
+  list.push(['float', '懸浮'], ['podium', '放在台座上']);
   return list;
 }
 
@@ -729,7 +733,44 @@ const COMP_PARAMS = {
     { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: -4, unit: 'deg' },
     { k: 'sides', name: '正反面', def: 'front', choices: [['front', '全部正面'], ['alt', '正反交錯'], ['top', '最上面翻面']] },
   ],
+  // when：只在某些選項下顯示（例如斜靠時才有傾斜角度）
+  stack: [
+    { k: 'count', name: '疊的張數', min: 2, max: 40, step: 1, def: 14, unit: 'n', label: '張' },
+    { k: 'mess', name: '散亂程度', min: 0, max: 1, step: 0.05, def: 0.25, unit: 'pct' },
+    { k: 'show', name: '展示卡', def: 'lean', choices: [['lean', '斜靠在疊上'], ['flat', '平放（可移動）'], ['none', '不放']] },
+    { k: 'tilt', name: '傾斜角度', min: 3, max: 60, step: 1, def: 10, unit: 'deg', when: (c) => c.show === 'lean' },
+    { k: 'dx', name: '左右位置', min: -1.5, max: 1.5, step: 0.01, def: 0.3, unit: 'W', when: (c) => c.show === 'flat' },
+    { k: 'dy', name: '前後位置', min: -1.5, max: 1.5, step: 0.01, def: -0.35, unit: 'H', when: (c) => c.show === 'flat' },
+    { k: 'rot2', name: '展示卡角度', min: -90, max: 90, step: 1, def: 16, unit: 'deg', when: (c) => c.show === 'flat' },
+    { k: 'side2', name: '展示卡顯示', def: 'back', choices: [['back', '背面'], ['front', '正面']], when: (c) => c.show !== 'none' },
+    { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: -8, unit: 'deg' },
+  ],
+  float: [
+    { k: 'count', name: '件數', min: 1, max: 4, step: 1, def: 2, unit: 'n' },
+    { k: 'lift', name: '離桌高度', min: 0.05, max: 1.5, step: 0.01, def: 0.3, unit: 'H' },
+    { k: 'rise', name: '高低差', min: -1, max: 1, step: 0.01, def: 0.25, unit: 'H' },
+    { k: 'sx', name: '左右錯開', min: -1.5, max: 1.5, step: 0.01, def: 0.55, unit: 'W' },
+    { k: 'sy', name: '前後錯開', min: -1.5, max: 1.5, step: 0.01, def: -0.2, unit: 'H' },
+    { k: 'tilt', name: '前後傾斜', min: -60, max: 60, step: 1, def: 22, unit: 'deg' },
+    { k: 'roll', name: '左右傾斜', min: -60, max: 60, step: 1, def: -10, unit: 'deg' },
+    { k: 'spin', name: '每件角度差', min: -60, max: 60, step: 1, def: -14, unit: 'deg' },
+    { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: 0, unit: 'deg' },
+    { k: 'sides', name: '正反面', def: 'alt', choices: [['front', '全部正面'], ['alt', '正反交錯']] },
+  ],
+  podium: [
+    { k: 'shape', name: '台座形狀', def: 'cyl', choices: [['cyl', '圓柱'], ['box', '方塊'], ['round', '圓角方塊'], ['steps', '高低兩座（圓柱）']] },
+    { k: 'size', name: '台面大小', min: 0.6, max: 2.5, step: 0.01, def: 1.3, unit: 'M' },
+    { k: 'height', name: '台座高度', min: 0.05, max: 1.5, step: 0.01, def: 0.35, unit: 'M' },
+    { k: 'tone', name: '台座顏色', def: 'table', choices: [['table', '同桌面（稍亮）'], ['white', '白色'], ['grey', '淺灰'], ['black', '黑色']] },
+    { k: 'load', name: '台上擺放', def: 'one', choices: [['one', '單件'], ['two', '兩件錯開'], ['stack', '一小疊']] },
+    { k: 'rot2', name: '物件角度', min: -90, max: 90, step: 1, def: -12, unit: 'deg' },
+  ],
 };
+// 錯位排列：和扇形同一套參數，只是預設成不旋轉、斜向錯開、正反交錯
+COMP_PARAMS.stagger = COMP_PARAMS.fan.map((q) => ({ ...q, def: { count: 4, spread: 0, sx: 0.2, sy: -0.24, rot: -18, sides: 'alt' }[q.k] ?? q.def }));
+// 固定的偽隨機（同一組參數每次排出來都一樣）
+const jitter = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; };
+const PODIUM_TONES = { white: '#f2f0eb', grey: '#b9b7b2', black: '#1d1d1f' };
 let compUnit = { W: 100, H: 100 }; // 最近一次排構圖時單件的寬高（mm），介面換算距離用
 function compParams(comp) {
   const defs = COMP_PARAMS[comp] || [];
@@ -780,7 +821,8 @@ function arrange(root, instance, comp) {
     for (const st of fz.states) minz = Math.min(minz, fp(st).min.z);
     return { w: b.max.x - b.min.x, h: b.max.y - b.min.y, t: b.max.z - b.min.z, cx: (b.min.x + b.max.x) / 2, cy: (b.min.y + b.max.y) / 2, minz };
   };
-  const put = (ov, x, y, deg = 0, z = 0) => {
+  // tilt：繞件自己的左右軸傾斜（+ 讓遠端抬起）；roll：繞前後軸傾斜。先傾斜再水平轉 deg
+  const put = (ov, x, y, deg = 0, z = 0, tilt = 0, roll = 0) => {
     const holder = new THREE.Group();
     const o = instance(ov);
     // 抽出的唱片／光碟平常不算進取景範圍；展示抽出時要算進去，才不會被畫框裁掉
@@ -794,7 +836,7 @@ function arrange(root, instance, comp) {
     } else f = footprint(o);
     o.position.x -= f.cx; o.position.y -= f.cy; // 以自身中心擺放
     holder.position.set(x, y, z);
-    holder.rotation.z = deg * DEG;
+    holder.rotation.set(tilt * DEG, roll * DEG, deg * DEG, 'ZXY');
     rig.add(holder);
     return f;
   };
@@ -845,7 +887,7 @@ function arrange(root, instance, comp) {
       put({ disc: 0 }, -(W + gap) / 2, 0);
       put({ disc: discOut, withDisc: true }, (W + gap) / 2 + W * 0.2, 0);
       break;
-    case 'fan': {
+    case 'fan': case 'stagger': {
       // 多件由下往上疊，每件轉一點角度；上層抬高一個厚度避免穿插。
       // 動畫時只有最上面一件會動，下面幾件維持動畫開始時的狀態（疊在一起的東西不會一起打開），
       // 疊的高度也以開始時的厚度計算，不會因為打開後變高而懸空
@@ -874,6 +916,74 @@ function arrange(root, instance, comp) {
         put(ov, x, y, deg, r.z);
       }
       rig.rotation.z = cp.rot * DEG;
+      break;
+    }
+    case 'stack': {
+      // 一疊整齊（可稍微散亂）的卡片，最上面是正面；展示卡斜靠在疊的前緣、平放，或不放
+      // 疊在下面的都闔上（對折卡疊成一疊時是摺好的）；只有展示卡用目前的開合
+      const still = { ...(fz ? fz.states[0] : {}), ...(product().open !== undefined ? { open: 0 } : {}) };
+      const t = measure(still).t, n = Math.round(cp.count);
+      const step = t + 0.02;
+      for (let i = 0; i < n; i++) {
+        const m = cp.mess * (i === n - 1 ? 0.5 : 1);
+        put({ ...still, flip: state.flip }, jitter(i, 1) * m * W * 0.025, jitter(i, 2) * m * H * 0.025, jitter(i, 3) * m * 4, i * step);
+      }
+      const Hs = n * step;
+      const side = cp.side2 === 'back' ? { flip: !state.flip } : { flip: state.flip };
+      if (cp.show === 'lean') {
+        // 下緣貼桌、卡片底面靠在疊的前緣（y = -H/2，高 Hs）：tan α = Hs / d。
+        // 角度太小時靠點會超出卡片長度，自動加大到靠點落在卡片 85% 的位置
+        // 角度越大，下緣離疊越近
+        const a = Math.max(cp.tilt * DEG, Math.asin(Math.min(0.95, Hs / (0.85 * H))));
+        const yl = -H / 2 - Hs / Math.tan(a);
+        put({ ...side, ...(product().open !== undefined ? { open: 0 } : {}) }, 0, yl + (H / 2) * Math.cos(a), 0, (H / 2) * Math.sin(a) + 0.05, a / DEG);
+      } else if (cp.show === 'flat') {
+        const a = { x: 0, y: 0, w: W, h: H, deg: 0 }, b = { x: cp.dx * W, y: cp.dy * H, w: W, h: H, deg: cp.rot2 };
+        put(side, b.x, b.y, b.deg, rectsOverlap(a, b) ? Hs + 0.02 : 0);
+      }
+      rig.rotation.z = cp.rot * DEG;
+      break;
+    }
+    case 'float': {
+      // 懸浮：各件離開桌面、帶一點傾斜，影子落在桌面上（桌面固定在 z = 0，見 rebuildGeometry）
+      // 離桌高度是每件最低點到桌面的距離：傾斜後放低的那一端也不會碰到桌面
+      const n = Math.round(cp.count), mid = (n - 1) / 2;
+      const rises = Array.from({ length: n }, (_, i) => i * cp.rise * H), low = Math.min(...rises);
+      for (let i = 0; i < n; i++) {
+        const flip = cp.sides === 'alt' && i % 2 === 1;
+        const tilt = cp.tilt * (i % 2 ? 0.8 : 1), roll = cp.roll * (i % 2 ? -1 : 1);
+        const drop = (H / 2) * Math.abs(Math.sin(tilt * DEG)) + (W / 2) * Math.abs(Math.sin(roll * DEG));
+        put(flip ? { flip: !state.flip } : {}, (i - mid) * cp.sx * W, (i - mid) * cp.sy * H, (i - mid) * cp.spin,
+          cp.lift * H + rises[i] - low + drop, tilt, roll);
+      }
+      rig.rotation.z = cp.rot * DEG;
+      root.userData.floor = true;
+      break;
+    }
+    case 'podium': {
+      // 台座：圓柱、方塊或圓角方塊；物件放在台面上。高低兩座：主座放物件，旁邊一座矮的當陪襯
+      const M = Math.max(W, H), size = cp.size * M, hgt = cp.height * M;
+      const tone = cp.tone === 'table' ? new THREE.Color(state.bg).offsetHSL(0, -0.02, 0.06) : new THREE.Color(PODIUM_TONES[cp.tone]);
+      const mat = new THREE.MeshStandardMaterial({ color: tone, roughness: 0.88, metalness: 0 });
+      const block = (w, h, x, y) => {
+        const geo = cp.shape === 'box' ? new THREE.BoxGeometry(w, w, h) : cp.shape === 'round' ? new RoundedBoxGeometry(w, w, h, 4, Math.min(w * 0.08, h / 2))
+          : new THREE.CylinderGeometry(w / 2, w / 2, h, 96).rotateX(Math.PI / 2);
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(x, y, h / 2);
+        m.userData.prop = true;
+        rig.add(m);
+      };
+      block(size, hgt, 0, 0);
+      if (cp.shape === 'steps') block(size * 0.72, hgt * 0.45, size * 0.62, -size * 0.38);
+      const top = hgt + 0.02;
+      // 壓在下面的件闔上，疊的高度用闔上的厚度
+      const closed = product().open !== undefined ? { open: 0 } : {}, ct = measure(closed).t;
+      if (cp.load === 'two') {
+        put(closed, -W * 0.12, H * 0.1, cp.rot2, top);
+        put({ flip: !state.flip }, W * 0.12, -H * 0.1, cp.rot2 + 14, top + ct + 0.3);
+      } else if (cp.load === 'stack') {
+        for (let i = 0; i < 6; i++) put(i < 5 ? closed : {}, jitter(i, 1) * W * 0.006, jitter(i, 2) * H * 0.006, cp.rot2 + jitter(i, 3) * 1.5, top + i * (ct + 0.02));
+      } else put({}, 0, 0, cp.rot2, top);
       break;
     }
     default:
@@ -1983,7 +2093,11 @@ function bindScene() {
   $('#az').value = state.az;
   $('#az').addEventListener('input', (e) => { state.az = +e.target.value; updateLight(); });
   $('#bg').value = state.bg;
-  $('#bg').addEventListener('input', (e) => { state.bg = e.target.value; setBackground(); });
+  $('#bg').addEventListener('input', (e) => {
+    state.bg = e.target.value; setBackground();
+    // 台座顏色跟著桌面時一起更新
+    if (state.view === 'photo' && state.photo.comp === 'podium' && compParams('podium').tone === 'table') queueCompRebuild();
+  });
   const tt = $('#table-tex');
   tt.innerHTML = Object.entries(TABLES).map(([k, t]) => `<option value="${k}">${t.name}</option>`).join('');
   tt.value = state.tableTex;
@@ -2098,6 +2212,10 @@ function renderPhotoComps() {
     spread: '已自動切換為「不附托盤、歌本可翻開、靠近書背」，外盒與歌本攤平。要展示的跨頁在「品項與尺寸」的「攤開頁面」選，各跨頁圖稿在「圖稿」上傳。',
     openClosed: '左上為闔上、右下為完全打開。',
     fan: '多件相同的品項，適合展示整套或限定版。',
+    stagger: '多件斜向錯開排成一列，預設正反交錯，一次看到兩面。',
+    stack: '一疊卡片加一張展示卡，常用於名片。疊在下面的都是正面朝上、闔上的狀態。',
+    float: '各件懸浮在桌面上方；離桌高度從每件最低點算起，影子落在桌面上。',
+    podium: '台座的顏色預設跟著「光線與場景」的桌面顏色，稍微亮一點。',
   };
   $('#ph-note').textContent = notes[state.photo.comp] || '';
   renderCompOpts();
@@ -2113,8 +2231,10 @@ function queueCompRebuild() {
 }
 function compValueText(q, v) {
   if (q.unit === 'deg') return `${Math.round(v)}°`;
-  if (q.unit === 'n') return `${Math.round(v)} 件`;
-  return `${Math.round(v * compUnit[q.unit])} mm`;
+  if (q.unit === 'n') return `${Math.round(v)} ${q.label || '件'}`;
+  if (q.unit === 'pct') return `${Math.round(v * 100)}%`;
+  const u = q.unit === 'M' ? Math.max(compUnit.W, compUnit.H) : compUnit[q.unit];
+  return `${Math.round(v * u)} mm`;
 }
 function renderCompOpts() {
   const box = $('#ph-comp-opts');
@@ -2125,11 +2245,13 @@ function renderCompOpts() {
   const cp = compParams(comp);
   const readouts = [];
   for (const q of defs) {
+    if (q.when && !q.when(cp)) continue;
     const id = `cp-${q.k}`, row = el('div', { class: 'row' });
     const label = el('label', { for: id }, q.name);
     let ctl;
     if (q.choices) {
-      ctl = el('select', { id, onchange: () => { cp[q.k] = ctl.value; queueCompRebuild(); } });
+      // 選項可能決定其他欄位是否顯示（when），改了就重畫面板
+      ctl = el('select', { id, onchange: () => { cp[q.k] = ctl.value; if (defs.some((x) => x.when)) renderCompOpts(); queueCompRebuild(); } });
       ctl.innerHTML = q.choices.map(([v, n]) => `<option value="${v}" ${v === cp[q.k] ? 'selected' : ''}>${n}</option>`).join('');
     } else {
       const out = el('small');
