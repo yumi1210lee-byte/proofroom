@@ -752,9 +752,9 @@ function settle(obj) {
 /* ---------- 商品照構圖 ---------- */
 
 // 依品項列出可用的構圖。open：可開合；disc：可取出唱片／光碟
-// 牆面只留適合掛著的構圖。用釣線吊著時只能同一排：上下排開（對角、闔上＋打開、歌本攤開）時，
-// 下面那件的釣線會橫過上面那件；扇形、錯位、疊放、懸浮與台座會互相卡住。
-// 貼牆與裱框沒有釣線，可以對角排，但打開或抽出唱片的擺法不適用
+// 牆面只留適合掛著的構圖。用鋼索吊著時只能同一排：上下排開（對角、闔上＋打開、歌本攤開）時，
+// 下面那件的鋼索會橫過上面那件；扇形、錯位、疊放、懸浮與台座會互相卡住。
+// 貼牆與裱框沒有鋼索，可以對角排，但打開或抽出唱片的擺法不適用
 const WALL_COMPS = ['single', 'pair', 'reveal', 'revealPair'];
 const FLUSH_COMPS = ['single', 'pair', 'diag'];
 function compositionsFor(P, d) {
@@ -1301,9 +1301,9 @@ function grainTexture() {
 /* ---------- 牆面場景 ---------- */
 
 // 牆面模式不轉動場景：桌面直接當成牆，只把鏡頭的 up 改成 -Z（物件本地座標的 +Y = 牆的上方）。
-// 光線、陰影、接觸陰影都相對於表面，和桌面時一樣正確；跟重力有關的只有掛法道具和地板
+// 光線、陰影、接觸陰影都相對於表面，和桌面時一樣正確；跟重力有關的只有掛法道具
 const MOUNTS = {
-  clips: { name: '長尾夾＋釣線' },
+  clips: { name: '長尾夾＋細鋼索' },
   none: { name: '直接貼牆' },
   frame: { name: '畫框' },
   frameMat: { name: '畫框＋卡紙襯邊' },
@@ -1315,7 +1315,10 @@ function mountMat(kind) {
   const M = {
     clip: () => new THREE.MeshStandardMaterial({ color: 0xb9b9b8, roughness: 0.34, metalness: 1 }),
     wire: () => new THREE.MeshStandardMaterial({ color: 0xd9d9d6, roughness: 0.22, metalness: 1 }),
-    line: () => new THREE.MeshStandardMaterial({ color: 0xcdc8bf, roughness: 0.35 }),
+    // 鋼索：絞線的溝槽用貼圖表現（ropeMaps）
+    rope: () => new THREE.MeshStandardMaterial({ color: 0xe2e2df, roughness: 0.42, metalness: 0.6, ...ropeMaps() }),
+    ferrule: () => new THREE.MeshStandardMaterial({ color: 0xcfcfcd, roughness: 0.2, metalness: 1 }),
+    screw: () => new THREE.MeshStandardMaterial({ color: 0x4a4a49, roughness: 0.45, metalness: 0.9 }),
     mat: () => new THREE.MeshStandardMaterial({ color: 0xf3f1ea, roughness: 0.92 }),
     // 玻璃：底色全黑、以相加混合疊上去，只留下環境的反光，不會讓畫面整片變灰
     glass: () => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.04, metalness: 0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, envMapIntensity: 0.6 }),
@@ -1327,31 +1330,97 @@ function frameMat() {
   const key = 'frame-' + state.frameTone;
   return (mountMats[key] ||= new THREE.MeshStandardMaterial({ color: col, roughness: rough, metalness: state.frameTone === 'metal' ? 0.85 : 0 }));
 }
-// 細管（夾子的鐵線）：沿著幾個點的平滑曲線
-const tube = (pts, r, mat) => new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'catmullrom', 0.5), 64, r, 8), mat);
+// 細管（夾子的鐵線）：把折線的每個轉角磨圓後掃成圓管。pts：[x, y, z, 轉角半徑]
+function bentWire(pts, r, mat) {
+  const V = pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)), out = [V[0]];
+  for (let i = 1; i < V.length - 1; i++) {
+    const P = V[i], a = V[i - 1].clone().sub(P), b = V[i + 1].clone().sub(P);
+    const d = Math.min(pts[i][3] || 0, a.length() * 0.49, b.length() * 0.49);
+    const p = P.clone().addScaledVector(a.normalize(), d), q = P.clone().addScaledVector(b.normalize(), d);
+    for (let k = 0; k <= 8; k++) { const t = k / 8; out.push(p.clone().multiplyScalar((1 - t) ** 2).addScaledVector(P, 2 * t * (1 - t)).addScaledVector(q, t * t)); }
+  }
+  out.push(V[V.length - 1]);
+  return new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(out, false, 'centripetal'), 200, r, 10), mat);
+}
 
-// 用釣線吊著的品項：離牆一段距離，影子落在後方的牆上
+// 用鋼索吊著的品項：離牆一段距離，影子落在後方的牆上
 const isHung = () => state.wall && state.mount === 'clips' && !product().upright?.(dims());
 const hangLift = () => (isHung() ? (state.hangGap * Math.max(dims().w || 0, dims().h || 0, 60)) / 100 : 0);
-// 釣線：從每個夾子的把手垂直往上延伸到畫面外。不放在產品群組裡，所以不影響取景與接觸陰影；
-// 件本身轉了角度或正在翻面時，線仍然是垂直的
+// 鋼索的絞線：6 股斜向的圓股，一格貼圖是繞一圈、前進一個股距。同時產生法線與溝槽的明暗
+function ropeMaps() {
+  const S = 128, N = 6, mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; return c; };
+  const cn = mk(), cc = mk(), xn = cn.getContext('2d'), xc = cc.getContext('2d'), dn = xn.createImageData(S, S), dc = xc.createImageData(S, S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const p = (((x / S) * N + (y / S)) % 1) * 2 - 1, i = (y * S + x) * 4; // -1…1：橫過一股
+    const nx = p * 0.75, nz = Math.sqrt(1 - nx * nx), g = 255 * (0.42 + 0.58 * Math.sqrt(1 - p * p * 0.96));
+    dn.data.set([127.5 + 127.5 * nx, 127.5 - 127.5 * nx * 0.35, 127.5 + 127.5 * nz, 255], i);
+    dc.data.set([g, g, g, 255], i);
+  }
+  xn.putImageData(dn, 0, 0); xc.putImageData(dc, 0, 0);
+  const tex = (c, srgb) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  return { normalMap: tex(cn), map: tex(cc, true) };
+}
+// 沿曲線的鋼索。貼圖的 u 繞圓周、v 沿長度，股距固定，直線與彎曲處的絞線粗細一致
+function ropeGeo(curve, r, seg) {
+  const geo = new THREE.TubeGeometry(curve, seg, r, 12), uv = geo.attributes.uv, len = curve.getLength() / (r * 2.6);
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i) * len);
+  return geo;
+}
+// 一條鋼索：穿過前後兩支把手的環，往上折回，用雙孔固定器（側面兩顆止付螺絲）鎖住，留一小段線尾。
+//   座標：往上是 -Z（牆的上方）、環的寬度沿 Y；原點是把手環頂的鐵線中心。s：環頂鐵線離中心的距離；wire：鐵線半徑
+function ropeParts(r, L, s, wire) {
+  const v = (y, up) => new THREE.Vector3(0, y, -up), curve = (p) => new THREE.CatmullRomCurve3(p, false, 'centripetal');
+  const g = r * 1.05, w = s + wire + r * 2, b = w * 0.9; // 兩股的間距、環的半寬與底部深度
+  const hc = b * Math.sqrt(1 - (s / w) ** 2) - r - wire, h0 = hc + w * 2.6, len = r * 17, R = r * 3; // h0：固定器下緣
+  const arc = Array.from({ length: 9 }, (_, i) => { const a = Math.PI + (i / 8) * Math.PI; return v(Math.cos(a) * w, hc + Math.sin(a) * b); });
+  const loop = curve([v(-g, h0 + r), v(-g, h0), v(-w * 0.72, hc + w * 1.1), ...arc, v(w * 0.72, hc + w * 1.1), v(g, h0), v(g, h0 + r)]);
+  const top = h0 + len, ch = r * 0.5;
+  const barrel = new THREE.LatheGeometry([[0, 0], [R - ch * 1.1, 0], [R - ch, 0], [R, ch], [R, ch * 1.2], [R, len - ch * 1.2], [R, len - ch], [R - ch, len], [R - ch * 1.1, len], [0, len]].map(([x, y]) => new THREE.Vector2(x, y)), 32);
+  barrel.rotateX(-Math.PI / 2).translate(0, 0, -h0);
+  const parts = [
+    [ropeGeo(loop, r, 96), 'rope'],
+    [ropeGeo(new THREE.LineCurve3(v(-g, top - r), v(-g, top + L * 20)), r, 1), 'rope'],
+    [ropeGeo(curve([v(g, top - r), v(g, top + r * 2), v(g + r * 1.2, top + r * 7), v(g + r * 3, top + r * 11)]), r, 16), 'rope'],
+    [barrel, 'ferrule'],
+  ];
+  // 線尾的切口
+  parts.push([new THREE.SphereGeometry(r, 10, 6).scale(1, 0.5, 0.5).translate(0, g + r * 3, -(top + r * 11)), 'ferrule']);
+  for (const k of [0.3, 0.7]) {
+    parts.push([new THREE.CylinderGeometry(r * 1.25, r * 1.25, r * 0.5, 20).rotateZ(Math.PI / 2).translate(-R, 0, -(h0 + len * k)), 'ferrule']);
+    parts.push([new THREE.CylinderGeometry(r * 0.8, r * 0.8, r * 0.52, 6).rotateZ(Math.PI / 2).translate(-R - r * 0.04, 0, -(h0 + len * k)), 'screw']);
+  }
+  return parts;
+}
+// 鋼索從每個夾子的把手垂直往上延伸到畫面外。不放在產品群組裡，所以不影響取景與接觸陰影；
+// 件本身轉了角度或正在翻面時，鋼索仍然是垂直的，只有穿過把手的環跟著夾子的方向轉
 const hangLines = new THREE.Group();
 scene.add(hangLines);
-const lineGeo = new THREE.CylinderGeometry(1, 1, 1, 8).translate(0, 0.5, 0).rotateX(-Math.PI / 2); // 往 -Z（牆的上方）
+const ropeCache = new Map();
+const ROPE_TWIST = 45 * DEG; // 環相對於夾子轉的角度：從正面也看得到環
 function updateHangLines() {
   hangLines.clear();
   if (!isHung() || !productObj) return;
   const L = Math.max(dims().w || 0, dims().h || 0, 60) / 100;
-  const r = clamp(L * 0.0011, 0.0016, 0.0055);
+  const r = clamp(L * 0.0013, 0.005, 0.0075); // 直徑 1–1.5 mm
+  const used = new Set(), z = new THREE.Vector3();
   productObj.updateMatrixWorld(true);
   productObj.traverse((o) => {
     if (!o.userData.hang) return;
-    const line = new THREE.Mesh(lineGeo, mountMat('line'));
-    o.getWorldPosition(line.position);
-    line.scale.set(r, r, L * 20);
-    line.castShadow = true;
-    hangLines.add(line);
+    const { gap, wire } = o.userData.hang, key = [L, r, gap, wire].map((n) => n.toFixed(4)).join();
+    if (!ropeCache.has(key)) ropeCache.set(key, ropeParts(r, L, gap / 100 / Math.cos(ROPE_TWIST), wire / 100));
+    used.add(key);
+    const rope = new THREE.Group();
+    for (const [geo, mat] of ropeCache.get(key)) {
+      const m = new THREE.Mesh(geo, mountMat(mat));
+      m.castShadow = m.receiveShadow = true;
+      rope.add(m);
+    }
+    o.getWorldPosition(rope.position);
+    z.setFromMatrixColumn(o.matrixWorld, 2);
+    rope.rotation.z = Math.atan2(-z.x, z.y) - ROPE_TWIST;
+    hangLines.add(rope);
   });
+  for (const [k, parts] of ropeCache) if (!used.has(k)) { parts.forEach(([geo]) => geo.dispose()); ropeCache.delete(k); }
 }
 // 打開的品項（例如半開的對折卡）前後很深：找出上緣在 x 這個位置的那一片紙，夾子只夾那一片並順著它的角度
 //   回傳紙厚中心的 z、紙厚 t、繞垂直軸的角度 a；找不到紙時回傳 null
@@ -1377,27 +1446,32 @@ function gripAt(g, x, top) {
 const CLIP_W = 12.7;
 function binderClip(x, top, zc, T, cw) {
   const g = new THREE.Group();
-  const ch = cw * 0.62, up = cw * 0.1, d = Math.max(cw * 0.46, T + 2), jaw = T / 2 + 0.5, wire = cw * 0.026;
+  const ch = cw * 0.62, up = cw * 0.1, d = Math.max(cw * 0.46, T + 2), jaw = T / 2 + 0.5, wire = cw * 0.031;
   const s = new THREE.Shape();
   s.moveTo(-d / 2, up); s.lineTo(d / 2, up); s.lineTo(jaw, up - ch); s.lineTo(-jaw, up - ch); s.closePath();
   const bev = cw * 0.02;
   const body = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: cw - 2 * bev, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 3 }).translate(0, 0, -(cw - 2 * bev) / 2).rotateY(-Math.PI / 2), mountMat('clip'));
   body.position.set(x, top, zc);
   g.add(body);
-  const hl = cw * 0.72; // 把手高出夾背的長度
+  // 把手（同實物）：兩隻腳往外折、插在夾口捲邊裡，兩側往上收成細頸，再張開成寬的圓環
+  const hl = cw * 0.98, y0 = top + up - ch, y1 = top + up, gap = cw * 0.1; // hl：高出夾背的長度；gap：前後兩個環離中心的距離
   for (const sz of [-1, 1]) {
-    // 夾口捲邊：把手的兩隻腳插在裡面
-    const roll = new THREE.Mesh(new THREE.CylinderGeometry(wire * 2, wire * 2, cw, 16).rotateZ(Math.PI / 2), mountMat('clip'));
-    roll.position.set(x, top + up - ch, zc + sz * (jaw + wire));
-    g.add(roll);
-    const z0 = zc + sz * (jaw + wire * 2), z1 = zc + sz * (d / 2 + wire * 1.6), z2 = zc + sz * wire * 1.2;
-    const y0 = top + up - ch, y1 = top + up, y2 = top + up + hl;
-    const leg = (sx) => [[x + sx * cw * 0.34, y0, z0], [x + sx * cw * 0.27, y1, z1], [x + sx * cw * 0.13, y2 - cw * 0.16, z2 + sz * cw * 0.05], [x + sx * cw * 0.13, y2 - cw * 0.05, z2]];
-    g.add(tube([...leg(-1), [x, y2, z2], ...leg(1).reverse()], wire, mountMat('wire')));
+    // 夾口捲邊：中間一段加左右兩小段，缺口處露出把手的腳
+    for (const [a, b] of [[-0.5, -0.36], [-0.17, 0.17], [0.36, 0.5]]) {
+      const roll = new THREE.Mesh(new THREE.CylinderGeometry(wire * 1.75, wire * 1.75, (b - a) * cw, 16).rotateZ(Math.PI / 2), mountMat('clip'));
+      roll.position.set(x + ((a + b) / 2) * cw, y0, zc + sz * (jaw + wire * 1.2));
+      g.add(roll);
+    }
+    const z0 = jaw + wire * 1.2, z1 = d / 2 + bev + wire * 1.1;
+    const zAt = (h) => zc + sz * (h < 0 ? z0 + (z1 - z0) * (1 + h / ch) : z1 + (gap - z1) * (h / hl));
+    // [離中心的距離, 高出夾背多少, 轉角半徑]，都以夾寬為單位
+    const half = [[0.46, -ch / cw, 0], [0.235, -ch / cw, 0.07], [0.165, 0, 0.12], [0.095, 0.5, 0.2], [0.285, 0.74, 0.13], [0.2, 0.98, 0.17]];
+    const pt = (sx) => ([u, h, rad]) => [x + sx * u * cw, y1 + h * cw, zAt(h * cw), rad * cw];
+    g.add(bentWire([...half.map(pt(-1)), ...half.map(pt(1)).reverse()], wire, mountMat('wire')));
   }
   const tip = new THREE.Object3D();
-  tip.position.set(x, top + up + hl - wire, zc);
-  tip.userData.hang = true;
+  tip.position.set(x, y1 + hl, zc);
+  tip.userData.hang = { gap, wire };
   g.add(tip);
   return g;
 }
@@ -1414,7 +1488,7 @@ function mountOnWall(obj) {
   const top = cy + H / 2;
   switch (state.mount) {
     case 'clips': {
-      // 上緣左右各一個長尾夾；離牆的距離在 rebuildGeometry 整組抬高（hangLift），釣線由 updateHangLines 產生
+      // 上緣左右各一個長尾夾；離牆的距離在 rebuildGeometry 整組抬高（hangLift），鋼索由 updateHangLines 產生
       for (const sx of [-1, 1]) {
         const x = cx + sx * (W / 2 - Math.max(CLIP_W * 0.8, W * 0.075));
         const at = T > 2 ? gripAt(g, x, top) : null;
