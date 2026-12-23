@@ -2836,10 +2836,12 @@ function syncStepComp() {
   if (activeComp() !== builtComp) {
     rebuildGeometry(false, true);
     setView(state.lastView || 'top', true);
-  } else if (state.view === 'photo' && builtComp !== 'single' && productObj) {
-    // 多件構圖比輸出框寬或高時，沿著目前的視線退到剛好放得下
+  } else if (state.view === 'photo' && productObj) {
+    // 擺好的東西比輸出框寬或高時，沿著目前的視線退到剛好放得下
     const pts = [];
     collectCorners(productObj, pts);
+    // 單品在前一步就已經拉近到明顯超出畫面：是刻意取的特寫，視角不動（唱片滑出時本來就會略超出，不算）
+    if (builtComp === 'single' && !tween && frameOverflow(pts, 1, true) > 1.5) return;
     if (!pullBackToFit(pts, 0.92)) setView(state.lastView || 'top', true);
   }
 }
@@ -3423,9 +3425,9 @@ function collectCorners(root, pts) {
 }
 
 // 這些點超出取景框多少倍（≤ 1 = 都在框內；取景框以中心縮成 margin 倍）
-function frameOverflow(pts, margin) {
+function frameOverflow(pts, margin, wholeStage = false) {
   camera.updateMatrixWorld();
-  const fr = state.view === 'photo' && frameRect;
+  const fr = !wholeStage && state.view === 'photo' && frameRect;
   const fx0 = fr ? (fr.x / fr.W) * 2 - 1 : -1, fx1 = fr ? ((fr.x + fr.w) / fr.W) * 2 - 1 : 1;
   const fy0 = fr ? 1 - ((fr.y + fr.h) / fr.H) * 2 : -1, fy1 = fr ? 1 - (fr.y / fr.H) * 2 : 1;
   const cx = (fx0 + fx1) / 2, cy = (fy0 + fy1) / 2, hx = ((fx1 - fx0) / 2) * margin, hy = ((fy1 - fy0) / 2) * margin;
@@ -3960,7 +3962,7 @@ function loop(now) {
 }
 
 // 範例圖稿用的字型：不等它載入就先用系統字型畫出畫面，字型到了再重畫範例（上傳的圖稿不受影響）
-const SAMPLE_FONTS = ['500 40px Montserrat', '400 40px Montserrat', '500 40px "Noto Sans TC"', '400 40px "Noto Sans TC"'];
+const SAMPLE_FONTS = ['500 40px "Inter Tight"', '500 40px "Noto Sans TC"'];
 function refreshSampleFonts() {
   if (SAMPLE_FONTS.every((f) => document.fonts.check(f))) return;
   Promise.all(SAMPLE_FONTS.map((f) => document.fonts.load(f))).then(() => {

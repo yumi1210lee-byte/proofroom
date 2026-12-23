@@ -2049,8 +2049,8 @@ export const PRODUCTS = [
         W: 394.5, H: 120,
         pieces: [
           ...b.pieces,
-          { id: 'tback', role: 'back', name: '背卡', inName: '背卡內側', x: 250, y: 1, w: 138, h: 118 },
-          { id: 'spB', role: 'spine', name: '側標', inName: '側標內側', x: 388, y: 1, w: 6.5, h: 118 },
+          { id: 'tback', role: 'back', inRole: 'plain', name: '背卡', inName: '背卡內側', x: 250, y: 1, w: 138, h: 118 },
+          { id: 'spB', role: 'spine', inRole: 'plain', name: '側標', inName: '側標內側', x: 388, y: 1, w: 6.5, h: 118 },
         ],
         folds: [...b.folds, { x1: 388, y1: 1, x2: 388, y2: 119 }],
         groups: { booklet: '歌本', main: '背卡' },
