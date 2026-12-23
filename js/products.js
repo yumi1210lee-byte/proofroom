@@ -1671,7 +1671,7 @@ export function digipakNeeds(d) {
 // d.w = 盒寬（正面）、d.d = 盒深（側面）、d.h = 盒高。y 朝下，單位 mm
 const boxParts = (d) => {
   const L = d.w, W = d.d, H = d.h;
-  const T = Math.round(Math.min(Math.max(W * 0.5, 12), 24)); // 插舌深度
+  const T = Math.round(Math.min(Math.max(W * 0.5, 12), 24, W * 0.8)); // 插舌深度（比上蓋短，打開時才抽得出來）
   const D = Math.round(Math.min(W * 0.75, L * 0.45)); // 防塵翼長度（不超過盒寬一半，兩片才不會相撞）
   const g = Math.round(Math.min(14, L * 0.3)); // 膠邊寬
   return { L, W, H, T, D, g };
@@ -1682,20 +1682,23 @@ function rteLayout(d) {
   const yLid = T, yBody = T + W, yBot = T + W + H;
   const blank = { inRole: 'blank' };
   const piece = (id, role, name, x, y, w, h, poly) => ({ id, role, name, inName: `${name}（內側）`, x, y, w, h, ...blank, ...(poly ? { poly } : {}) });
-  // 插舌：兩角是圓弧，靠折線處兩側內縮 1 mm（插入時不卡紙）
+  // 插舌：折線處和上蓋同寬，1.5 mm 內收進 1 mm（插入時不卡側面），前端兩角是圓弧
   const tuck = (x, y, up) => {
-    const r = Math.min(T * 0.7, L / 4), pts = [];
+    const r = Math.min(T * 0.7, L / 4), a = x + 1, b = x + L - 1, pts = [];
     const yFold = up ? y + T : y, yFree = up ? y : y + T, sgn = up ? 1 : -1;
-    pts.push([x + 1, yFold]);
-    for (let i = 0; i <= 8; i++) { const a = (Math.PI / 2) * (i / 8); pts.push([x + r - r * Math.cos(a), yFree + sgn * (r - r * Math.sin(a))]); }
-    for (let i = 0; i <= 8; i++) { const a = (Math.PI / 2) * (i / 8); pts.push([x + L - r + r * Math.sin(a), yFree + sgn * (r - r * Math.cos(a))]); }
-    pts.push([x + L - 1, yFold]);
+    pts.push([x, yFold], [a, yFold - sgn * 1.5]);
+    for (let i = 0; i <= 8; i++) { const q = (Math.PI / 2) * (i / 8); pts.push([a + r - r * Math.cos(q), yFree + sgn * (r - r * Math.sin(q))]); }
+    for (let i = 0; i <= 8; i++) { const q = (Math.PI / 2) * (i / 8); pts.push([b - r + r * Math.sin(q), yFree + sgn * (r - r * Math.cos(q))]); }
+    pts.push([b, yFold - sgn * 1.5], [x + L, yFold]);
     return up ? pts : pts.reverse();
   };
-  // 防塵翼：靠折線處全寬，往外側斜收
-  const dust = (x, y, up) => {
-    const yFold = up ? y + D : y, yFree = up ? y : y + D;
-    const pts = [[x + 0.5, yFold], [x + W * 0.12, yFree], [x + W * 0.82, yFree], [x + W - 0.5, yFold - (up ? D * 0.25 : -D * 0.25)], [x + W - 0.5, yFold]];
+  // 防塵翼：靠上（下）蓋折線的一側先直後斜；靠插舌的一側留 1.5 mm 並直接斜收，讓插舌滑進去。
+  // lidRight：蓋子的折線在這片的右邊還是左邊，左右兩片互為鏡像
+  const dust = (x, y, up, lidRight) => {
+    const yFold = up ? y + D : y, yFree = up ? y : y + D, yStep = yFold - (up ? D * 0.25 : -D * 0.25);
+    let pts = [[1.5, yFold], [W * 0.12 + 1, yFree], [W * 0.82, yFree], [W - 0.5, yStep], [W - 0.5, yFold]];
+    if (!lidRight) pts = pts.map(([q, v]) => [W - q, v]).reverse();
+    pts = pts.map(([q, v]) => [x + q, v]);
     return up ? pts : pts.reverse();
   };
   // 膠邊：上下斜角
@@ -1708,12 +1711,12 @@ function rteLayout(d) {
     piece('side2', 'spine', '側面', xS2, yBody, W, H),
     piece('lidTop', 'fill', '上蓋', xB, yLid, L, W),
     piece('tuckTop', 'fill', '上插舌', xB, 0, L, T, tuck(xB, 0, true)),
-    piece('dustT1', 'fill', '防塵翼', xS, yLid + W - D, W, D, dust(xS, yLid + W - D, true)),
-    piece('dustT2', 'fill', '防塵翼', xS2, yLid + W - D, W, D, dust(xS2, yLid + W - D, true)),
+    piece('dustT1', 'fill', '防塵翼', xS, yLid + W - D, W, D, dust(xS, yLid + W - D, true, true)),
+    piece('dustT2', 'fill', '防塵翼', xS2, yLid + W - D, W, D, dust(xS2, yLid + W - D, true, false)),
     piece('lidBot', 'fill', '下蓋', xF, yBot, L, W),
     piece('tuckBot', 'fill', '下插舌', xF, yBot + W, L, T, tuck(xF, yBot + W, false)),
-    piece('dustB1', 'fill', '防塵翼', xS, yBot, W, D, dust(xS, yBot, false)),
-    piece('dustB2', 'fill', '防塵翼', xS2, yBot, W, D, dust(xS2, yBot, false)),
+    piece('dustB1', 'fill', '防塵翼', xS, yBot, W, D, dust(xS, yBot, false, false)),
+    piece('dustB2', 'fill', '防塵翼', xS2, yBot, W, D, dust(xS2, yBot, false, true)),
   ];
   const v = (x) => ({ x1: x, y1: yBody, x2: x, y2: yBot });
   const hz = (x, w, y) => ({ x1: x, y1: y, x2: x + w, y2: y });
@@ -1723,26 +1726,8 @@ function rteLayout(d) {
   return { W: g + 2 * L + 2 * W, H: 2 * T + 2 * W + H, pieces, folds };
 }
 
-// 片的外形點：展開圖座標（y 朝下）→ 以片中心為原點、y 朝上（makePanel 的 opts.poly）
-const localPoly = (p) => p.poly && p.poly.map(([x, y]) => [x - p.x - p.w / 2, p.y + p.h / 2 - y]);
-
-// 把一片放到盒子上：r = 由外側看的「右」、u = 「上」、n = 朝外的法線；外側表面落在 c 所在的平面
-function placePanel(obj, c, r, u, n, t) {
-  const m = new THREE.Matrix4().makeBasis(r.clone().negate(), u, n.clone().negate());
-  obj.quaternion.setFromRotationMatrix(m);
-  obj.position.copy(c).addScaledVector(n, -t / 2);
-}
-// 沿某片的上緣（edge = 1）或下緣（-1）往內折 phi（0 = 攤平延伸，π/2 = 折 90° 進盒內）後，子片的方向
-function foldFrame(f, edge, phi) {
-  const out = f.u.clone().multiplyScalar(edge); // 子片往外延伸的方向（攤平時）
-  const dir = out.clone().multiplyScalar(Math.cos(phi)).addScaledVector(f.n, -Math.sin(phi));
-  const u = edge > 0 ? dir.clone() : dir.clone().negate();
-  return { r: f.r.clone(), u, n: new THREE.Vector3().crossVectors(f.r, u), dir };
-}
-
-// 盒內的防塵翼、插舌、膠邊，以及盒身四面與上下蓋伸到轉角後方的內側面，幾乎側對鏡頭時深度不準，
-// 會從相鄰外板的印刷面透出白色虛線（例如從側面看，背面的內側面在轉角處透出一排白點）。
-// 只在畫這幾片時依斜率把深度往後推（共用的內側材質不能整體加：平放攤開的卡片內側會被推到桌面接觸陰影後面）
+// 內側面幾乎側對鏡頭時深度不準，會從輪廓邊緣透出白色虛線。只在畫這幾片時依斜率把深度往後推
+// （共用的內側材質不能整體加：平放攤開的卡片內側會被推到桌面接觸陰影後面）
 function pushBack(mesh) {
   let prev;
   mesh.onBeforeRender = (r, s, c, g, m) => {
@@ -1752,68 +1737,219 @@ function pushBack(mesh) {
   mesh.onAfterRender = (r, s, c, g, m) => { [m.polygonOffset, m.polygonOffsetFactor, m.polygonOffsetUnits] = prev; };
 }
 
+// 紙盒的立體：整張紙是連續的，平面之間用有厚度的圓弧折角相連（印刷面、內側面、紙邊都接在一起），
+// 只有真正的裁切邊才露出紙邊（mats.edge，會跟著「刷邊上色」變色）。
+// 一片的方向 f = { r, u, n }：由外側看的右、上、朝外的法線；o = 展開圖上 at 那一點在盒子上的位置（外側表面）
+const neg3 = (v) => v.clone().negate();
+function cartonSheet(k, g) {
+  const { layout: { W: LW, H: LH }, mats, t } = k;
+  const px = 2 / 2048;
+  const geo = (pos, nor, uv, idx) => {
+    const q = new THREE.BufferGeometry();
+    q.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    q.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    q.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    q.setIndex(idx);
+    return q;
+  };
+  // 展開圖座標 → 貼圖座標。lim：裁切邊往內留 2 px，避免取樣到紙外或隔壁片的顏色；折線那幾邊不限制，圖稿才會連續
+  const uvOut = (x, y, lim) => {
+    const cx = Math.min(Math.max(x, (lim?.x0 ?? -1e9) + px * LW), (lim?.x1 ?? 1e9) - px * LW);
+    const cy = Math.min(Math.max(y, (lim?.y0 ?? -1e9) + px * LH), (lim?.y1 ?? 1e9) - px * LH);
+    return [cx / LW, 1 - cy / LH];
+  };
+  const put = (geometry, mat, parent = g) => { const m = new THREE.Mesh(geometry, mat); m.castShadow = m.receiveShadow = true; if (mat === mats.in) pushBack(m); parent.add(m); return m; };
+
+  // 平面。poly：展開圖座標的外形（順序不拘）；fold(a, b)：這一段是不是折線（不露紙邊）
+  const flat = (poly, at, o, f, { lim, fold = () => false, edgeMat = mats.edge } = {}) => {
+    const loc = poly.map(([x, y]) => [x - at[0], at[1] - y]);
+    if (THREE.ShapeUtils.area(loc.map(([x, y]) => new THREE.Vector2(x, y))) < 0) { loc.reverse(); poly = [...poly].reverse(); }
+    const tri = THREE.ShapeUtils.triangulateShape(loc.map(([x, y]) => new THREE.Vector2(x, y)), []).flat();
+    const obj = new THREE.Group();
+    obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.r, f.u, f.n));
+    obj.position.copy(o);
+    const uv = poly.map(([x, y]) => uvOut(x, y, lim));
+    put(geo(loc.flatMap(([x, y]) => [x, y, 0]), loc.flatMap(() => [0, 0, 1]), uv.flat(), tri), mats.out, obj);
+    put(geo(loc.flatMap(([x, y]) => [x, y, -t]), loc.flatMap(() => [0, 0, -1]), uv.flatMap(([a, b]) => [1 - a, b]), [...tri].reverse()), mats.in, obj);
+    const pos = [], nor = [], euv = [], idx = [];
+    loc.forEach((a, i) => {
+      const m = (i + 1) % loc.length, b = loc[m];
+      if (fold(poly[i], poly[m])) return;
+      const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      if (len < 1e-6) return;
+      const c = pos.length / 3;
+      pos.push(a[0], a[1], 0, b[0], b[1], 0, b[0], b[1], -t, a[0], a[1], -t);
+      for (let q = 0; q < 4; q++) nor.push(dy / len, -dx / len, 0);
+      euv.push(...uv[i], ...uv[m], ...uv[m], ...uv[i]);
+      idx.push(c, c + 2, c + 1, c, c + 3, c + 2);
+    });
+    if (idx.length) put(geo(pos, nor, euv, idx), edgeMat, obj);
+    g.add(obj);
+    return obj;
+  };
+
+  // 折角。從外側表面上的 o 出發，往 d 延伸，朝內（-n）轉 phi（負值 = 往外翻）；紙的中層長度固定，折角改變時不會伸縮。
+  // a = 折線方向；from / to = 折角兩端沿 a 的範圍；uvAt(s, q) = 弧上 s（0–1）、折線方向 q 處的展開圖座標
+  // 回傳折角另一端的 { o, d, n }
+  const len = (Math.PI / 2) * t; // 折 90° 時外側半徑 = 1.5 倍紙厚、內側 = 0.5 倍
+  const bend = (o, d, n, a, phi, from, to, uvAt, { lim, caps = mats.edge } = {}) => {
+    const N = 10, rows = [];
+    for (let i = 0; i <= N; i++) {
+      const s = i / N, al = phi * s;
+      // 中層曲線：等曲率
+      const along = Math.abs(phi) < 1e-4 ? len * s : (len / phi) * Math.sin(al);
+      const down = Math.abs(phi) < 1e-4 ? 0 : (len / phi) * (1 - Math.cos(al));
+      const nn = n.clone().multiplyScalar(Math.cos(al)).addScaledVector(d, Math.sin(al));
+      const mid = o.clone().addScaledVector(n, -t / 2 - down).addScaledVector(d, along);
+      rows.push({ s, nn, out: mid.clone().addScaledVector(nn, t / 2), inn: mid.clone().addScaledVector(nn, -t / 2), q: [0, 1].map((e) => from[e] + (to[e] - from[e]) * s) });
+    }
+    const E = rows[N];
+    const flip = new THREE.Vector3().crossVectors(a, d).dot(n) < 0;
+    // 兩端各多伸 0.1 mm、藏在平面下方 0.015 mm：交界兩邊的頂點不完全重合時才不會透出虛線縫
+    const tab = (Q0, dir, ds) => {
+      const mv = (v, sgn) => v.clone().addScaledVector(dir, 0.1).addScaledVector(Q0.nn, -0.015 * sgn);
+      return { ...Q0, s: Q0.s + ds, out: mv(Q0.out, 1), inn: mv(Q0.inn, -1) };
+    };
+    const dEnd = d.clone().multiplyScalar(Math.cos(phi)).addScaledVector(n, -Math.sin(phi));
+    const ext = [tab(rows[0], neg3(d), -0.05), ...rows, tab(E, dEnd, 0.05)];
+    const strip = (key, sgn, mat) => {
+      const pos = [], nor = [], uv = [], idx = [];
+      ext.forEach((R, i) => {
+        for (const e of [0, 1]) {
+          const v = R[key].clone().addScaledVector(a, R.q[e]);
+          const [u0, v0] = uvOut(...uvAt(R.s, R.q[e]), lim);
+          pos.push(v.x, v.y, v.z); nor.push(R.nn.x * sgn, R.nn.y * sgn, R.nn.z * sgn); uv.push(sgn > 0 ? u0 : 1 - u0, v0);
+        }
+        if (!i) return;
+        const c = i * 2, w = [c - 2, c - 1, c + 1, c - 2, c + 1, c];
+        idx.push(...((sgn > 0) === flip ? w.reverse() : w));
+      });
+      put(geo(pos, nor, uv, idx), mat);
+    };
+    strip('out', 1, mats.out);
+    strip('inn', -1, mats.in);
+    if (caps) {
+      const pos = [], nor = [], uv = [], idx = [];
+      for (const e of [0, 1]) rows.forEach((R, i) => {
+        const c = pos.length / 3, sgn = e ? 1 : -1;
+        for (const key of ['out', 'inn']) { const v = R[key].clone().addScaledVector(a, R.q[e]); pos.push(v.x, v.y, v.z); nor.push(a.x * sgn, a.y * sgn, a.z * sgn); uv.push(...uvOut(...uvAt(R.s, R.q[e]), lim)); }
+        if (!i) return;
+        const w = [c - 2, c, c + 1, c - 2, c + 1, c - 1];
+        idx.push(...((e === 1) === flip ? w.reverse() : w));
+      });
+      put(geo(pos, nor, uv, idx), caps);
+    }
+    return { o: E.out, d: dEnd, n: E.nn };
+  };
+  // 補角：三道折線交會的盒角會留下一個針孔，看得到內側的白紙。塞一小段圓柱，顏色取展開圖上 (x, y) 那一點
+  const plug = (c, r, h, x, y) => {
+    const q = new THREE.CylinderGeometry(r, r, h, 12);
+    const [u, v] = uvOut(x, y), uv = q.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, u, v);
+    put(q, mats.out).position.copy(c);
+  };
+  return { flat, bend, plug, R: 1.5 * t };
+}
+
 function buildRTE(k) {
-  const { d, t } = k;
-  const { L, W, H, T, D } = boxParts(d);
+  const { d, t, mats } = k;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const g = new THREE.Group();
-  // 共平面的紙邊會閃出白線：正背面寬度各縮 0.12 mm 藏到側面後方；側面上下各縮一個紙厚，由上下蓋蓋住側面紙邊
-  const add = (id, c, f, inset = 0, shrink = 0) => {
-    const p = k.piece(id);
-    let poly = localPoly(p);
-    if (shrink && !poly) poly = localPoly({ ...p, poly: [[p.x, p.y], [p.x + p.w, p.y], [p.x + p.w, p.y + p.h], [p.x, p.y + p.h]] });
-    if (shrink) {
-      const [dx, dy] = Array.isArray(shrink) ? shrink : [shrink, 0];
-      const sx = (p.w / 2 - dx) / (p.w / 2), sy = (p.h / 2 - dy) / (p.h / 2);
-      poly = poly.map(([x, y]) => [x * sx, y * sy]);
-    }
-    const o = k.mk(id, t, { poly, printedEdge: true }).obj;
-    if (/^(dust|tuck|glue|front|back|side|lid)/.test(id)) o.traverse((m) => { if (m.isMesh && m.material === k.mats.in) pushBack(m); });
-    placePanel(o, c.clone().addScaledVector(f.n, -inset), f.r, f.u, f.n, t);
-    g.add(o);
-    return o;
-  };
+  const { flat, bend, plug, R } = cartonSheet(k, g);
+  const P = (id) => k.piece(id);
+  // 尺寸一律取自刀模（不用 d）：改尺寸的瞬間兩者可能還沒同步
+  const L = P('front').w, W = P('side').w, H = P('front').h, T = P('tuckTop').h, G = P('glue').w;
+  const xF = G, xS = G + L, xB = G + L + W, xS2 = G + 2 * L + W, yBody = P('front').y, yBot = yBody + H;
+  const X = V(1, 0, 0), Y = V(0, 1, 0), Z = V(0, 0, 1), neg = neg3;
   // 盒身平放：背面貼桌面（z = 0）、正面朝上（z = W）；盒高沿 y、盒寬沿 x
-  const F = { r: V(1, 0, 0), u: V(0, 1, 0), n: V(0, 0, 1) };
-  const S = { r: V(0, 0, -1), u: V(0, 1, 0), n: V(1, 0, 0) };
-  const B = { r: V(-1, 0, 0), u: V(0, 1, 0), n: V(0, 0, -1) };
-  const S2 = { r: V(0, 0, 1), u: V(0, 1, 0), n: V(-1, 0, 0) };
-  add('front', V(0, 0, W), F, 0, 0.12);
-  add('side', V(L / 2, 0, W / 2), S, 0, [0, t]);
-  add('back', V(0, 0, 0), B, 0, 0.12);
-  add('side2', V(-L / 2, 0, W / 2), S2, 0, [0, t]);
-  // 膠邊黏在左側面的內側，從正面內側往下（不碰到正面外表面，否則紙邊會從正面左緣透出白線）
-  add('glue', V(-L / 2 + t + 0.06, 0, W - t - 1 - k.piece('glue').w / 2), { r: V(0, 0, 1), u: V(0, 1, 0), n: V(-1, 0, 0) }, 0, [0, t + 0.1]);
-  // 上蓋：背面上緣為轉軸，開合滑桿控制；插舌跟著上蓋，打開時慢慢攤平
-  // 站立時最開可以往後仰過垂直約 36°（像實物翻開的樣子）；平放時背面貼桌面，最多攤平
-  const stand = d.pose === 'stand';
-  const lidPhi = (Math.PI / 2) * (1 - k.open * (stand ? 1.4 : 1));
-  const lidF = foldFrame(B, 1, lidPhi);
-  const hingeTop = V(0, H / 2, 0);
-  add('lidTop', hingeTop.clone().addScaledVector(lidF.dir, W / 2), lidF);
-  // 插舌打開時不會完全攤平，保留約 57° 往內折。
-  // 轉軸與內縮量隨折角變化（同防塵翼）：攤開時外表面與上蓋連續，闔上時插進正面內側
-  const tuckPhi = (Math.PI / 2) * (1 - k.open) + 1 * k.open;
-  const tuckF = foldFrame(lidF, 1, tuckPhi), ts = Math.sin(tuckPhi);
-  add('tuckTop', hingeTop.clone().addScaledVector(lidF.dir, W).addScaledVector(lidF.n, -t * ts).addScaledVector(tuckF.dir, T / 2), tuckF, (t + 0.08) * ts, [t + 0.3, 0]);
-  // 防塵翼接在側面上緣（側面比盒高短一個紙厚，讓上下蓋蓋住）：攤開時外表面與側面連續，
-  // 折進盒內時轉軸移到側面內側、緊貼在蓋子下方。寬度比盒內略窄（實際刀模也是如此）
-  const dust = (id, sx, sy, f, phi) => {
-    const s = Math.sin(phi);
-    add(id, V(sx * (L / 2 - t * s), sy * (H / 2 - t), W / 2).addScaledVector(f.dir, D / 2), f, 0.04 * s, [t + 0.3, 0]);
+  const F = { r: X, u: Y, n: Z }, S = { r: neg(Z), u: Y, n: X }, B = { r: neg(X), u: Y, n: neg(Z) }, S2 = { r: Z, u: Y, n: neg(X) };
+  const gap = 0.06; // 疊在一起的兩層紙之間留的空隙
+  const seam = t + gap; // 左側接合處：側面蓋在膠邊外側，正面從側面內側開始
+  const low = t + gap; // 防塵翼壓在蓋子下面，側面的折線低一個紙厚
+  const hB = H / 2; // 展開圖的 y → 盒子的 y
+  const yy = (y) => hB - (y - yBody);
+
+  // 盒身四面的平面範圍（扣掉折角）。展開圖與盒子的座標 1:1 對應，圖稿不變形
+  const top = { front: yBody + 0.05, back: yBody + R, side: yBody + low + R };
+  const bot = { front: yBot - R, back: yBot - 0.05, side: yBot - low - R };
+  const body = (id, x0, x1, y0, y1, f, o, edges, opts) => flat([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], [x0, yBody + hB], o, f, {
+    // 露出紙邊的只有 edges 列出的那幾邊
+    fold: (a, b) => !edges.some((e) => (e === 'top' && a[1] === y0 && b[1] === y0) || (e === 'bottom' && a[1] === y1 && b[1] === y1) || (e === 'right' && a[0] === x1 && b[0] === x1)),
+    ...opts,
+  });
+  const fx0 = -L / 2 + seam + R, x1 = L / 2 - R;
+  body('front', xF + seam + R, xS - R, top.front, bot.front, F, V(fx0, 0, W), ['top'], { lim: { y0: yBody } });
+  body('side', xS + R, xB - R, top.side, bot.side, S, V(L / 2, 0, W - R), ['top', 'bottom']);
+  body('back', xB + R, xS2 - R, top.back, bot.back, B, V(x1, 0, 0), ['bottom'], { lim: { y1: yBot } });
+  // 接合處（正面左緣）露出的紙邊用側面的印刷色，正面看才不會多一條白線
+  body('side2', xS2 + R, xS2 + W - gap, top.side, bot.side, S2, V(-L / 2, 0, R), ['top', 'bottom', 'right'], { lim: { x1: xS2 + W }, edgeMat: mats.out });
+  // 直的三個折角：兩端高度不同（側面較短），上下緣順著斜過去
+  const span = (id) => [yy(bot[id]), yy(top[id])];
+  const corner = (o, dir, n, a, b, xFold) => bend(o, dir, n, Y, Math.PI / 2, span(a), span(b), (s, q) => [xFold - R + 2 * R * s, yBody + hB - q], { caps: mats.out });
+  corner(V(x1, 0, W), X, Z, 'front', 'side', xS);
+  corner(V(L / 2, 0, R), neg(Z), X, 'side', 'back', xB);
+  corner(V(-L / 2 + R, 0, 0), neg(X), neg(Z), 'back', 'side', xS2);
+  for (const e of [1, -1]) for (const [sx, z] of [[1, R], [1, W - R], [-1, R], [-1, W - R]]) {
+    plug(V(sx * (L / 2 - R), e * (hB - low - R / 2 - 0.05), z), R * 0.97, R + 0.1, (sx > 0 ? xS : xS2) + W / 2, e > 0 ? top.side + 0.5 : bot.side - 0.5);
+  }
+  // 膠邊：從正面左緣折進來，貼在左側面的內側
+  const gh = hB - 2 * t - R - 0.4, gy = (q) => Math.max(-gh, Math.min(gh, q));
+  const gl = bend(V(fx0, 0, W), neg(X), Z, Y, Math.PI / 2, span('front'), [-gh, gh], (s, q) => [xF + seam + R - 2 * R * s, yBody + hB - q], { caps: null });
+  const gx = xF + seam - R;
+  flat([[gx, yBody + hB - gh], [0, yBody + G * 0.6], [0, yBot - G * 0.6], [gx, yBody + hB + gh]].map(([x, y]) => [x, yBody + hB - gy(yy(y))]),
+    [gx, yBody + hB], gl.o, { r: Z, u: Y, n: neg(X) }, { fold: (a, b) => a[0] === gx && b[0] === gx });
+
+  // 蓋子 + 插舌。e = 1 上蓋（接背面上緣）、-1 下蓋（接正面下緣）；兩者結構相同、方向相反
+  const inset = 0.15; // 蓋子兩側各縮一點
+  const reach = W - t - 0.1; // 蓋子前緣（插舌的外側表面）停在對面那片的內側
+  const lid = (e, phi, tuckPhi) => {
+    const f = e > 0 ? B : F, x0 = e > 0 ? xB : xF, yFold = e > 0 ? yBody : yBot;
+    // 折線方向的座標 q（盒子的 x）→ 展開圖的 x
+    const dx = (q) => (e > 0 ? x0 + L / 2 - q : x0 + L / 2 + q);
+    const wide = [-L / 2 + inset, L / 2 - inset], lim = { x0, x1: x0 + L };
+    const start = V(0, e * (hB - R), e > 0 ? 0 : W);
+    const h1 = bend(start, V(0, e, 0), f.n, X, phi, e > 0 ? [-L / 2 + R, x1] : [fx0, x1], wide, (s, q) => [dx(q), yFold + e * (R - 2 * R * s)], { lim, caps: mats.out });
+    const lf = { r: f.r, u: h1.d.clone().multiplyScalar(e), n: h1.n };
+    const ya = yFold - e * R, yb = yFold - e * (reach - R);
+    const lx = [dx(wide[0]), dx(wide[1])];
+    flat([[lx[0], ya], [lx[1], ya], [lx[1], yb], [lx[0], yb]], [x0 + L / 2, ya], h1.o, lf, { lim, fold: (a, b) => a[1] === b[1] });
+    // 插舌的折角接在蓋子前緣，寬度相同；過了折角才收窄
+    const o2 = h1.o.clone().addScaledVector(h1.d, reach - 2 * R);
+    const p = P(e > 0 ? 'tuckTop' : 'tuckBot'), yT = yFold - e * W, y0 = yT - e * R; // 插舌平面的起點
+    const h2 = bend(o2, h1.d, h1.n, X, tuckPhi, wide, wide, (s, q) => [dx(q), yb + (y0 - yb) * s], { lim });
+    const max = L / 2 - Math.max(1, t + 0.35), cx = x0 + L / 2;
+    const poly = p.poly.map(([x, y]) => (Math.abs(y - yT) < 1e-6 ? [cx + Math.sign(x - cx) * (L / 2 - inset), y0] : [cx + Math.max(-max, Math.min(max, x - cx)), y]));
+    flat(poly, [cx, y0], h2.o, { r: f.r, u: h2.d.clone().multiplyScalar(e), n: h2.n }, { lim: { ...lim, ...(e > 0 ? { y0: p.y } : { y1: p.y + p.h }) }, fold: (a, b) => a[1] === y0 && b[1] === y0 });
   };
-  // 上方防塵翼：蓋子打開時微微彈起
-  const dPhi = (Math.PI / 2) * (1 - 0.3 * k.open);
-  dust('dustT1', 1, 1, foldFrame(S, 1, dPhi), dPhi);
-  dust('dustT2', -1, 1, foldFrame(S2, 1, dPhi), dPhi);
-  // 下蓋（接在正面下緣）與下插舌、下方防塵翼：都是闔上的
-  const lbF = foldFrame(F, -1, Math.PI / 2);
-  const hingeBot = V(0, -H / 2, W);
-  add('lidBot', hingeBot.clone().addScaledVector(lbF.dir, W / 2), lbF);
-  const tbF = foldFrame(lbF, -1, Math.PI / 2);
-  add('tuckBot', hingeBot.clone().addScaledVector(lbF.dir, W).addScaledVector(lbF.n, -t).addScaledVector(tbF.dir, T / 2), tbF, t + 0.08, [t + 0.3, 0]);
-  dust('dustB1', 1, -1, foldFrame(S, -1, Math.PI / 2), Math.PI / 2);
-  dust('dustB2', -1, -1, foldFrame(S2, -1, Math.PI / 2), Math.PI / 2);
+  // 防塵翼：接在側面上下緣，折進蓋子下方
+  const dust = (id, sx, e, phi) => {
+    const f = sx > 0 ? S : S2, p = P(id), yFold = e > 0 ? yBody : yBot, y0 = yFold - e * R;
+    const base = p.poly.filter(([, y]) => Math.abs(y - yFold) < 1e-6).map(([x]) => x).sort((a, b) => a - b);
+    const z = (x) => (sx > 0 ? W - (x - xS) : x - xS2), x = (q) => (sx > 0 ? xS + W - q : xS2 + q);
+    const zr = base.map(z).sort((a, b) => a - b);
+    const lim = { x0: p.x, x1: p.x + p.w };
+    const h1 = bend(V(sx * (L / 2), e * (hB - low - R), 0), V(0, e, 0), f.n, Z, phi, zr, zr, (s, q) => [x(q), yFold + e * (low + R) + (y0 - yFold - e * (low + R)) * s], { lim, caps: mats.out });
+    flat(p.poly.map(([a, b]) => [a, Math.abs(b - yFold) < 1e-6 ? y0 : b]), [x(0), y0], h1.o, { r: f.r, u: h1.d.clone().multiplyScalar(e), n: h1.n },
+      { lim: { ...lim, ...(e > 0 ? { y0: p.y } : { y1: p.y + p.h }) }, fold: (a, b) => a[1] === y0 && b[1] === y0 });
+  };
+
+  // 上蓋：背面上緣為轉軸，開合滑桿控制
+  // 站立時最開可以往後仰過垂直約 36°（像實物翻開的樣子）；平放時背面貼桌面，最多攤平
+  const stand = d.pose === 'stand', Q = Math.PI / 2;
+  const theta = Q * k.open * (stand ? 1.4 : 1); // 上蓋掀起的角度
+  // 插舌：還在盒口裡時保持垂直往上抽，完全離開正面上緣後才張開；全開時仍往內折約 57°（紙的折痕不會自己攤平）
+  const clear = Math.asin(Math.min(1, T / (reach - R)));
+  const u = Math.min(1, Math.max(0, (theta - clear) / 0.3)), ease = u * u * (3 - 2 * u);
+  const relaxed = Q * (1 - k.open) + k.open;
+  lid(1, Q - theta, (Q + Math.min(theta, clear)) * (1 - ease) + relaxed * ease);
+  // 上方防塵翼：插舌離開盒口後才微微彈起，不會戳到插舌
+  const dPhi = Q * (1 - 0.3 * k.open * ease);
+  dust('dustT1', 1, 1, dPhi);
+  dust('dustT2', -1, 1, dPhi);
+  // 下蓋、下插舌與下方防塵翼都是闔上的
+  lid(-1, Q, Q);
+  dust('dustB1', 1, -1, Q);
+  dust('dustB2', -1, -1, Q);
   if (!stand) return g;
   // 站立：底部貼桌面、正面朝鏡頭（物件座標 +Z 朝上、-Y 朝向觀看者）
   const root = new THREE.Group();
