@@ -209,7 +209,10 @@ function drawPlain(ctx, w, h, kind) { if (kind === 'art') { ctx.fillStyle = LILA
 // fill：紙盒的盒蓋、插舌、防塵翼等，只鋪底色
 function drawFill(ctx, w, h, kind) { if (kind === 'art') { ctx.fillStyle = BLUE; ctx.fillRect(0, 0, w, h); } }
 
-const ROLE = { front: drawFront, back: drawBack, spine: drawSpine, inner: drawInner, fill: drawFill, plain: drawPlain, blank: () => {} };
+// side：扣底盒兩側的底翼，延續側面的底色，看得出四片怎麼互扣
+function drawSide(ctx, w, h, kind) { if (kind === 'art') { ctx.fillStyle = INK; ctx.fillRect(0, 0, w, h); } }
+
+const ROLE = { front: drawFront, back: drawBack, spine: drawSpine, inner: drawInner, fill: drawFill, side: drawSide, plain: drawPlain, blank: () => {} };
 
 // kind: 'art' 或遮罩名稱（title / moon / rings / logo / window）；group：品項分類（album / print / box），決定背面放什麼
 export function sampleCanvas(layout, side, kind, ppm, group = 'print') {

@@ -1665,18 +1665,33 @@ export function digipakNeeds(d) {
   return Math.ceil((holder + bk + 1.2 + 2 * DIGIPAK_BOARD) * 2) / 2;
 }
 
-/* ---------- 紙盒：反插盒 ---------- */
+/* ---------- 紙盒：反插盒、上插下扣盒 ---------- */
 
 // 反插盒（Reverse Tuck End）展開：膠邊｜背面｜側面｜正面｜側面（接縫藏在背面那側），上蓋接在背面上緣、下蓋接在正面下緣（上下插舌方向相反）。
+// 上插下扣盒（Tuck Top Snap Lock Bottom，1-2-3 扣底）：上半部與反插盒相同，底部換成四片互扣的扣底。
 // d.w = 盒寬（正面）、d.d = 盒深（側面）、d.h = 盒高。y 朝下，單位 mm
 const boxParts = (d) => {
   const L = d.w, W = d.d, H = d.h;
   const T = Math.round(Math.min(Math.max(W * 0.5, 12), 24, W * 0.8)); // 插舌深度（比上蓋短，打開時才抽得出來）
   const D = Math.round(Math.min(W * 0.75, L * 0.45)); // 防塵翼長度（不超過盒寬一半，兩片才不會相撞）
-  const g = Math.round(Math.min(14, L * 0.3)); // 膠邊寬
+  const g = Math.round(Math.min(14, L * 0.3, W * 0.8)); // 膠邊寬（要貼得進側面，不能比側面寬）
   return { L, W, H, T, D, g };
 };
-function rteLayout(d) {
+// 扣底的尺寸（深度都從各片自己的折線量起）
+const lockParts = (L, W) => {
+  const tongue = L * 0.5; // 公扣舌片的寬度
+  return {
+    tongue,
+    shoulder: W * 0.5, // 公扣兩肩蓋到盒深一半
+    deep: W * 0.75, // 公扣舌片與母扣兩側都伸到盒深的 3/4，互相重疊 1/4 才扣得住
+    notch: W * 0.5 - Math.min(2.5, Math.max(1, W * 0.06)), // 母扣中央的缺口底邊：比一半略淺，留出舌片穿進去的縫
+    slot: tongue + 2, // 母扣缺口寬度，兩側各留 1 mm
+    side: Math.min(W * 0.6, (L - tongue) / 2 - 1.5), // 兩側底翼：不擋到舌片
+  };
+};
+const rteLayout = (d) => cartonLayout(d, 'tuck');
+const snapLayout = (d) => cartonLayout(d, 'snap');
+function cartonLayout(d, bottom) {
   const { L, W, H, T, D, g } = boxParts(d);
   const xB = g, xS2 = g + L, xF = g + L + W, xS = g + 2 * L + W;
   const yLid = T, yBody = T + W, yBot = T + W + H;
@@ -1703,6 +1718,36 @@ function rteLayout(d) {
   };
   // 膠邊：上下斜角
   const glue = [[g, yBody + 0.5], [0, yBody + g * 0.6], [0, yBot - g * 0.6], [g, yBot - 0.5]];
+  const K = lockParts(L, W);
+  const arc = (cx, cy, rad, a0, a1) => Array.from({ length: 7 }, (_, i) => { const a = a0 + (a1 - a0) * (i / 6); return [cx + rad * Math.cos(a), cy + rad * Math.sin(a)]; });
+  // 母扣（接背面）：中央缺口，兩側的腳伸到 3/4
+  const lockA = (x, y) => {
+    const a = (L - K.slot) / 2, rad = Math.min(5, (a - 1) * 0.45, (K.deep - K.notch) * 0.6);
+    const half = [[0, 0], [1, 1.5], ...arc(1 + rad, K.deep - rad, rad, Math.PI, Math.PI / 2), ...arc(a - rad, K.deep - rad, rad, Math.PI / 2, 0), [a, K.notch]];
+    return [...half, ...half.map(([q, v]) => [L - q, v]).reverse()].map(([q, v]) => [x + q, y + v]);
+  };
+  // 公扣（接正面）：兩肩到一半，中央舌片伸到 3/4
+  const lockB = (x, y) => {
+    const a = (L - K.tongue) / 2, rad = Math.min(5, K.tongue * 0.3, (K.deep - K.shoulder) * 0.6);
+    const half = [[0, 0], [1, 1.5], [1, K.shoulder], [a, K.shoulder], ...arc(a + 1 + rad, K.deep - rad, rad, Math.PI, Math.PI / 2)];
+    return [...half, ...half.map(([q, v]) => [L - q, v]).reverse()].map(([q, v]) => [x + q, y + v]);
+  };
+  // 兩側底翼：靠背面的一側直，靠正面的一側斜收
+  const lockC = (x, y, backRight) => {
+    const pts = [[1, 0], [2, K.side], [W * 0.55, K.side], [W - 1, K.side * 0.2], [W - 1, 0]];
+    return (backRight ? pts.map(([q, v]) => [W - q, v]).reverse() : pts).map(([q, v]) => [x + q, y + v]);
+  };
+  const base = bottom === 'snap' ? [
+    piece('lockA', 'fill', '母扣', xB, yBot, L, K.deep, lockA(xB, yBot)),
+    piece('lockC2', 'side', '底翼', xS2, yBot, W, K.side, lockC(xS2, yBot, false)),
+    piece('lockB', 'fill', '公扣', xF, yBot, L, K.deep, lockB(xF, yBot)),
+    piece('lockC1', 'side', '底翼', xS, yBot, W, K.side, lockC(xS, yBot, true)),
+  ] : [
+    piece('lidBot', 'fill', '下蓋', xF, yBot, L, W),
+    piece('tuckBot', 'fill', '下插舌', xF, yBot + W, L, T, tuck(xF, yBot + W, false)),
+    piece('dustB1', 'fill', '防塵翼', xS, yBot, W, D, dust(xS, yBot, false, false)),
+    piece('dustB2', 'fill', '防塵翼', xS2, yBot, W, D, dust(xS2, yBot, false, true)),
+  ];
   const pieces = [
     piece('glue', 'blank', '膠邊', 0, yBody, g, H, glue),
     piece('back', 'back', '背面', xB, yBody, L, H),
@@ -1713,17 +1758,14 @@ function rteLayout(d) {
     piece('tuckTop', 'fill', '上插舌', xB, 0, L, T, tuck(xB, 0, true)),
     piece('dustT1', 'fill', '防塵翼', xS, yLid + W - D, W, D, dust(xS, yLid + W - D, true, true)),
     piece('dustT2', 'fill', '防塵翼', xS2, yLid + W - D, W, D, dust(xS2, yLid + W - D, true, false)),
-    piece('lidBot', 'fill', '下蓋', xF, yBot, L, W),
-    piece('tuckBot', 'fill', '下插舌', xF, yBot + W, L, T, tuck(xF, yBot + W, false)),
-    piece('dustB1', 'fill', '防塵翼', xS, yBot, W, D, dust(xS, yBot, false, false)),
-    piece('dustB2', 'fill', '防塵翼', xS2, yBot, W, D, dust(xS2, yBot, false, true)),
+    ...base,
   ];
   const v = (x) => ({ x1: x, y1: yBody, x2: x, y2: yBot });
   const hz = (x, w, y) => ({ x1: x, y1: y, x2: x + w, y2: y });
   const folds = [v(xF), v(xS), v(xB), v(xS2),
     hz(xB, L, yBody), hz(xB, L, yLid), hz(xS, W, yBody), hz(xS2, W, yBody),
-    hz(xF, L, yBot), hz(xF, L, yBot + W), hz(xS, W, yBot), hz(xS2, W, yBot)];
-  return { W: g + 2 * L + 2 * W, H: 2 * T + 2 * W + H, pieces, folds };
+    hz(xF, L, yBot), hz(xS, W, yBot), hz(xS2, W, yBot), bottom === 'snap' ? hz(xB, L, yBot) : hz(xF, L, yBot + W)];
+  return { W: g + 2 * L + 2 * W, H: yBot + (bottom === 'snap' ? K.deep : W + T), pieces, folds };
 }
 
 // 內側面幾乎側對鏡頭時深度不準，會從輪廓邊緣透出白色虛線。只在畫這幾片時依斜率把深度往後推
@@ -1851,7 +1893,8 @@ function cartonSheet(k, g) {
   return { flat, bend, plug, R: 1.5 * t };
 }
 
-function buildRTE(k) {
+// 反插盒與上插下扣盒共用：盒身、上蓋相同，底部依刀模上的部件決定
+function buildCarton(k) {
   const { d, t, mats } = k;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const g = new THREE.Group();
@@ -1871,7 +1914,9 @@ function buildRTE(k) {
 
   // 盒身四面的平面範圍（扣掉折角）。展開圖與盒子的座標 1:1 對應，圖稿不變形
   const top = { front: yBody + 0.05, back: yBody + R, side: yBody + low + R };
-  const bot = { front: yBot - R, back: yBot - 0.05, side: yBot - low - R };
+  // 扣底由外到內：公扣、兩側底翼、母扣，各差一層紙，折線也跟著一層一層往內退
+  const snap = k.layout.pieces.some((p) => p.id === 'lockA');
+  const bot = { front: yBot - R, back: snap ? yBot - 2 * low - R : yBot - 0.05, side: yBot - low - R };
   const body = (id, x0, x1, y0, y1, f, o, edges, opts) => flat([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], [x0, yBody + hB], o, f, {
     // 露出紙邊的只有 edges 列出的那幾邊
     fold: (a, b) => !edges.some((e) => (e === 'top' && a[1] === y0 && b[1] === y0) || (e === 'bottom' && a[1] === y1 && b[1] === y1) || (e === 'right' && a[0] === x1 && b[0] === x1)),
@@ -1881,7 +1926,7 @@ function buildRTE(k) {
   body('front', xF + R, xS - R, top.front, bot.front, F, V(x0, 0, W), ['top'], { lim: { y0: yBody } });
   // 接合處露出的紙邊用側面的印刷色，從背面看才不會多一條白線
   body('side', xS + R, xS + W - gap, top.side, bot.side, S, V(L / 2, 0, W - R), ['top', 'bottom', 'right'], { lim: { x1: xS + W }, edgeMat: mats.out });
-  body('back', xB + seam + R, xS2 - R, top.back, bot.back, B, V(bx, 0, 0), ['bottom'], { lim: { y1: yBot } });
+  body('back', xB + seam + R, xS2 - R, top.back, bot.back, B, V(bx, 0, 0), snap ? [] : ['bottom'], snap ? {} : { lim: { y1: yBot } });
   body('side2', xS2 + R, xF - R, top.side, bot.side, S2, V(-L / 2, 0, R), ['top', 'bottom']);
   // 直的三個折角：兩端高度不同（側面較短），上下緣順著斜過去
   const span = (id) => [yy(bot[id]), yy(top[id])];
@@ -1890,7 +1935,8 @@ function buildRTE(k) {
   corner(V(x0, 0, 0), neg(X), neg(Z), 'back', 'side', xS2);
   corner(V(-L / 2, 0, W - R), Z, neg(X), 'side', 'front', xF);
   for (const e of [1, -1]) for (const [sx, z] of [[1, R], [1, W - R], [-1, R], [-1, W - R]]) {
-    plug(V(sx * (L / 2 - R), e * (hB - low - R / 2 - 0.05), z), R * 0.97, R + 0.1, (sx > 0 ? xS : xS2) + W / 2, e > 0 ? top.side + 0.5 : bot.side - 0.5);
+    const lower = snap && e < 0 && z === R ? low : 0; // 扣底：背面的折線再低一層
+    plug(V(sx * (L / 2 - R), e * (hB - low - lower - R / 2 - 0.05), z), R * 0.97, R + 0.1, (sx > 0 ? xS : xS2) + W / 2, e > 0 ? top.side + 0.5 : bot.side - 0.5);
   }
   // 膠邊：從背面邊緣折進來，貼在側面的內側
   const gh = hB - 2 * t - R - 0.4, gy = (q) => Math.max(-gh, Math.min(gh, q));
@@ -1901,6 +1947,8 @@ function buildRTE(k) {
 
   // 蓋子 + 插舌。e = 1 上蓋（接背面上緣）、-1 下蓋（接正面下緣）；兩者結構相同、方向相反
   const inset = 0.15; // 蓋子兩側各縮一點
+  // 折線比刀模低 dn 的折角：弧長不夠涵蓋整段，前半收進平面、後半放折片，兩片的顏色才會剛好在稜線上交接
+  const turn = (yFold, e, dn, s) => yFold + e * (s < 0.5 ? (dn + R) * (1 - 2 * s) : -R * (2 * s - 1));
   const reach = W - t - 0.1; // 蓋子前緣（插舌的外側表面）停在對面那片的內側
   const lid = (e, phi, tuckPhi) => {
     const f = e > 0 ? B : F, xp = e > 0 ? xB : xF, yFold = e > 0 ? yBody : yBot;
@@ -1928,9 +1976,43 @@ function buildRTE(k) {
     const z = (x) => (sx > 0 ? W - (x - xS) : x - xS2), x = (q) => (sx > 0 ? xS + W - q : xS2 + q);
     const zr = base.map(z).sort((a, b) => a - b);
     const lim = { x0: p.x, x1: p.x + p.w };
-    const h1 = bend(V(sx * (L / 2), e * (hB - low - R), 0), V(0, e, 0), f.n, Z, phi, zr, zr, (s, q) => [x(q), yFold + e * (low + R) + (y0 - yFold - e * (low + R)) * s], { lim, caps: mats.out });
+    const h1 = bend(V(sx * (L / 2), e * (hB - low - R), 0), V(0, e, 0), f.n, Z, phi, zr, zr, (s, q) => [x(q), turn(yFold, e, low, s)], { lim, caps: mats.out });
     flat(p.poly.map(([a, b]) => [a, Math.abs(b - yFold) < 1e-6 ? y0 : b]), [x(0), y0], h1.o, { r: f.r, u: h1.d.clone().multiplyScalar(e), n: h1.n },
       { lim: { ...lim, ...(e > 0 ? { y0: p.y } : { y1: p.y + p.h }) }, fold: (a, b) => a[1] === y0 && b[1] === y0 });
+  };
+
+  // 扣底：母扣先折、兩側底翼壓上、最後公扣蓋住前半，中央舌片從母扣的缺口穿進盒內
+  const lockBottom = () => {
+    const down = V(0, -1, 0);
+    const pts = (p) => p.poly.map(([x, y]) => [x, y - yBot]); // 深度從折線量起
+    // 母扣：最內層，兩側要避開側面的紙厚
+    const A = P('lockA'), ca = xB + L / 2, ma = L / 2 - Math.max(1, t + 0.35);
+    const limA = { x0: xB, x1: xB + L }, dA = 2 * low;
+    const a1 = bend(V(0, -(hB - dA - R), 0), down, neg(Z), X, Math.PI / 2, [x0, bx], [-ma, ma], (s, q) => [ca - q, turn(yBot, -1, dA, s)], { lim: limA, caps: mats.out });
+    flat(pts(A).map(([x, y]) => [ca + Math.max(-ma, Math.min(ma, x - ca)), yBot + Math.max(R, y)]).filter(([, y], i, all) => y > yBot + R || i === 0 || i === all.length - 1), [ca, yBot + R], a1.o,
+      { r: B.r, u: neg(a1.d), n: a1.n }, { lim: { ...limA, y1: A.y + A.h }, fold: (a, b) => a[1] === yBot + R && b[1] === yBot + R });
+
+    // 公扣：最外層
+    const p = P('lockB'), cb = xF + L / 2, K = lockParts(L, W), mb = L / 2 - 0.15, tw = K.tongue / 2;
+    const limB = { x0: xF, x1: xF + L }, yS = yBot + K.shoulder;
+    const b1 = bend(V(0, -(hB - R), W), down, Z, X, Math.PI / 2, [x0, x1], [-mb, mb], (s, q) => [cb + q, yBot - R + 2 * R * s], { lim: limB, caps: mats.out });
+    const fr = (h) => ({ r: F.r, u: neg(h.d), n: h.n });
+    flat([[cb - mb, yBot + R], [cb - mb, yS], [cb - tw, yS], [cb + tw, yS], [cb + mb, yS], [cb + mb, yBot + R]], [cb, yBot + R], b1.o, fr(b1),
+      { lim: limB, fold: (a, b) => (a[1] === yBot + R && b[1] === yBot + R) || (a[1] === yS && b[1] === yS && Math.abs(a[0] - cb) <= tw + 1e-6 && Math.abs(b[0] - cb) <= tw + 1e-6) });
+    // 舌片：在縫裡往盒內抬高三層紙，再順著母扣內側放平
+    const len = (Math.PI / 2) * t, rise = 3 * low, room = K.shoulder - K.notch - 0.1;
+    let al = 0.35, run = 0;
+    for (; al < 1.3; al += 0.05) {
+      run = Math.max(0, (rise - (2 * len * (1 - Math.cos(al))) / al) / Math.sin(al));
+      if ((2 * len * Math.sin(al)) / al + run * Math.cos(al) <= room) break;
+    }
+    const w = [-tw, tw], limT = { ...limB, y1: p.y + p.h };
+    const t1 = bend(b1.o.clone().addScaledVector(b1.d, K.shoulder - R), b1.d, b1.n, X, al, w, w, (s, q) => [cb + q, yS + len * s], { lim: limT });
+    const y1 = yS + len, y2 = y1 + run, y3 = y2 + len;
+    if (run > 0.01) flat([[cb - tw, y1], [cb + tw, y1], [cb + tw, y2], [cb - tw, y2]], [cb, y1], t1.o, fr(t1), { lim: limT, fold: (a, b) => a[1] === b[1] });
+    const t2 = bend(t1.o.clone().addScaledVector(t1.d, run), t1.d, t1.n, X, -al, w, w, (s, q) => [cb + q, y2 + len * s], { lim: limT });
+    const tip = pts(p).filter(([, v]) => v > K.shoulder + 1e-6).map(([x, v]) => [x, Math.max(yBot + v, y3 + 0.05)]);
+    flat([[cb - tw, y3], ...tip, [cb + tw, y3]], [cb, y3], t2.o, fr(t2), { lim: limT, fold: (a, b) => a[1] === y3 && b[1] === y3 });
   };
 
   // 上蓋：背面上緣為轉軸，開合滑桿控制
@@ -1946,10 +2028,16 @@ function buildRTE(k) {
   const dPhi = Q * (1 - 0.3 * k.open * ease);
   dust('dustT1', 1, 1, dPhi);
   dust('dustT2', -1, 1, dPhi);
-  // 下蓋、下插舌與下方防塵翼都是闔上的
-  lid(-1, Q, Q);
-  dust('dustB1', 1, -1, Q);
-  dust('dustB2', -1, -1, Q);
+  // 底部都是闔上的
+  if (snap) {
+    lockBottom();
+    dust('lockC1', 1, -1, Q);
+    dust('lockC2', -1, -1, Q);
+  } else {
+    lid(-1, Q, Q);
+    dust('dustB1', 1, -1, Q);
+    dust('dustB2', -1, -1, Q);
+  }
   if (!stand) return g;
   // 站立：底部貼桌面、正面朝鏡頭（物件座標 +Z 朝上、-Y 朝向觀看者）
   const root = new THREE.Group();
@@ -2203,7 +2291,16 @@ export const PRODUCTS = [
     upright: (d) => d.pose === 'stand',
     presets: [['保養品盒 60 × 40 × 160', 60, 160, 40], ['小方盒 80 × 80 × 80', 80, 80, 80], ['扁盒 120 × 30 × 160', 120, 160, 30], ['香水盒 55 × 55 × 120', 55, 120, 55]],
     layout: rteLayout,
-    build: buildRTE,
+    build: buildCarton,
+  },
+  {
+    id: 'snap', group: 'box', name: '上插下扣盒', sub: '上插舌・扣底，承重較好',
+    dims: { w: 80, h: 120, d: 60, pose: 'lie' }, fields: ['w', 'd', 'h'], gsm: 350, open: 0.35,
+    options: [{ key: 'pose', label: '擺放', choices: [['lie', '平放（看得到扣底）'], ['stand', '站立（底部貼桌面）']], geometryOnly: true, reframe: true }],
+    upright: (d) => d.pose === 'stand',
+    presets: [['保健食品盒 70 × 70 × 130', 70, 130, 70], ['茶葉盒 90 × 60 × 150', 90, 150, 60], ['蠟燭盒 90 × 90 × 100', 90, 100, 90], ['馬克杯盒 120 × 90 × 105', 120, 105, 90]],
+    layout: snapLayout,
+    build: buildCarton,
   },
 ];
 
