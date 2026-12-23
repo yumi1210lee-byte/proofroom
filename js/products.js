@@ -1667,7 +1667,7 @@ export function digipakNeeds(d) {
 
 /* ---------- 紙盒：反插盒 ---------- */
 
-// 反插盒（Reverse Tuck End）展開：膠邊｜正面｜側面｜背面｜側面，上蓋接在背面上緣、下蓋接在正面下緣（上下插舌方向相反）。
+// 反插盒（Reverse Tuck End）展開：膠邊｜背面｜側面｜正面｜側面（接縫藏在背面那側），上蓋接在背面上緣、下蓋接在正面下緣（上下插舌方向相反）。
 // d.w = 盒寬（正面）、d.d = 盒深（側面）、d.h = 盒高。y 朝下，單位 mm
 const boxParts = (d) => {
   const L = d.w, W = d.d, H = d.h;
@@ -1678,7 +1678,7 @@ const boxParts = (d) => {
 };
 function rteLayout(d) {
   const { L, W, H, T, D, g } = boxParts(d);
-  const xF = g, xS = g + L, xB = g + L + W, xS2 = g + 2 * L + W;
+  const xB = g, xS2 = g + L, xF = g + L + W, xS = g + 2 * L + W;
   const yLid = T, yBody = T + W, yBot = T + W + H;
   const blank = { inRole: 'blank' };
   const piece = (id, role, name, x, y, w, h, poly) => ({ id, role, name, inName: `${name}（內側）`, x, y, w, h, ...blank, ...(poly ? { poly } : {}) });
@@ -1705,10 +1705,10 @@ function rteLayout(d) {
   const glue = [[g, yBody + 0.5], [0, yBody + g * 0.6], [0, yBot - g * 0.6], [g, yBot - 0.5]];
   const pieces = [
     piece('glue', 'blank', '膠邊', 0, yBody, g, H, glue),
-    piece('front', 'front', '正面', xF, yBody, L, H),
-    piece('side', 'spine', '側面', xS, yBody, W, H),
     piece('back', 'back', '背面', xB, yBody, L, H),
     piece('side2', 'spine', '側面', xS2, yBody, W, H),
+    piece('front', 'front', '正面', xF, yBody, L, H),
+    piece('side', 'spine', '側面', xS, yBody, W, H),
     piece('lidTop', 'fill', '上蓋', xB, yLid, L, W),
     piece('tuckTop', 'fill', '上插舌', xB, 0, L, T, tuck(xB, 0, true)),
     piece('dustT1', 'fill', '防塵翼', xS, yLid + W - D, W, D, dust(xS, yLid + W - D, true, true)),
@@ -1859,12 +1859,12 @@ function buildRTE(k) {
   const P = (id) => k.piece(id);
   // 尺寸一律取自刀模（不用 d）：改尺寸的瞬間兩者可能還沒同步
   const L = P('front').w, W = P('side').w, H = P('front').h, T = P('tuckTop').h, G = P('glue').w;
-  const xF = G, xS = G + L, xB = G + L + W, xS2 = G + 2 * L + W, yBody = P('front').y, yBot = yBody + H;
+  const xF = P('front').x, xS = P('side').x, xB = P('back').x, xS2 = P('side2').x, yBody = P('front').y, yBot = yBody + H;
   const X = V(1, 0, 0), Y = V(0, 1, 0), Z = V(0, 0, 1), neg = neg3;
   // 盒身平放：背面貼桌面（z = 0）、正面朝上（z = W）；盒高沿 y、盒寬沿 x
   const F = { r: X, u: Y, n: Z }, S = { r: neg(Z), u: Y, n: X }, B = { r: neg(X), u: Y, n: neg(Z) }, S2 = { r: Z, u: Y, n: neg(X) };
   const gap = 0.06; // 疊在一起的兩層紙之間留的空隙
-  const seam = t + gap; // 左側接合處：側面蓋在膠邊外側，正面從側面內側開始
+  const seam = t + gap; // 接合處（背面、x = +L/2 那條稜線）：側面蓋在膠邊外側，背面從側面內側開始
   const low = t + gap; // 防塵翼壓在蓋子下面，側面的折線低一個紙厚
   const hB = H / 2; // 展開圖的 y → 盒子的 y
   const yy = (y) => hB - (y - yBody);
@@ -1877,47 +1877,47 @@ function buildRTE(k) {
     fold: (a, b) => !edges.some((e) => (e === 'top' && a[1] === y0 && b[1] === y0) || (e === 'bottom' && a[1] === y1 && b[1] === y1) || (e === 'right' && a[0] === x1 && b[0] === x1)),
     ...opts,
   });
-  const fx0 = -L / 2 + seam + R, x1 = L / 2 - R;
-  body('front', xF + seam + R, xS - R, top.front, bot.front, F, V(fx0, 0, W), ['top'], { lim: { y0: yBody } });
-  body('side', xS + R, xB - R, top.side, bot.side, S, V(L / 2, 0, W - R), ['top', 'bottom']);
-  body('back', xB + R, xS2 - R, top.back, bot.back, B, V(x1, 0, 0), ['bottom'], { lim: { y1: yBot } });
-  // 接合處（正面左緣）露出的紙邊用側面的印刷色，正面看才不會多一條白線
-  body('side2', xS2 + R, xS2 + W - gap, top.side, bot.side, S2, V(-L / 2, 0, R), ['top', 'bottom', 'right'], { lim: { x1: xS2 + W }, edgeMat: mats.out });
+  const x0 = -L / 2 + R, x1 = L / 2 - R, bx = L / 2 - seam - R; // bx：背面在接合處那一側的起點
+  body('front', xF + R, xS - R, top.front, bot.front, F, V(x0, 0, W), ['top'], { lim: { y0: yBody } });
+  // 接合處露出的紙邊用側面的印刷色，從背面看才不會多一條白線
+  body('side', xS + R, xS + W - gap, top.side, bot.side, S, V(L / 2, 0, W - R), ['top', 'bottom', 'right'], { lim: { x1: xS + W }, edgeMat: mats.out });
+  body('back', xB + seam + R, xS2 - R, top.back, bot.back, B, V(bx, 0, 0), ['bottom'], { lim: { y1: yBot } });
+  body('side2', xS2 + R, xF - R, top.side, bot.side, S2, V(-L / 2, 0, R), ['top', 'bottom']);
   // 直的三個折角：兩端高度不同（側面較短），上下緣順著斜過去
   const span = (id) => [yy(bot[id]), yy(top[id])];
   const corner = (o, dir, n, a, b, xFold) => bend(o, dir, n, Y, Math.PI / 2, span(a), span(b), (s, q) => [xFold - R + 2 * R * s, yBody + hB - q], { caps: mats.out });
   corner(V(x1, 0, W), X, Z, 'front', 'side', xS);
-  corner(V(L / 2, 0, R), neg(Z), X, 'side', 'back', xB);
-  corner(V(-L / 2 + R, 0, 0), neg(X), neg(Z), 'back', 'side', xS2);
+  corner(V(x0, 0, 0), neg(X), neg(Z), 'back', 'side', xS2);
+  corner(V(-L / 2, 0, W - R), Z, neg(X), 'side', 'front', xF);
   for (const e of [1, -1]) for (const [sx, z] of [[1, R], [1, W - R], [-1, R], [-1, W - R]]) {
     plug(V(sx * (L / 2 - R), e * (hB - low - R / 2 - 0.05), z), R * 0.97, R + 0.1, (sx > 0 ? xS : xS2) + W / 2, e > 0 ? top.side + 0.5 : bot.side - 0.5);
   }
-  // 膠邊：從正面左緣折進來，貼在左側面的內側
+  // 膠邊：從背面邊緣折進來，貼在側面的內側
   const gh = hB - 2 * t - R - 0.4, gy = (q) => Math.max(-gh, Math.min(gh, q));
-  const gl = bend(V(fx0, 0, W), neg(X), Z, Y, Math.PI / 2, span('front'), [-gh, gh], (s, q) => [xF + seam + R - 2 * R * s, yBody + hB - q], { caps: null });
-  const gx = xF + seam - R;
+  const gl = bend(V(bx, 0, 0), X, neg(Z), Y, Math.PI / 2, span('back'), [-gh, gh], (s, q) => [xB + seam + R - 2 * R * s, yBody + hB - q], { caps: null });
+  const gx = xB + seam - R;
   flat([[gx, yBody + hB - gh], [0, yBody + G * 0.6], [0, yBot - G * 0.6], [gx, yBody + hB + gh]].map(([x, y]) => [x, yBody + hB - gy(yy(y))]),
-    [gx, yBody + hB], gl.o, { r: Z, u: Y, n: neg(X) }, { fold: (a, b) => a[0] === gx && b[0] === gx });
+    [gx, yBody + hB], gl.o, { r: neg(Z), u: Y, n: X }, { fold: (a, b) => a[0] === gx && b[0] === gx });
 
   // 蓋子 + 插舌。e = 1 上蓋（接背面上緣）、-1 下蓋（接正面下緣）；兩者結構相同、方向相反
   const inset = 0.15; // 蓋子兩側各縮一點
   const reach = W - t - 0.1; // 蓋子前緣（插舌的外側表面）停在對面那片的內側
   const lid = (e, phi, tuckPhi) => {
-    const f = e > 0 ? B : F, x0 = e > 0 ? xB : xF, yFold = e > 0 ? yBody : yBot;
+    const f = e > 0 ? B : F, xp = e > 0 ? xB : xF, yFold = e > 0 ? yBody : yBot;
     // 折線方向的座標 q（盒子的 x）→ 展開圖的 x
-    const dx = (q) => (e > 0 ? x0 + L / 2 - q : x0 + L / 2 + q);
-    const wide = [-L / 2 + inset, L / 2 - inset], lim = { x0, x1: x0 + L };
+    const dx = (q) => (e > 0 ? xp + L / 2 - q : xp + L / 2 + q);
+    const wide = [-L / 2 + inset, L / 2 - inset], lim = { x0: xp, x1: xp + L };
     const start = V(0, e * (hB - R), e > 0 ? 0 : W);
-    const h1 = bend(start, V(0, e, 0), f.n, X, phi, e > 0 ? [-L / 2 + R, x1] : [fx0, x1], wide, (s, q) => [dx(q), yFold + e * (R - 2 * R * s)], { lim, caps: mats.out });
+    const h1 = bend(start, V(0, e, 0), f.n, X, phi, e > 0 ? [x0, bx] : [x0, x1], wide, (s, q) => [dx(q), yFold + e * (R - 2 * R * s)], { lim, caps: mats.out });
     const lf = { r: f.r, u: h1.d.clone().multiplyScalar(e), n: h1.n };
     const ya = yFold - e * R, yb = yFold - e * (reach - R);
     const lx = [dx(wide[0]), dx(wide[1])];
-    flat([[lx[0], ya], [lx[1], ya], [lx[1], yb], [lx[0], yb]], [x0 + L / 2, ya], h1.o, lf, { lim, fold: (a, b) => a[1] === b[1] });
+    flat([[lx[0], ya], [lx[1], ya], [lx[1], yb], [lx[0], yb]], [xp + L / 2, ya], h1.o, lf, { lim, fold: (a, b) => a[1] === b[1] });
     // 插舌的折角接在蓋子前緣，寬度相同；過了折角才收窄
     const o2 = h1.o.clone().addScaledVector(h1.d, reach - 2 * R);
     const p = P(e > 0 ? 'tuckTop' : 'tuckBot'), yT = yFold - e * W, y0 = yT - e * R; // 插舌平面的起點
     const h2 = bend(o2, h1.d, h1.n, X, tuckPhi, wide, wide, (s, q) => [dx(q), yb + (y0 - yb) * s], { lim });
-    const max = L / 2 - Math.max(1, t + 0.35), cx = x0 + L / 2;
+    const max = L / 2 - Math.max(1, t + 0.35), cx = xp + L / 2;
     const poly = p.poly.map(([x, y]) => (Math.abs(y - yT) < 1e-6 ? [cx + Math.sign(x - cx) * (L / 2 - inset), y0] : [cx + Math.max(-max, Math.min(max, x - cx)), y]));
     flat(poly, [cx, y0], h2.o, { r: f.r, u: h2.d.clone().multiplyScalar(e), n: h2.n }, { lim: { ...lim, ...(e > 0 ? { y0: p.y } : { y1: p.y + p.h }) }, fold: (a, b) => a[1] === y0 && b[1] === y0 });
   };
