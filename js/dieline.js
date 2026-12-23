@@ -9,6 +9,7 @@ function mirrorPieces(layout, side) {
     ...p,
     x: side === 'out' ? p.x : layout.W - p.x - p.w,
     poly: p.poly && side !== 'out' ? p.poly.map(([x, y]) => [layout.W - x, y]).reverse() : p.poly,
+    slots: p.slots && side !== 'out' ? p.slots.map((q) => q.map(([x, y]) => [layout.W - x, y])) : p.slots,
     label: side === 'out' ? p.name : p.inName || p.name,
   }));
 }
@@ -43,10 +44,10 @@ const isFoldEdge = (folds, a, b, c, d) => folds.some((f) => {
   if (Math.abs(f.y1 - f.y2) < e) return Math.abs(b - f.y1) < e && Math.abs(d - f.y1) < e && Math.min(a, c) >= Math.min(f.x1, f.x2) - e && Math.max(a, c) <= Math.max(f.x1, f.x2) + e;
   return false;
 });
-// 一片的外框線段：有 poly（不規則外形，例如紙盒的插舌、防塵翼）就用多邊形，否則是矩形
+// 一片的裁切線段：有 poly（不規則外形，例如紙盒的插舌、防塵翼）就用多邊形，否則是矩形；slots 是片中的開孔
 function pieceEdges(p) {
   const pts = p.poly || [[p.x, p.y], [p.x + p.w, p.y], [p.x + p.w, p.y + p.h], [p.x, p.y + p.h]];
-  return pts.map((q, i) => { const r = pts[(i + 1) % pts.length]; return [q[0], q[1], r[0], r[1]]; });
+  return [pts, ...(p.slots || [])].flatMap((ring) => ring.map((q, i) => { const r = ring[(i + 1) % ring.length]; return [q[0], q[1], r[0], r[1]]; }));
 }
 
 function mirrorFolds(layout, side) {
@@ -80,7 +81,7 @@ export function drawDieline(canvas, o) {
   if (lastTight) s = fit(DIM);
   // 每一排的尺寸標註放在哪裡：'above'、'below' 或不標
   const rowDim = rowTops.map((_, i) => (i === 0 || gapOf(i, s) >= DIM ? 'above' : i === rowTops.length - 1 ? 'below' : null));
-  const ox = (cw - layout.W * s) / 2, oy = (ch - layout.H * s) / 2 + 8;
+  const ox = (cw - layout.W * s) / 2, oy = (ch - layout.H * s) / 2 + 8 - (lastTight ? DIM / 2 : 0);
   const X = (mm) => ox + mm * s, Y = (mm) => oy + mm * s;
   const pieces = mirrorPieces(layout, side);
 
@@ -114,6 +115,7 @@ export function drawDieline(canvas, o) {
     // 挖孔的地方不印刷
     ctx.fillStyle = bg;
     for (const p of pieces) if (p.hole) { ctx.beginPath(); ctx.arc(X(p.x + p.w / 2), Y(p.y + p.h / 2), p.hole.r * s, 0, Math.PI * 2); ctx.fill(); }
+    for (const p of pieces) for (const q of p.slots || []) { ctx.beginPath(); q.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)))); ctx.closePath(); ctx.fill(); }
     ctx.restore();
   }
 
@@ -161,11 +163,13 @@ export function drawDieline(canvas, o) {
   ctx.textBaseline = 'middle';
   ctx.font = '600 12px "Noto Sans TC", system-ui, sans-serif';
   for (const p of pieces) {
-    if (p.w * s < 60) continue;
-    const tx = X(p.x + p.w / 2), ty = Y(p.y + p.h) - 16;
+    if (p.w * s < 60 || p.h * s < 15) continue; // 太小的部件不標，名稱才不會互相疊住
+    const tx = X(p.x + p.w / 2), ty = p.h * s < 40 ? Y(p.y + p.h / 2) : Y(p.y + p.h) - 16;
     const tw = ctx.measureText(p.label).width + 14;
+    if (tw > p.w * s + 24) continue;
     ctx.fillStyle = 'rgba(20,22,26,0.72)';
-    roundRect(ctx, tx - tw / 2, ty - 10, tw, 20, 10); ctx.fill();
+    const lh = Math.min(20, p.h * s - 1);
+    roundRect(ctx, tx - tw / 2, ty - lh / 2, tw, lh, lh / 2); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.fillText(p.label, tx, ty);
   }
 }
