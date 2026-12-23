@@ -1677,16 +1677,19 @@ const boxParts = (d) => {
   const g = Math.round(Math.min(14, L * 0.3, W * 0.8)); // 膠邊寬（要貼得進側面，不能比側面寬）
   return { L, W, H, T, D, g };
 };
-// 扣底的尺寸（深度都從各片自己的折線量起）
+// 扣底的尺寸（深度都從各片自己的折線量起），比例量自常見的扣底盒刀模
 const lockParts = (L, W) => {
-  const tongue = L * 0.5; // 公扣舌片的寬度
+  const gap = Math.min(2.5, Math.max(1, W * 0.05)); // 底翼與母扣缺口之間的縫，舌片從這裡穿進盒內
+  const turn = (W - gap) / 2; // 公扣在這個深度轉進盒內，也是底翼長方部分的寬度
+  const tongue = L * 0.41; // 公扣舌片的寬度
+  const side = Math.min(L * 0.475, Math.max(W * 0.75, L * 0.32)); // 底翼的長度：左右兩片在中央幾乎碰頭；盒子很扁時也要蓋過公扣的斜邊，才不會露縫
   return {
-    tongue,
-    shoulder: W * 0.5, // 公扣兩肩蓋到盒深一半
-    deep: W * 0.75, // 公扣舌片與母扣兩側都伸到盒深的 3/4，互相重疊 1/4 才扣得住
-    notch: W * 0.5 - Math.min(2.5, Math.max(1, W * 0.06)), // 母扣中央的缺口底邊：比一半略淺，留出舌片穿進去的縫
-    slot: tongue + 2, // 母扣缺口寬度，兩側各留 1 mm
-    side: Math.min(W * 0.6, (L - tongue) / 2 - 1.5), // 兩側底翼：不擋到舌片
+    turn, tongue, side,
+    shoulder: Math.min(W * 0.467, turn - 0.1), // 公扣從折線斜收到舌片寬的深度
+    deep: W * 0.73, // 舌片與母扣兩側都伸到這裡，與對方重疊才扣得住
+    notch: turn, // 母扣中央缺口的底邊
+    slot: tongue + 1, // 母扣缺口的寬度，兩側各留 0.5 mm
+    slant: side * 0.575, // 底翼斜邊的終點
   };
 };
 const rteLayout = (d) => cartonLayout(d, 'tuck');
@@ -1720,21 +1723,22 @@ function cartonLayout(d, bottom) {
   const glue = [[g, yBody + 0.5], [0, yBody + g * 0.6], [0, yBot - g * 0.6], [g, yBot - 0.5]];
   const K = lockParts(L, W);
   const arc = (cx, cy, rad, a0, a1) => Array.from({ length: 7 }, (_, i) => { const a = a0 + (a1 - a0) * (i / 6); return [cx + rad * Math.cos(a), cy + rad * Math.sin(a)]; });
-  // 母扣（接背面）：中央缺口，兩側的腳伸到 3/4
+  // 母扣（接背面）：中央缺口，靠缺口的兩個角倒圓
   const lockA = (x, y) => {
-    const a = (L - K.slot) / 2, rad = Math.min(5, (a - 1) * 0.45, (K.deep - K.notch) * 0.6);
-    const half = [[0, 0], [1, 1.5], ...arc(1 + rad, K.deep - rad, rad, Math.PI, Math.PI / 2), ...arc(a - rad, K.deep - rad, rad, Math.PI / 2, 0), [a, K.notch]];
+    const a = (L - K.slot) / 2, rad = Math.min(5, (a - 1) * 0.4, (K.deep - K.notch) * 0.5);
+    const half = [[0, 0], [1, 1.5], [1, K.deep], ...arc(a - rad, K.deep - rad, rad, Math.PI / 2, 0), [a, K.notch]];
     return [...half, ...half.map(([q, v]) => [L - q, v]).reverse()].map(([q, v]) => [x + q, y + v]);
   };
-  // 公扣（接正面）：兩肩到一半，中央舌片伸到 3/4
+  // 公扣（接正面）：漏斗形，從折線兩端斜收到中央舌片
   const lockB = (x, y) => {
-    const a = (L - K.tongue) / 2, rad = Math.min(5, K.tongue * 0.3, (K.deep - K.shoulder) * 0.6);
-    const half = [[0, 0], [1, 1.5], [1, K.shoulder], [a, K.shoulder], ...arc(a + 1 + rad, K.deep - rad, rad, Math.PI, Math.PI / 2)];
+    const a = (L - K.tongue) / 2, rad = Math.min(5, K.tongue * 0.3, (K.deep - K.turn) * 0.5);
+    const half = [[0, 0], [a, K.shoulder], ...arc(a + rad, K.deep - rad, rad, Math.PI, Math.PI / 2)];
     return [...half, ...half.map(([q, v]) => [L - q, v]).reverse()].map(([q, v]) => [x + q, y + v]);
   };
-  // 兩側底翼：靠背面的一側直，靠正面的一側斜收
+  // 兩側底翼：靠正面的一半是長方形（墊在公扣下面），靠背面的一半斜切。q 從背面那一側量起
   const lockC = (x, y, backRight) => {
-    const pts = [[1, 0], [2, K.side], [W * 0.55, K.side], [W - 1, K.side * 0.2], [W - 1, 0]];
+    const e = W - K.turn, rad = Math.min(5, K.turn * 0.3, (K.side - K.slant) * 0.6);
+    const pts = [[0.5, 0], [e, K.slant], ...arc(e + rad, K.side - rad, rad, Math.PI, Math.PI / 2), [W - 1, K.side], [W - 1, 0]];
     return (backRight ? pts.map(([q, v]) => [W - q, v]).reverse() : pts).map(([q, v]) => [x + q, y + v]);
   };
   const base = bottom === 'snap' ? [
@@ -1981,7 +1985,7 @@ function buildCarton(k) {
       { lim: { ...lim, ...(e > 0 ? { y0: p.y } : { y1: p.y + p.h }) }, fold: (a, b) => a[1] === y0 && b[1] === y0 });
   };
 
-  // 扣底：母扣先折、兩側底翼壓上、最後公扣蓋住前半，中央舌片從母扣的缺口穿進盒內
+  // 扣底：母扣先折、兩側底翼壓上、最後折公扣，舌片從底翼與母扣缺口之間的縫穿進盒內
   const lockBottom = () => {
     const down = V(0, -1, 0);
     const pts = (p) => p.poly.map(([x, y]) => [x, y - yBot]); // 深度從折線量起
@@ -1994,24 +1998,24 @@ function buildCarton(k) {
 
     // 公扣：最外層
     const p = P('lockB'), cb = xF + L / 2, K = lockParts(L, W), mb = L / 2 - 0.15, tw = K.tongue / 2;
-    const limB = { x0: xF, x1: xF + L }, yS = yBot + K.shoulder;
+    const limB = { x0: xF, x1: xF + L }, yS = yBot + K.turn, yN = yBot + K.shoulder;
     const b1 = bend(V(0, -(hB - R), W), down, Z, X, Math.PI / 2, [x0, x1], [-mb, mb], (s, q) => [cb + q, yBot - R + 2 * R * s], { lim: limB, caps: mats.out });
     const fr = (h) => ({ r: F.r, u: neg(h.d), n: h.n });
-    flat([[cb - mb, yBot + R], [cb - mb, yS], [cb - tw, yS], [cb + tw, yS], [cb + mb, yS], [cb + mb, yBot + R]], [cb, yBot + R], b1.o, fr(b1),
-      { lim: limB, fold: (a, b) => (a[1] === yBot + R && b[1] === yBot + R) || (a[1] === yS && b[1] === yS && Math.abs(a[0] - cb) <= tw + 1e-6 && Math.abs(b[0] - cb) <= tw + 1e-6) });
+    flat([[cb - mb, yBot + R], [cb - tw, yN], [cb - tw, yS], [cb + tw, yS], [cb + tw, yN], [cb + mb, yBot + R]], [cb, yBot + R], b1.o, fr(b1),
+      { lim: limB, fold: (a, b) => (a[1] === yBot + R && b[1] === yBot + R) || (a[1] === yS && b[1] === yS) });
     // 舌片：在縫裡往盒內抬高三層紙，再順著母扣內側放平
-    const len = (Math.PI / 2) * t, rise = 3 * low, room = K.shoulder - K.notch - 0.1;
+    const len = (Math.PI / 2) * t, rise = 3 * low, room = W - K.turn - K.notch - 0.1;
     let al = 0.35, run = 0;
     for (; al < 1.3; al += 0.05) {
       run = Math.max(0, (rise - (2 * len * (1 - Math.cos(al))) / al) / Math.sin(al));
       if ((2 * len * Math.sin(al)) / al + run * Math.cos(al) <= room) break;
     }
     const w = [-tw, tw], limT = { ...limB, y1: p.y + p.h };
-    const t1 = bend(b1.o.clone().addScaledVector(b1.d, K.shoulder - R), b1.d, b1.n, X, al, w, w, (s, q) => [cb + q, yS + len * s], { lim: limT });
+    const t1 = bend(b1.o.clone().addScaledVector(b1.d, K.turn - R), b1.d, b1.n, X, al, w, w, (s, q) => [cb + q, yS + len * s], { lim: limT });
     const y1 = yS + len, y2 = y1 + run, y3 = y2 + len;
     if (run > 0.01) flat([[cb - tw, y1], [cb + tw, y1], [cb + tw, y2], [cb - tw, y2]], [cb, y1], t1.o, fr(t1), { lim: limT, fold: (a, b) => a[1] === b[1] });
     const t2 = bend(t1.o.clone().addScaledVector(t1.d, run), t1.d, t1.n, X, -al, w, w, (s, q) => [cb + q, y2 + len * s], { lim: limT });
-    const tip = pts(p).filter(([, v]) => v > K.shoulder + 1e-6).map(([x, v]) => [x, Math.max(yBot + v, y3 + 0.05)]);
+    const tip = pts(p).filter(([, v]) => v > K.turn).map(([x, v]) => [x, Math.max(yBot + v, y3 + 0.05)]);
     flat([[cb - tw, y3], ...tip, [cb + tw, y3]], [cb, y3], t2.o, fr(t2), { lim: limT, fold: (a, b) => a[1] === y3 && b[1] === y3 });
   };
 
