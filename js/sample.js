@@ -1,207 +1,167 @@
 // 範例圖稿與範例遮罩：依展開圖自動排版，讓頁面一打開就有可看的樣品
 // 遮罩一律以「白底黑圖 = 加工範圍」繪製，和實際印刷完稿的慣例相同
+//
+// 主題「Overprint 疊印」：兩個大小相同、稍微錯開的圓。一個和底色只差一點（上局部光才明顯），
+// 一個是細線（燙金）；其餘只有小字和留白
 
-const FONT = '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';
-const NAVY = '#13213a';
-const CREAM = '#efe8d8';
+const FONT = 'Montserrat, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';
+const GROUND = '#4a5650'; // 主色
+const TONE = '#5b6961'; // 主色上的圓
+const PAPER = '#eeefec'; // 淺色面
+const PALE = '#d5dad5'; // 內側
+const TITLE = 'Overprint', SUB = '疊印', NO = 'PR 026';
 
-function fitText(ctx, text, maxW, size, weight = 700) {
-  ctx.font = `${weight} ${size}px ${FONT}`;
-  const w = ctx.measureText(text).width;
-  if (w > maxW) {
-    size *= maxW / w;
-    ctx.font = `${weight} ${size}px ${FONT}`;
-  }
+// 一行字。track：字距（字級的倍數）；max：超過這個寬度就縮小。y 是基線
+function text(ctx, str, x, y, size, { weight = 500, track = 0, align = 'left', max = Infinity } = {}) {
+  const measure = () => { ctx.font = `${weight} ${size}px ${FONT}`; return [...str].reduce((a, c) => a + ctx.measureText(c).width + track * size, -track * size); };
+  let w = track ? measure() : ((ctx.font = `${weight} ${size}px ${FONT}`), ctx.measureText(str).width);
+  if (w > max) { size *= max / w; w = max; ctx.font = `${weight} ${size}px ${FONT}`; }
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  let cx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+  if (!track) { ctx.fillText(str, cx, y); return size; }
+  for (const c of str) { ctx.fillText(c, cx, y); cx += ctx.measureText(c).width + track * size; }
   return size;
 }
+const CAP = 0.7; // 大寫字母高（字級的倍數），用來對齊上緣
+const circle = (ctx, x, y, r) => { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); };
 
-function moonGeom(w, h) {
-  const m = Math.min(w, h);
-  return { cx: w * 0.62, cy: h * 0.6, r: m * 0.21, m };
+// 兩個圓的位置：橫式偏右、直式略低於中央；d 是圓心相距的一半
+function pairGeom(w, h) {
+  const m = Math.min(w, h), r = m * 0.29;
+  return { m, r, d: r * 0.2, cx: w / 2 + (w - m) * 0.3, cy: h * 0.53 + (h - m) * 0.02, pad: m * 0.09 };
 }
+// 兩個圓填滿、重疊處留空（壓凸用）
+function pairMark(ctx, x, y, r, d) { ctx.beginPath(); circle(ctx, x - d, y, r); circle(ctx, x + d, y, r); ctx.fill('evenodd'); }
 
-function drawFront(ctx, w, h, kind) {
-  const { cx, cy, r, m } = moonGeom(w, h);
-  const pad = m * 0.08;
-  const title = () => {
-    ctx.textBaseline = 'top';
-    const s = fitText(ctx, 'MIDNIGHT', w - pad * 2, m * 0.13, 800);
-    ctx.fillText('MIDNIGHT', pad, pad);
-    fitText(ctx, 'ROUTE', w - pad * 2, s, 800);
-    ctx.fillText('ROUTE', pad, pad + s * 1.02);
+function drawFront(ctx, w, h, kind, { solo }) {
+  const { m, r, d, cx, cy, pad } = pairGeom(w, h);
+  const gilt = () => { // 標題與細線圓：預設燙金
+    text(ctx, TITLE, pad, pad + m * 0.088 * CAP, m * 0.088, { max: w - pad * 2 });
+    ctx.lineWidth = m * 0.0065;
+    ctx.beginPath(); circle(ctx, cx + d, cy, r); ctx.stroke();
   };
   if (kind === 'art') {
-    const g = ctx.createLinearGradient(0, 0, w * 0.3, h);
-    g.addColorStop(0, '#1c2f52'); g.addColorStop(1, '#0c1526');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(150,180,230,0.28)';
-    ctx.lineWidth = Math.max(1, m * 0.0025);
-    for (let k = 1; k < 16; k++) { ctx.beginPath(); ctx.arc(cx, cy, r * (1 + k * 0.22), 0, Math.PI * 2); ctx.stroke(); }
-    const mg = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.35, r * 0.1, cx, cy, r);
-    mg.addColorStop(0, '#f6f0e2'); mg.addColorStop(1, '#d9ccb0');
-    ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = CREAM;
-    title();
-    ctx.textBaseline = 'alphabetic';
-    const s2 = fitText(ctx, '午夜航線　LUNA HARBOR', w * 0.6, m * 0.036, 500);
-    ctx.globalAlpha = 0.85;
-    ctx.fillText('午夜航線　LUNA HARBOR', pad, h - pad);
-    fitText(ctx, 'SR-026', w * 0.2, s2 * 0.8, 500);
-    ctx.textAlign = 'right';
-    ctx.fillText('SR-026', w - pad, h - pad);
-    ctx.textAlign = 'left';
-    ctx.globalAlpha = 1;
-  } else if (kind === 'title') {
+    ctx.fillStyle = GROUND; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = TONE; ctx.beginPath(); circle(ctx, cx - d, cy, r); ctx.fill();
+    ctx.fillStyle = ctx.strokeStyle = PALE;
+    gilt();
+    text(ctx, SUB, pad, h - pad, m * 0.034, { track: 0.12, weight: 400 });
+    text(ctx, NO, w - pad, h - pad, m * 0.03, { track: 0.06, align: 'right' });
+    return;
+  }
+  ctx.fillStyle = ctx.strokeStyle = '#000';
+  if (kind === 'title') gilt();
+  else if (kind === 'moon' || (kind === 'logo' && solo)) { // 沒有背面的單張：局部光的圓一起壓凸
+    ctx.beginPath(); circle(ctx, cx - d, cy, r); ctx.fill();
+  } else if (kind === 'rings') { // 細線圓露在外面的月牙
+    ctx.beginPath(); circle(ctx, cx + d, cy, r); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); circle(ctx, cx - d, cy, r); ctx.fill();
+  } else if (kind === 'window') { ctx.beginPath(); circle(ctx, cx, cy, r * 0.36); ctx.fill(); }
+}
+
+const TRACKS = [['First Pull', '4:12'], ['套準', '3:48'], ['Halftone', '5:03'], ['留白', '3:31'], ['Dry Down', '4:40'], ['Last Sheet', '6:18']];
+
+function drawBack(ctx, w, h, kind, { group }) {
+  const { m, r, d, cx, cy, pad } = pairGeom(w, h);
+  const album = group === 'album';
+  if (kind === 'logo') {
+    // 不印刷、只壓凸的圖形：專輯放在右上角，其他品項和正面同樣大小
     ctx.fillStyle = '#000';
-    title();
-    ctx.strokeStyle = '#000';
-    ctx.lineWidth = m * 0.008;
-    ctx.beginPath(); ctx.arc(cx, cy, r * 1.22, 0, Math.PI * 2); ctx.stroke();
-  } else if (kind === 'moon') {
-    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-  } else if (kind === 'rings') {
-    ctx.strokeStyle = '#000'; ctx.lineWidth = m * 0.006;
-    for (let k = 2; k < 16; k += 2) { ctx.beginPath(); ctx.arc(cx, cy, r * (1 + k * 0.22), 0, Math.PI * 2); ctx.stroke(); }
-  } else if (kind === 'window') {
-    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2); ctx.fill();
+    if (album) { const q = m * 0.055; pairMark(ctx, w - pad - q * 1.35, pad + q, q, q * 0.35); } else pairMark(ctx, w - cx, cy, r, d);
+    return;
   }
-}
-
-const TRACKS = [
-  ['A1', 'Harbor Lights', '4:12'], ['A2', '末班渡輪', '3:48'], ['A3', 'Low Tide Signal', '5:03'], ['A4', '潮汐表', '3:31'],
-  ['B1', 'Neon Breakwater', '4:40'], ['B2', '燈塔守夜人', '4:05'], ['B3', 'Route 26', '3:57'], ['B4', 'Until Dawn', '6:18'],
-];
-
-function drawBack(ctx, w, h, kind) {
-  const m = Math.min(w, h), pad = m * 0.09;
-  const logo = () => {
-    const cx = w - pad - m * 0.07, cy = pad + m * 0.07, r = m * 0.07;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.lineWidth = m * 0.007; ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx + r * 0.25, cy - r * 0.1, r * 0.48, 0, Math.PI * 2); ctx.fill();
-  };
-  if (kind === 'art') {
-    ctx.fillStyle = '#e9e5db'; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = NAVY; ctx.strokeStyle = NAVY;
-    ctx.textBaseline = 'top';
-    fitText(ctx, 'MIDNIGHT ROUTE', w * 0.6, m * 0.05, 800);
-    ctx.fillText('MIDNIGHT ROUTE', pad, pad);
-    const fs = m * 0.034;
-    let y = pad + m * 0.13;
-    for (const [n, t, d] of TRACKS) {
-      ctx.font = `500 ${fs}px ${FONT}`;
-      ctx.globalAlpha = 0.55; ctx.fillText(n, pad, y); ctx.globalAlpha = 1;
-      ctx.fillText(t, pad + fs * 2.2, y);
-      ctx.textAlign = 'right'; ctx.fillText(d, Math.min(w - pad, pad + m * 0.62), y); ctx.textAlign = 'left';
-      y += fs * 1.75;
-      if (n === 'A4') y += fs * 0.8;
-    }
-    // 條碼
-    const bw = m * 0.26, bh = m * 0.1, bx = w - pad - bw, by = h - pad - bh;
-    ctx.fillStyle = '#fff'; ctx.fillRect(bx - m * 0.01, by - m * 0.01, bw + m * 0.02, bh + m * 0.035);
-    ctx.fillStyle = '#111';
-    let s = 3;
-    for (let x = 0; x < bw;) { s = (s * 9301 + 49297) % 233280; const lw = (1 + (s % 3)) * bw / 110; if (s % 2) ctx.fillRect(bx + x, by, lw, bh); x += lw + bw / 110; }
-    ctx.fillStyle = NAVY;
-    ctx.textBaseline = 'alphabetic';
-    fitText(ctx, '℗ © 2026 Sample Records　僅供打樣示意', w - pad * 2 - bw - m * 0.04, m * 0.022, 400);
-    ctx.fillText('℗ © 2026 Sample Records　僅供打樣示意', pad, h - pad);
-    // 右上角的標誌不印刷，只做素壓（見 logo 遮罩）
-  } else if (kind === 'logo') {
-    ctx.fillStyle = '#000'; ctx.strokeStyle = '#000';
-    logo();
-  }
+  if (kind !== 'art') return;
+  ctx.fillStyle = PAPER; ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = GROUND;
+  text(ctx, TITLE, pad, pad + m * 0.044 * CAP, m * 0.044);
+  const fs = m * 0.027;
+  if (album) {
+    let y = h - pad - fs * 2 * (TRACKS.length - 1);
+    for (const [t, len] of TRACKS) { text(ctx, t, pad, y, fs); text(ctx, len, pad + m * 0.42, y, fs, { align: 'right', weight: 400 }); y += fs * 2; }
+  } else text(ctx, '僅供打樣示意', pad, h - pad, fs, { track: 0.08, weight: 400, max: w * 0.5 });
+  if (group === 'print') { text(ctx, NO, w - pad, h - pad, m * 0.03, { track: 0.06, align: 'right' }); return; }
+  // 條碼
+  const bw = m * 0.17, bh = m * 0.06, bx = w - pad - bw, by = h - pad - bh;
+  let s = 3;
+  for (let x = 0; x < bw;) { s = (s * 9301 + 49297) % 233280; const lw = ((1 + (s % 3)) * bw) / 110; if (s % 2) ctx.fillRect(bx + x, by, Math.min(lw, bw - x), bh); x += lw + bw / 110; }
 }
 
 function drawSpine(ctx, w, h, kind) {
-  if (kind === 'art') { ctx.fillStyle = '#0f1a2e'; ctx.fillRect(0, 0, w, h); }
-  if (kind !== 'art' && kind !== 'title') return;
-  if (w < 6) return;
+  if (kind === 'art') { ctx.fillStyle = GROUND; ctx.fillRect(0, 0, w, h); }
+  if ((kind !== 'art' && kind !== 'title') || w < 6) return;
   ctx.save();
   ctx.translate(w / 2, 0);
   ctx.rotate(Math.PI / 2);
-  ctx.fillStyle = kind === 'art' ? CREAM : '#000';
-  ctx.textBaseline = 'middle';
-  const text = 'LUNA HARBOR　·　MIDNIGHT ROUTE';
-  fitText(ctx, text, h * 0.7, w * 0.5, 700);
-  ctx.fillText(text, h * 0.06, 0);
+  ctx.fillStyle = kind === 'art' ? PALE : '#000';
+  const pad = Math.min(h * 0.06, w * 3), size = Math.min(w * 0.46, h * 0.05), y = (size * CAP) / 2;
+  text(ctx, TITLE, pad, y, size, { max: h * 0.5 });
+  if (kind === 'art') text(ctx, NO, h - pad, y, size * 0.8, { track: 0.06, align: 'right', max: h * 0.25 });
   ctx.restore();
 }
 
-function drawInner(ctx, w, h, kind) {
+// 內側：一面只有一個圓，另一面是一小段字
+function drawInner(ctx, w, h, kind, { turn }) {
   if (kind !== 'art') return;
-  const m = Math.min(w, h), pad = m * 0.1;
-  ctx.fillStyle = '#d3dae5'; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = NAVY;
-  ctx.textBaseline = 'top';
-  const fs = m * 0.028;
-  ctx.font = `500 ${fs}px ${FONT}`;
-  const lines = ['潮水退去的時候', '燈塔還在數著船', 'the harbor hums in blue', '我們沿著午夜的航線', '把名字留在浪上', '', 'until the dawn comes through', '末班渡輪不回頭'];
-  let y = pad;
-  for (const l of lines) { ctx.fillText(l, pad, y); y += fs * 1.9; if (y > h - pad) break; }
-  ctx.globalAlpha = 0.12;
-  ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
-  fitText(ctx, '26', w * 0.5, m * 0.4, 800);
-  ctx.fillText('26', w - pad * 0.6, h - pad * 0.6);
-  ctx.globalAlpha = 1; ctx.textAlign = 'left';
+  const { m, r, cx, cy, pad } = pairGeom(w, h);
+  ctx.fillStyle = PALE; ctx.fillRect(0, 0, w, h);
+  if (turn % 2) { ctx.fillStyle = '#cad0cb'; ctx.beginPath(); circle(ctx, cx, cy, r); ctx.fill(); return; }
+  ctx.fillStyle = GROUND;
+  const fs = m * 0.032;
+  ['第一色還沒乾，', '第二色就來了。', '兩個圓錯開一點，', '中間多出第三種顏色。'].forEach((l, k) => text(ctx, l, pad, pad + fs + k * fs * 1.9, fs, { track: 0.04, weight: 400, max: w - pad * 2 }));
 }
 
-// 歌本內頁跨頁的範例（翻頁模擬用）：整張跨頁一起畫，第 i 個跨頁 = 第 2i 與 2i+1 頁
+// 歌本內頁跨頁的範例（翻頁模擬用）：整張跨頁一起畫，第 i 個跨頁 = 第 2i 與 2i+1 頁。
+// 兩個圓每翻一頁靠近一點，從分開到完全疊合，再重新開始
 export function spreadCanvas(i, pages, W, H, rtl = false) {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d');
-  const tones = [['#2a3346', '#0b111d'], ['#e9e4d8', '#d6cfbe'], ['#3b2f3a', '#150f16'], ['#d3dae5', '#aebacb']];
-  const [t0, t1] = tones[(i - 1) % tones.length];
-  const dark = (i - 1) % 2 === 0;
-  const g = ctx.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, t0); g.addColorStop(1, t1);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  const m = Math.min(W, H), ink = dark ? CREAM : NAVY;
-  // 每個跨頁放一個橫跨中縫或偏一側的圓環，方便看出翻到哪一頁
-  const cx = W * (0.3 + ((i * 0.37) % 0.4)), cy = H * 0.5, r = m * 0.28;
-  if (dark) {
-    const glow = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 1.9);
-    glow.addColorStop(0, 'rgba(239,232,216,0.5)'); glow.addColorStop(1, 'rgba(239,232,216,0)');
-    ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
-  }
-  ctx.strokeStyle = 'rgba(214,176,98,0.85)'; ctx.lineWidth = m * 0.01;
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-  const pad = m * 0.08;
-  ctx.fillStyle = ink; ctx.textBaseline = 'top';
-  const fs = fitText(ctx, `${i}  Track ${i}`, W * 0.35, m * 0.06, 700);
-  ctx.fillText(`${i}  Track ${i}`, pad, pad);
-  ctx.font = `500 ${fs * 0.55}px ${FONT}`;
-  ['潮水退去的時候，', '燈塔還在數著浪，', '我們沿著港口走回去。'].forEach((l, k) => ctx.fillText(l, pad, pad + fs * 1.8 + k * fs * 0.95));
-  // 頁碼
-  ctx.font = `500 ${m * 0.035}px ${FONT}`; ctx.textBaseline = 'alphabetic';
-  // 右翻的跨頁：右頁是 2i、左頁是 2i+1
-  ctx.textAlign = 'left'; ctx.fillText(String(rtl ? 2 * i + 1 : 2 * i), pad, H - pad * 0.6);
-  ctx.textAlign = 'right'; ctx.fillText(String(rtl ? 2 * i : 2 * i + 1), W - pad, H - pad * 0.6);
+  const [bg, a, b, over, ink] = [
+    [GROUND, '#5c6a62', '#5c6a62', '#7b897f', PALE], [PAPER, '#dcdfda', '#dcdfda', '#b9c1ba', GROUND],
+    [PALE, '#c3cac4', '#c3cac4', '#98a49b', GROUND],
+  ][(i - 1) % 3];
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  const m = Math.min(W, H), r = m * 0.27, pad = m * 0.08, d = r * 1.12 * (1 - ((i - 1) % 6) / 5), cx = W / 2, cy = H / 2;
+  ctx.fillStyle = a; ctx.beginPath(); circle(ctx, cx - d, cy, r); ctx.fill();
+  ctx.fillStyle = b; ctx.beginPath(); circle(ctx, cx + d, cy, r); ctx.fill();
+  ctx.save();
+  ctx.beginPath(); circle(ctx, cx - d, cy, r); ctx.clip();
+  ctx.fillStyle = over; ctx.beginPath(); circle(ctx, cx + d, cy, r); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = ink;
+  const [t] = TRACKS[(i - 1) % TRACKS.length], fs = m * 0.036;
+  text(ctx, t, pad, pad + fs * CAP, fs);
+  // 頁碼。右翻的跨頁：右頁是 2i、左頁是 2i+1
+  text(ctx, String(rtl ? 2 * i + 1 : 2 * i), pad, H - pad, m * 0.028);
+  text(ctx, String(rtl ? 2 * i : 2 * i + 1), W - pad, H - pad, m * 0.028, { align: 'right' });
   return c;
 }
 
 // blank：不印刷的面（例如內袋的內側）
 // fill：紙盒的盒蓋、插舌、防塵翼等，只鋪底色
-function drawFill(ctx, w, h, kind) { if (kind === 'art') { ctx.fillStyle = '#0f1a2e'; ctx.fillRect(0, 0, w, h); } }
+function drawFill(ctx, w, h, kind) { if (kind === 'art') { ctx.fillStyle = GROUND; ctx.fillRect(0, 0, w, h); } }
 
 const ROLE = { front: drawFront, back: drawBack, spine: drawSpine, inner: drawInner, fill: drawFill, blank: () => {} };
 
-// kind: 'art' 或遮罩名稱（title / moon / rings / logo / window）
-export function sampleCanvas(layout, side, kind, ppm) {
+// kind: 'art' 或遮罩名稱（title / moon / rings / logo / window）；group：品項分類（album / print / box），決定背面放什麼
+export function sampleCanvas(layout, side, kind, ppm, group = 'print') {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(layout.W * ppm));
   c.height = Math.max(1, Math.round(layout.H * ppm));
   const ctx = c.getContext('2d');
   if (kind !== 'art') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+  const roleOf = (p) => (side === 'out' ? p.role : p.inRole || 'inner');
+  const solo = !layout.pieces.some((p) => roleOf(p) === 'back');
+  let inners = 0;
   for (const p of layout.pieces) {
     const x = side === 'out' ? p.x : layout.W - p.x - p.w;
-    const role = side === 'out' ? p.role : p.inRole || 'inner';
+    const role = roleOf(p), turn = role === 'inner' ? inners++ : 0;
     const w = p.w * ppm, h = p.h * ppm;
     ctx.save();
     ctx.translate(x * ppm, p.y * ppm);
     // 裁切範圍向外多 1 px：相鄰兩片的交界若落在半個像素上，才不會兩邊都只畫一半而透出紙色細線
     ctx.beginPath(); ctx.rect(-1, -1, w + 2, h + 2); ctx.clip();
-    ROLE[role](ctx, w, h, kind);
+    ROLE[role](ctx, w, h, kind, { group, solo, turn });
     ctx.restore();
   }
   return c;
@@ -214,33 +174,25 @@ export function discCanvas(kind) {
   const ctx = c.getContext('2d');
   const cx = S / 2;
   if (kind === 'vinyl') {
-    ctx.fillStyle = CREAM; ctx.fillRect(0, 0, S, S);
-    ctx.fillStyle = NAVY;
-    ctx.beginPath(); ctx.arc(cx, cx, S * 0.46, Math.PI * 1.05, Math.PI * 1.95); ctx.lineTo(cx, cx); ctx.fill();
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = CREAM;
-    ctx.font = `800 ${S * 0.07}px ${FONT}`; ctx.fillText('MIDNIGHT ROUTE', cx, S * 0.3);
-    ctx.fillStyle = NAVY;
-    ctx.font = `500 ${S * 0.04}px ${FONT}`;
-    ctx.fillText('SIDE A　·　33⅓ RPM', cx, S * 0.64);
-    ctx.fillText('LUNA HARBOR', cx, S * 0.72);
+    ctx.fillStyle = GROUND; ctx.fillRect(0, 0, S, S);
+    ctx.fillStyle = TONE; ctx.beginPath(); circle(ctx, cx - S * 0.05, cx, S * 0.3); ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle = PALE; ctx.lineWidth = S * 0.003;
+    ctx.beginPath(); circle(ctx, cx + S * 0.05, cx, S * 0.3); ctx.stroke();
+    text(ctx, TITLE, cx, S * 0.33, S * 0.062, { align: 'center' });
+    text(ctx, 'Side A', S * 0.365, cx + S * 0.012, S * 0.03, { align: 'center' });
+    text(ctx, '33⅓ rpm', S * 0.635, cx + S * 0.012, S * 0.03, { align: 'center' });
+    text(ctx, NO, cx, S * 0.7, S * 0.03, { align: 'center', track: 0.06 });
     ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(cx, cx, S * 0.036, 0, Math.PI * 2); ctx.fill();
   } else {
     // 光碟印刷面只畫「油墨」，透明處代表不印刷（銀底時會露出金屬銀）。畫布 2048 px = 120 mm
     const R = (mm) => (mm / 60) * cx;
-    ctx.fillStyle = NAVY;
-    ctx.beginPath();
-    ctx.arc(cx, cx, R(57.8), Math.PI * 1.08, Math.PI * 1.92);
-    ctx.arc(cx, cx, R(40), Math.PI * 1.92, Math.PI * 1.08, true);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = NAVY; ctx.lineWidth = S * 0.003;
-    for (let k = 0; k < 5; k++) { ctx.beginPath(); ctx.arc(cx, cx, R(21 + k * 3), 0, Math.PI * 2); ctx.stroke(); }
-    ctx.textAlign = 'center';
-    ctx.fillStyle = CREAM;
-    ctx.font = `800 ${S * 0.05}px ${FONT}`; ctx.fillText('MIDNIGHT ROUTE', cx, cx - R(47));
-    ctx.fillStyle = NAVY;
-    ctx.font = `800 ${S * 0.045}px ${FONT}`; ctx.fillText('MIDNIGHT ROUTE', cx, cx + R(44));
-    ctx.font = `500 ${S * 0.026}px ${FONT}`; ctx.fillText('LUNA HARBOR　SR-026　℗ 2026', cx, cx + R(50));
+    // 左邊一道月牙：整張的圓扣掉往右錯開的圓
+    ctx.fillStyle = GROUND; ctx.beginPath(); circle(ctx, cx, cx, R(57.8)); ctx.fill();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath(); circle(ctx, cx + R(15), cx, R(57.8)); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    text(ctx, TITLE, cx, cx + R(37), S * 0.05, { align: 'center' });
+    text(ctx, NO, cx, cx + R(45), S * 0.022, { align: 'center', track: 0.06 });
   }
   return c;
 }

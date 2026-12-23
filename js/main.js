@@ -1938,7 +1938,7 @@ function prepareTextures() {
   const bleed = state.bleed ? { x: BLEED / (layout.W + 2 * BLEED), y: BLEED / (layout.H + 2 * BLEED) } : null;
 
   // 點陣化結果依「版面 + 解析度 + 出血 + 檔案」快取，只改紙材或加工參數時不必重算
-  const ckey = `${JSON.stringify(layout.pieces)}|${w}x${h}|${state.bleed}`;
+  const ckey = `${JSON.stringify(layout.pieces)}|${w}x${h}|${state.bleed}|${product().group}`;
   if (rasterCache.key !== ckey) { rasterCache.key = ckey; rasterCache.map = new Map(); }
   const cached = (k, fn) => {
     if (!rasterCache.map.has(k)) rasterCache.map.set(k, fn());
@@ -1953,20 +1953,20 @@ function prepareTextures() {
       const a = state.art[side];
       artData[side] = a
         ? cached(`art${imgId(a.img)}`, () => readPixels(rasterize(a.img, w, h, bleed)))
-        : cached(`sample-art-${side}`, () => readPixels(sampleCanvas(layout, side, 'art', ppm)));
+        : cached(`sample-art-${side}`, () => readPixels(sampleCanvas(layout, side, 'art', ppm, product().group)));
       continue;
     }
     // 多個部件：沒上傳的部件沿用範例圖稿，上傳的部件貼在各自的位置
     const parts = groups.map((g) => state.art[artKey(side, g.id)]);
     artData[side] = cached(`artg-${side}-${parts.map((a) => (a ? imgId(a.img) : 's')).join('-')}`, () => {
-      const c = parts.every(Boolean) ? blankCanvas(w, h) : sampleCanvas(layout, side, 'art', ppm);
+      const c = parts.every(Boolean) ? blankCanvas(w, h) : sampleCanvas(layout, side, 'art', ppm, product().group);
       const ctx = c.getContext('2d');
       groups.forEach((g, i) => { if (parts[i]) placeOnSheet(ctx, parts[i].img, g, side, w, h); });
       return readPixels(c);
     });
   }
 
-  const sampleMask = (side, name) => cached(`sample-${side}-${name}`, () => coverage(readPixels(sampleCanvas(layout, side, name, ppm)), false));
+  const sampleMask = (side, name) => cached(`sample-${side}-${name}`, () => coverage(readPixels(sampleCanvas(layout, side, name, ppm, product().group)), false));
 
   const bySide = { out: [], in: [] };
   let cut = null;
@@ -3959,8 +3959,8 @@ function loop(now) {
   hqPending = false;
 }
 
-// 範例圖稿用的中文字型：不等它載入就先用系統字型畫出畫面，字型到了再重畫範例（上傳的圖稿不受影響）
-const SAMPLE_FONTS = ['800 40px "Noto Sans TC"', '500 40px "Noto Sans TC"'];
+// 範例圖稿用的字型：不等它載入就先用系統字型畫出畫面，字型到了再重畫範例（上傳的圖稿不受影響）
+const SAMPLE_FONTS = ['500 40px Montserrat', '400 40px Montserrat', '500 40px "Noto Sans TC"', '400 40px "Noto Sans TC"'];
 function refreshSampleFonts() {
   if (SAMPLE_FONTS.every((f) => document.fonts.check(f))) return;
   Promise.all(SAMPLE_FONTS.map((f) => document.fonts.load(f))).then(() => {
