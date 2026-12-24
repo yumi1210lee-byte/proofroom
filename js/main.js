@@ -1813,7 +1813,7 @@ function groupLayout(g) {
   const { x, y, w, h } = g.rect, e = 0.01, move = (q) => q.map(([a, b]) => [a - x, b - y]);
   return {
     W: w, H: h,
-    pieces: g.pieces.map((p) => ({ ...p, x: p.x - x, y: p.y - y, ...(p.poly ? { poly: move(p.poly) } : {}), ...(p.slots ? { slots: p.slots.map(move) } : {}) })),
+    pieces: g.pieces.map((p) => ({ ...p, x: p.x - x, y: p.y - y, ...(p.poly ? { poly: move(p.poly) } : {}), ...(p.dim ? { dim: { ...p.dim, x: p.dim.x - x } } : {}), ...(p.slots ? { slots: p.slots.map(move) } : {}) })),
     folds: layout.folds
       .filter((f) => f.x1 >= x - e && f.x1 <= x + w + e && Math.min(f.y1, f.y2) >= y - e && Math.max(f.y1, f.y2) <= y + h + e)
       .map((f) => ({ x1: f.x1 - x, y1: f.y1 - y, x2: f.x2 - x, y2: f.y2 - y })),

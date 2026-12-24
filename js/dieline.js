@@ -9,6 +9,7 @@ function mirrorPieces(layout, side) {
     ...p,
     x: side === 'out' ? p.x : layout.W - p.x - p.w,
     poly: p.poly && side !== 'out' ? p.poly.map(([x, y]) => [layout.W - x, y]).reverse() : p.poly,
+    dim: p.dim && side !== 'out' ? { x: layout.W - p.dim.x - p.dim.w, w: p.dim.w } : p.dim,
     slots: p.slots && side !== 'out' ? p.slots.map((q) => q.map(([x, y]) => [layout.W - x, y])) : p.slots,
     label: side === 'out' ? p.name : p.inName || p.name,
   }));
@@ -36,14 +37,23 @@ function bleedRects(pieces) {
 // 這段裁切邊是否落在某條折線上（直的或橫的折線都可以）
 // 不在折線上的外框線段（裁切線）
 function cutSegments(pieces, folds) {
-  return pieces.flatMap((p) => pieceEdges(p)).filter(([a, b, c, d]) => !isFoldEdge(folds, a, b, c, d));
+  return pieces.flatMap((p) => pieceEdges(p)).flatMap((q) => offFold(folds, q));
 }
-const isFoldEdge = (folds, a, b, c, d) => folds.some((f) => {
-  const e = 0.01;
-  if (Math.abs(f.x1 - f.x2) < e) return Math.abs(a - f.x1) < e && Math.abs(c - f.x1) < e && Math.min(b, d) >= Math.min(f.y1, f.y2) - e && Math.max(b, d) <= Math.max(f.y1, f.y2) + e;
-  if (Math.abs(f.y1 - f.y2) < e) return Math.abs(b - f.y1) < e && Math.abs(d - f.y1) < e && Math.min(a, c) >= Math.min(f.x1, f.x2) - e && Math.max(a, c) <= Math.max(f.x1, f.x2) + e;
-  return false;
-});
+// 扣掉和折線重疊的部分：折線常比整條邊短一點（兩端讓出紙厚或圓角），只有剩下的那幾小段才是裁切
+function offFold(folds, [a, b, c, d]) {
+  const e = 0.01, vert = Math.abs(a - c) < e, horz = Math.abs(b - d) < e;
+  if (vert === horz) return [[a, b, c, d]];
+  const at = vert ? a : b, from = vert ? b : a, to = vert ? d : c, lo = Math.min(from, to), hi = Math.max(from, to);
+  let left = [[lo, hi]];
+  for (const f of folds) {
+    const [p1, p2, q1, q2] = vert ? [f.x1, f.x2, f.y1, f.y2] : [f.y1, f.y2, f.x1, f.x2];
+    if (Math.abs(p1 - at) > e || Math.abs(p2 - at) > e) continue;
+    const s = Math.min(q1, q2) - e, t = Math.max(q1, q2) + e;
+    left = left.flatMap(([u, v]) => (t <= u || s >= v ? [[u, v]] : [[u, s + e], [t - e, v]].filter(([m, n]) => n - m > e)));
+  }
+  const whole = left.length === 1 && left[0][0] === lo && left[0][1] === hi;
+  return whole ? [[a, b, c, d]] : left.map(([u, v]) => (vert ? [a, u, c, v] : [u, b, v, d]));
+}
 // 一片的裁切線段：有 poly（不規則外形，例如紙盒的插舌、防塵翼）就用多邊形，否則是矩形；slots 是片中的開孔
 function pieceEdges(p) {
   const pts = p.poly || [[p.x, p.y], [p.x + p.w, p.y], [p.x + p.w, p.y + p.h], [p.x, p.y + p.h]];
@@ -142,10 +152,13 @@ export function drawDieline(canvas, o) {
     if (!where) continue;
     const rowBottom = Math.max(...pieces.filter((q) => q.y < p.y + p.h && p.y < q.y + q.h).map((q) => q.y + q.h));
     const y = where === 'above' ? Y(rowTop - BLEED) - 10 : Y(rowBottom + BLEED) + 10;
-    const x1 = X(p.x), x2 = X(p.x + p.w);
+    const { x: px, w: pw } = p.dim || p;
+    // 同一排裡被更寬的部件包住的（舌片、縮進的插舌）不另外標，數字才不會疊在一起
+    if (pieces.some((q) => q !== p && q.w > p.w + 0.01 && q.x <= p.x + 0.01 && q.x + q.w >= p.x + p.w - 0.01 && q.y < rowBottom && q.y + q.h > rowTop)) continue;
+    const x1 = X(px), x2 = X(px + pw);
     dimLine(ctx, x1, y, x2, y);
     ctx.textBaseline = where === 'above' ? 'bottom' : 'top';
-    if (p.w * s > 26) ctx.fillText(fmt(p.w), (x1 + x2) / 2, where === 'above' ? y - 3 : y + 3);
+    if (pw * s > 26) ctx.fillText(fmt(pw), (x1 + x2) / 2, where === 'above' ? y - 3 : y + 3);
   }
   ctx.textBaseline = 'bottom';
   const bot = Y(Math.max(...pieces.map((p) => p.y + p.h)) + BLEED) + 14 + (lastTight ? DIM : 0);
@@ -178,9 +191,7 @@ function outline(ctx, pieces, layout, side, X, Y) {
   // 相鄰且有折線的片合併外框：直接畫每片外框，折線處之後會被虛線覆蓋
   const folds = mirrorFolds(layout, side);
   for (const p of pieces) {
-    const edges = pieceEdges(p);
-    for (const [a, b, c, d] of edges) {
-      if (isFoldEdge(folds, a, b, c, d)) continue;
+    for (const [a, b, c, d] of cutSegments([p], folds)) {
       ctx.beginPath(); ctx.moveTo(X(a), Y(b)); ctx.lineTo(X(c), Y(d)); ctx.stroke();
     }
     // 中央圓孔（內袋）
@@ -228,9 +239,7 @@ export function dielineSVG(layout, title, side = 'out') {
   r.push('</g>');
   r.push(`<g id="cut" fill="none" stroke="${C.cut}" stroke-width="0.25">`);
   for (const p of pieces) {
-    const edges = pieceEdges(p);
-    for (const [a, b, c, d] of edges) {
-      if (isFoldEdge(folds, a, b, c, d)) continue;
+    for (const [a, b, c, d] of cutSegments([p], folds)) {
       r.push(`<line x1="${o + a}" y1="${o + b}" x2="${o + c}" y2="${o + d}"/>`);
     }
     if (p.hole) r.push(`<circle cx="${o + p.x + p.w / 2}" cy="${o + p.y + p.h / 2}" r="${p.hole.r}"/>`);
