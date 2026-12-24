@@ -8,18 +8,19 @@ export const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 // colorVar：紙色不均的程度（畫在紙紋貼圖的透明度裡，貼近看仍然細緻）；white：可以鋪白墨底的紙，值是預設的鋪法（見 WHITE_MODES）
 // foil：裱銀箔的卡紙。metal 不到 1，留一點漫射，反射到暗處時才不會整片變黑；紙紋另外疊一層大片的起伏
 // core：紙芯與未裱面的顏色（銀箔卡是白卡裱銀箔，切邊與背面是白的）
+// 前五種是常用紙材，其餘（art）在介面上歸為美術紙材
 export const PAPERS = [
   { id: 'coated-gloss', name: '銅版紙', note: '亮面塗佈', color: '#fbfbf9', rough: 0.24, coat: 0.45, detail: 'none', detailStrength: 0, bulk: 0.9, inkDull: 0 },
   { id: 'coated-matte', name: '雪銅紙', note: '霧面塗佈', color: '#f8f8f5', rough: 0.62, detail: 'coated', detailStrength: 0.03, bulk: 1.0, inkDull: 0.03 },
   { id: 'uncoated', name: '模造紙', note: '道林・無塗佈', color: '#f6f4ec', rough: 0.88, detail: 'fiber', detailStrength: 0.5, bulk: 1.25, inkDull: 0.14 },
-  { id: 'kraft', name: '牛皮紙', note: '未漂白', color: '#b18c68', rough: 0.9, detail: 'kraft', detailStrength: 0.4, bulk: 1.3, inkDull: 0.16, colorVar: 0.2, white: 'whites' },
-  { id: 'black', name: '黑卡紙', note: '全透黑', color: '#1d1d1f', rough: 0.8, detail: 'fiber', detailStrength: 0.45, bulk: 1.2, inkDull: 0.1, white: 'all' },
   { id: 'linen', name: '萊妮紙', note: '細十字布紋', color: '#f5f2ea', rough: 0.86, detail: 'linen', detailStrength: 0.62, bulk: 1.3, inkDull: 0.12, colorVar: 0.09 },
-  { id: 'felt', name: '蛋殼紋', note: '羊毛氈紋', color: '#f4f1e9', rough: 0.9, detail: 'felt', detailStrength: 1.0, bulk: 1.35, inkDull: 0.14 },
-  { id: 'laid', name: '直紋紙', note: '簾紋美術紙', color: '#f1ede2', rough: 0.86, detail: 'laid', detailStrength: 0.9, bulk: 1.3, inkDull: 0.12 },
-  { id: 'pearl', name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9 },
-  { id: 'silver', name: '銀箔卡', note: '白卡裱銀箔', color: '#bcbec1', rough: 0.17, detail: 'foil', detailStrength: 0.055, foil: true, bulk: 1.05, inkDull: 0, metal: 0.7, white: 'whites', core: '#f3f2ee' },
-  { id: 'recycled', name: '再生紙', note: '含纖維雜點', color: '#e8e2d2', rough: 0.9, detail: 'speck', detailStrength: 0.55, bulk: 1.3, inkDull: 0.16, colorVar: 0.05 },
+  { id: 'laid', name: '直紋紙', note: '簾紋', color: '#f1ede2', rough: 0.86, detail: 'laid', detailStrength: 0.9, bulk: 1.3, inkDull: 0.12 },
+  { id: 'kraft', art: true, name: '牛皮紙', note: '未漂白', color: '#b18c68', rough: 0.9, detail: 'kraft', detailStrength: 0.4, bulk: 1.3, inkDull: 0.16, colorVar: 0.2, white: 'whites' },
+  { id: 'black', art: true, name: '黑卡紙', note: '全透黑', color: '#1d1d1f', rough: 0.8, detail: 'fiber', detailStrength: 0.45, bulk: 1.2, inkDull: 0.1, white: 'all' },
+  { id: 'felt', art: true, name: '蛋殼紋', note: '羊毛氈紋', color: '#f4f1e9', rough: 0.9, detail: 'felt', detailStrength: 1.0, bulk: 1.35, inkDull: 0.14 },
+  { id: 'pearl', art: true, name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9 },
+  { id: 'silver', art: true, name: '銀箔卡', note: '白卡裱銀箔', color: '#bcbec1', rough: 0.17, detail: 'foil', detailStrength: 0.055, foil: true, bulk: 1.05, inkDull: 0, metal: 0.7, white: 'whites', core: '#f3f2ee' },
+  { id: 'recycled', art: true, name: '再生紙', note: '含纖維雜點', color: '#e8e2d2', rough: 0.9, detail: 'speck', detailStrength: 0.55, bulk: 1.3, inkDull: 0.16, colorVar: 0.05 },
 ];
 
 // 白墨底：先印一層不透明的白，再印彩色。沒有鋪白的地方，油墨是半透明的，會透出牛皮、黑卡或銀箔的底

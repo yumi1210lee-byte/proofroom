@@ -239,6 +239,8 @@ input[type="range"]:hover { border-color: var(--ink-2); }
 .foot { font: 10.5px/1.6 var(--sans); color: var(--muted); margin: 24px 0 0; letter-spacing: 0.02em; }
 
 .papers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.papers .grp-label { grid-column: 1 / -1; margin-top: 10px; color: var(--ink-2); font-size: 12px; letter-spacing: 0.04em; }
+.papers .grp-label:first-child { margin-top: 0; }
 .paper { display: flex; gap: 9px; align-items: center; text-align: left; border: 1px solid var(--line-2); background: transparent; border-radius: var(--r-card); padding: 6px 8px; transition: background 0.12s, border-color 0.12s; }
 .paper:hover { border-color: var(--ink-2); background: var(--panel-2); }
 .paper .sw { width: 22px; height: 28px; border-radius: 4px; flex: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); background-size: cover; }

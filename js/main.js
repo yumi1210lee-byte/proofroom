@@ -2555,7 +2555,10 @@ function syncPresetOnly() {
 function renderPapers() {
   const box = $('#papers');
   box.innerHTML = '';
+  let group = '';
   for (const p of PAPERS) {
+    const g = p.art ? '美術紙材' : '常用紙材';
+    if (g !== group) { group = g; box.append(el('div', { class: 'grp-label' }, g)); }
     const sw = p.id === 'pearl' ? `linear-gradient(135deg, #f4f1f7, #dfe6ee 45%, #f7eff0)`
       : p.foil ? 'linear-gradient(135deg, #f4f6f9, #a9aeb8 38%, #eef1f5 55%, #9aa0ab)' : p.color;
     box.append(el('button', { class: 'paper', 'aria-pressed': String(p.id === state.paper), onclick: () => {
