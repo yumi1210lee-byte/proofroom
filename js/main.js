@@ -2426,7 +2426,12 @@ function renderOptions() {
     // reframe：換擺放方式（平放／站立）時外形差很多，重新取景
     if (o.geometryOnly) {
       // 折頁在平放與站立之間切換：場景（牆面／桌面）與可用的構圖跟著變
-      if (o.key === 'pose' && P.group === 'print') { const was = camera.up.z !== 0; applyWallMode(); if (was !== onWall()) setRoll(0); syncCompList(); }
+      if (o.key === 'pose' && P.group === 'print') {
+        // 平放與站立適合的開合不同：還停在預設值時跟著換，自己調過就不動
+        const [to, from] = d.pose === 'stand' ? [P.standOpen, P.open] : [P.open, P.standOpen];
+        if (state.open === from) $('#open').value = state.open = to;
+        const was = camera.up.z !== 0; applyWallMode(); if (was !== onWall()) setRoll(0); syncCompList();
+      }
       updateSheetInfo(); rebuildGeometry(o.reframe ? 'keep' : false, true); if (P.options.some((x) => x.when)) renderOptions(); return; }
     renderOptions();
     rebuildLayout(o.refit ? 'keep' : false);
@@ -3469,7 +3474,7 @@ const ANIMS = {
   sweep: { name: '燙金掃光（光源左右掃過）', ok: () => true },
 };
 // 打開到多少比較好看（未列出 = 完全打開）
-const ANIM_OPEN = { fold: 0.8, jewel: 0.72, zigzag: 0.72, gate: 0.8, roll: 0.9, window: 0.9, twice: 0.88 };
+const ANIM_OPEN = { fold: 0.8, jewel: 0.72, zigzag: 0.85, gate: 0.85, roll: 0.9, window: 0.9, twice: 0.88 };
 const ANIM_DISC = 1; // 唱片／光碟抽出的位置（滑桿最右：抽出大半、露出圓標）
 
 function buildAnim(id) {

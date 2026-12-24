@@ -5,7 +5,7 @@ import * as THREE from 'three';
 const PI = Math.PI;
 const ease = (v, a, b) => { const u = Math.min(1, Math.max(0, (v - a) / (b - a))); return u * u * (3 - 2 * u); };
 const turn = (o, a, b) => PI * (1 - ease(o, a, b)); // 折角：闔上 180°，在 [a, b] 之間攤平
-const POSE = { key: 'pose', label: '擺放', choices: [['stand', '站立'], ['lie', '平放']], geometryOnly: true, reframe: true };
+const POSE = { key: 'pose', label: '擺放', choices: [['lie', '平放在桌面'], ['stand', '站立']], geometryOnly: true, reframe: true };
 
 /* ---------- 展開圖 ---------- */
 
@@ -142,7 +142,8 @@ const leanUp = (k, b) => (k.d.pose === 'stand' ? lean(b) : 0); // 平放時底�
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const inside = (i) => `內頁 ${pad2(i + 1)}`;
-const define = (o) => ({ group: 'print', kind: 'fold', gsm: 157, fields: ['w', 'h'], upright: (d) => d.pose === 'stand', ...o, dims: { pose: 'stand', ...o.dims }, options: [...(o.options || []), POSE] });
+// open：平放時預設的開合（大致攤開，折頁微微翹起）；standOpen：站立時預設的開合
+const define = (o) => ({ group: 'print', kind: 'fold', gsm: 157, fields: ['w', 'h'], upright: (d) => d.pose === 'stand', ...o, dims: { pose: 'lie', ...o.dims }, options: [...(o.options || []), POSE] });
 const inset = (hint) => ({ key: 'inset', label: hint, num: [0.5, 10] });
 
 const rollCols = (d) => {
@@ -165,7 +166,7 @@ const widthsOf = (cols) => cols.map((c) => c.w);
 
 export const FOLDS = [
   define({
-    id: 'roll', name: '包折', sub: '包二折・包三折（荷包折）', open: 0.42,
+    id: 'roll', name: '包折', sub: '包二折・包三折（荷包折）', open: 0.83, standOpen: 0.42,
     dims: { w: 100, h: 210, panels: 3, inset: 3 },
     presets: [['A4 包二折 100 × 210', 100, 210], ['A3 包二折 141 × 297', 141, 297], ['B4 包二折 122 × 257', 122, 257], ['方形 148 × 148', 148, 148]],
     options: [{ key: 'panels', label: '折數', number: true, refit: true, choices: [[3, '包二折（3 面・6 頁）'], [4, '包三折（4 面・8 頁）']] }, inset('折入頁內縮')],
@@ -179,7 +180,7 @@ export const FOLDS = [
     },
   }),
   define({
-    id: 'zigzag', name: '彈簧折', sub: '風琴折・3 到 8 面', open: 0.6,
+    id: 'zigzag', name: '彈簧折', sub: '風琴折・3 到 8 面', open: 0.82, standOpen: 0.6,
     dims: { w: 99, h: 210, panels: 4 },
     presets: [['A4 三面 99 × 210', 99, 210], ['A5 頁面 148 × 210', 148, 210], ['A6 頁面 105 × 148', 105, 148], ['方形 120 × 120', 120, 120]],
     options: [{ key: 'panels', label: '面數', number: true, refit: true, choices: [3, 4, 5, 6, 8].map((n) => [n, `${n} 面（${n * 2} 頁・${n - 1} 折）`]) }],
@@ -190,14 +191,14 @@ export const FOLDS = [
     },
   }),
   define({
-    id: 'gate', name: '開門折', sub: '左右往中間折・3 面', open: 0.4,
+    id: 'gate', name: '開門折', sub: '左右往中間折・3 面', open: 0.74, standOpen: 0.4,
     dims: { w: 149, h: 210 },
     presets: [['A4 開門折 149 × 210', 149, 210], ['A3 開門折 210.5 × 297', 210.5, 297], ['方形 150 × 150', 150, 150]],
     layout: (d) => rowLayout(gateCols(d), d.h),
     build: (k) => buildSheet(k, { widths: widthsOf(gateCols(k.d)), bends: [{ b: turn(k.open, 0, 1), d: 1 }, { b: turn(k.open, 0, 1), d: 1 }], base: 1, hb: 0 }),
   }),
   define({
-    id: 'window', name: '觀音折', sub: '開門折再對折・4 面', open: 0.76,
+    id: 'window', name: '觀音折', sub: '開門折再對折・4 面', open: 0.88, standOpen: 0.76,
     dims: { w: 106, h: 297, inset: 2 },
     presets: [['A3 觀音折 106 × 297', 106, 297], ['A4 觀音折 75 × 210', 75, 210], ['方形 140 × 140', 140, 140]],
     options: [inset('折入頁內縮')],
@@ -209,7 +210,7 @@ export const FOLDS = [
     },
   }),
   define({
-    id: 'twice', name: '平行對折', sub: '對折再對折・4 面', open: 0.7,
+    id: 'twice', name: '平行對折', sub: '對折再對折・4 面', open: 0.87, standOpen: 0.7,
     dims: { w: 105, h: 297 },
     presets: [['A3 平行對折 105 × 297', 105, 297], ['A4 平行對折 74 × 210', 74, 210], ['方形 120 × 120', 120, 120]],
     layout: (d) => rowLayout(twiceCols(d), d.h),
@@ -220,7 +221,7 @@ export const FOLDS = [
     },
   }),
   define({
-    id: 'cross', name: '十字折', sub: '橫折再直折・海報 DM', open: 0.34,
+    id: 'cross', name: '十字折', sub: '橫折再直折・海報 DM', open: 0.88, standOpen: 0.34,
     dims: { w: 105, h: 148.5 },
     presets: [['A4 折成 A6 105 × 148.5', 105, 148.5], ['A3 折成 A5 148.5 × 210', 148.5, 210], ['A2 折成 A4 210 × 297', 210, 297]],
     layout(d) {
