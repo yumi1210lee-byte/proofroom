@@ -51,10 +51,23 @@ const gableParts = (L, W) => {
     slit: [(h * 0.75) / cos, (h + hh * 0.92) / cos + 1.5], sw: clamp(W * 0.055, 3.2, 6),
   };
 };
-// 瓦楞紙板：厚度與楞距（mm）
-const FLUTE = { B: { t: 3, pitch: 6.4 }, E: { t: 1.6, pitch: 3.4 } };
-const boardT = (d) => Math.min(FLUTE[d.flute]?.t ?? 0.8, Math.min(d.w, d.h, d.d) * 0.06); // 刀模預留的紙厚
-const FLUTE_OPTION = { key: 'flute', label: '板材', choices: [['B', 'B 浪瓦楞（3 mm）'], ['E', 'E 浪瓦楞（1.6 mm）'], ['card', '卡紙（依磅數）']] };
+// 瓦楞紙板。t：厚度（mm）；period：楞紋貼圖一個重複單位的長度（mm）；walls：由外到內每一層楞的 [所佔厚度比例, 一個單位裡的波數]
+export const FLUTE = {
+  F: { t: 0.9, period: 2.4, walls: [[1, 1]] }, E: { t: 1.6, period: 3.4, walls: [[1, 1]] },
+  B: { t: 3, period: 6.4, walls: [[1, 1]] }, C: { t: 4, period: 7.8, walls: [[1, 1]] }, A: { t: 5, period: 8.8, walls: [[1, 1]] },
+  EB: { t: 4.6, period: 6.6, walls: [[0.35, 2], [0.65, 1]] }, BC: { t: 7, period: 38.7, walls: [[0.43, 6], [0.57, 5]] }, AB: { t: 8, period: 26, walls: [[0.38, 4], [0.62, 3]] },
+};
+// 折 90° 時的外側半徑：卡紙是 1.5 倍紙厚；浪板的壓線會把楞壓扁，折得比較利落
+const foldR = (flute, t) => (FLUTE[flute] ? 1.15 : 1.5) * t;
+export const boardT = (d) => Math.min(FLUTE[d.flute]?.t ?? 0.8, Math.min(d.w, d.h, d.d) * 0.06); // 刀模預留的紙厚；盒子很小時跟著變薄
+// 芯紙（中間那層波浪）的顏色；面紙的顏色就是「紙材」選的紙
+export const CORES = { kraft: ['牛皮芯', '#a9804f'], semi: ['再生灰芯', '#8d8880'], white: ['白芯', '#e9e5da'], black: ['黑芯', '#2c2a28'] };
+const FLUTE_NAMES = { F: 'F 楞（0.9 mm・精緻彩盒）', E: 'E 楞（1.6 mm・電商彩盒）', B: 'B 楞（3 mm・一般紙箱）', C: 'C 楞（4 mm・外銷紙箱）', A: 'A 楞（5 mm・緩衝佳）', EB: 'EB 雙層（4.6 mm）', BC: 'BC 雙層（7 mm・重物）', AB: 'AB 雙層（8 mm・重物）' };
+// paper：這些選項屬於紙材，顯示在「紙材」步驟
+const boardOptions = (list) => [
+  { key: 'flute', label: '紙芯楞型', paper: true, choices: [...list.map((k) => [k, FLUTE_NAMES[k]]), ['card', '不用浪板（一般卡紙）']] },
+  { key: 'core', label: '芯紙', paper: true, geometryOnly: true, choices: Object.entries(CORES).map(([k, [n]]) => [k, n]), when: (d) => !!FLUTE[d.flute] },
+];
 // 把每個轉角換成圓角；r 可以是單一半徑或逐點的陣列
 const rounded = (pts, r) => pts.flatMap((b, i) => {
   const a = pts[(i + pts.length - 1) % pts.length], c = pts[(i + 1) % pts.length], q = Array.isArray(r) ? r[i] : r;
@@ -133,7 +146,7 @@ function cartonLayout(d, top, bottom) {
   };
   // 對開的搖蓋：四片一樣長，正背兩片在中央相接；相鄰兩片之間開槽，槽寬大於紙板厚度
   const bt = d.flute ? boardT(d) : 0;
-  const flap = (x, y, w, up) => { const D2 = W / 2 - 0.25, m = w === L ? 1 : 1 + bt; return [[m, 0], [m, D2], [w - m, D2], [w - m, 0]].map(([q, v]) => [x + q, up ? y - v : y + v]); };
+  const flap = (x, y, w, up) => { const D2 = W / 2 - 0.25, m = Math.max(1, foldR(d.flute, bt)); return [[m, 0], [m, D2], [w - m, D2], [w - m, 0]].map(([q, v]) => [x + q, up ? y - v : y + v]); };
   const U = autoParts(L, W);
   const auto = (x, y) => [[0, 0], [L * 0.018, U.deep], [U.a, U.deep], [U.b, U.mid], [U.c, U.mid], [U.e, U.deep], [L * 0.985, U.deep], [L - 0.5, W * 0.2], [L - Math.min(W * 0.06, L * 0.04), W * 0.09], [L, 0]].map(([q, v]) => [x + q, y + v]);
   const autoSide = (x, y) => [[1, 0], [W * 0.27, U.side], [W * 0.5, U.side], [W - 1, 0]].map(([q, v]) => [x + q, y + v]);
@@ -325,7 +338,7 @@ function cartonSheet(k, g) {
   // 折角。從外側表面上的 o 出發，往 d 延伸，朝內（-n）轉 phi（負值 = 往外翻）；紙的中層長度固定，折角改變時不會伸縮。
   // a = 折線方向；from / to = 折角兩端沿 a 的範圍；uvAt(s, q) = 弧上 s（0–1）、折線方向 q 處的展開圖座標
   // 回傳折角另一端的 { o, d, n }
-  const len = (Math.PI / 2) * t; // 折 90° 時外側半徑 = 1.5 倍紙厚、內側 = 0.5 倍
+  const R = foldR(k.d.flute, t), len = (Math.PI / 2) * (R - t / 2);
   const bend = (o, d, n, a, phi, from, to, uvAt, { lim, caps = mats.edge, wave } = {}) => {
     const N = 10, rows = [];
     for (let i = 0; i <= N; i++) {
@@ -366,10 +379,10 @@ function cartonSheet(k, g) {
       const pos = [], nor = [], uv = [], idx = [];
       for (const e of [0, 1]) rows.forEach((R, i) => {
         const c = pos.length / 3, sgn = e ? 1 : -1;
-        for (const key of ['out', 'inn']) { const v = R[key].clone().addScaledVector(a, R.q[e]); pos.push(v.x, v.y, v.z); nor.push(a.x * sgn, a.y * sgn, a.z * sgn); uv.push(...(k.flute && caps === mats.edge ? [wave ? (R.s * len) / k.flute : 0, (wave ? 0.5 : 0) + (key === 'out' ? 0.49 : 0.01)] : uvOut(...uvAt(R.s, R.q[e]), lim))); }
+        for (const key of ['out', 'inn']) { const v = R[key].clone().addScaledVector(a, R.q[e]); pos.push(v.x, v.y, v.z); nor.push(a.x * sgn, a.y * sgn, a.z * sgn); uv.push(...(k.flute && caps === mats.edge ? [wave ? uvAt(R.s, R.q[e])[0] / k.flute : 0, (wave ? 0.5 : 0) + (key === 'out' ? 0.49 : 0.01)] : uvOut(...uvAt(R.s, R.q[e]), lim))); }
         if (!i) return;
         const w = [c - 2, c, c + 1, c - 2, c + 1, c - 1];
-        idx.push(...((e === 1) === flip ? w.reverse() : w));
+        idx.push(...((e === 1) !== flip ? w.reverse() : w));
       });
       put(geo(pos, nor, uv, idx), caps);
     }
@@ -382,9 +395,19 @@ function cartonSheet(k, g) {
     for (let i = 0; i < uv.count; i++) uv.setXY(i, u, v);
     put(q, mats.out).position.copy(c);
   };
+  const ball = (c, r, x, y) => {
+    const q = new THREE.SphereGeometry(r, 16, 12), [u, v] = uvOut(x, y), uv = q.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, u, v);
+    put(q, mats.out).position.copy(c);
+  };
+  // 折角的側邊有一段高出旁邊的平面時，補上那一段紙板的切面。o：外側表面上的點、n：朝外的法線、dir：切面朝哪邊、a：沿哪個方向從 q0 到 q1
+  const endFace = (o, n, dir, a, q0, q1) => {
+    if (Math.abs(q1 - q0) < 0.02) return;
+    const at = (w, q) => o.clone().addScaledVector(n, -w).addScaledVector(a, q), pts = [at(0, q0), at(t, q0), at(t, q1), at(0, q1)];
+    put(geo(pts.flatMap((v) => v.toArray()), pts.flatMap(() => dir.toArray()), [0, 0.49, 0, 0.01, 0, 0.01, 0, 0.49], [0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0]), mats.edge);
+  };
   // ---- 以展開圖座標折紙 ----
   // 面的座標系 { at, o, ex, ey, n }：展開圖上的 at 對應空間中的 o，展開圖的 +x、+y 對應 ex、ey，n 是外側法線
-  const R = 1.5 * t;
   const vec = (f, [x, y]) => f.ex.clone().multiplyScalar(x).addScaledVector(f.ey, y);
   // 折線 { p, d, half, dn, base }：通過 p、垂直於 d；d 由這片指向折線外側（base：這片接在別片上的那條）。
   // half：折線的半長（沒有佔滿整邊時才需要）；dn：折線提早的距離（疊在下層的折片要低一層紙）
@@ -407,32 +430,49 @@ function cartonSheet(k, g) {
     const a2 = [-l.d[1], l.d[0]], D = vec(f, l.d), A = vec(f, a2), s0 = shift(l);
     const o = f.o.clone().add(vec(f, [l.p[0] - l.d[0] * s0 - f.at[0], l.p[1] - l.d[1] * s0 - f.at[1]]));
     const T = (s) => (s < 0.5 ? -s0 * (1 - 2 * s) : R * (2 * s - 1));
-    const h = bend(o, D, f.n, A, phi, [-from, from], [-to, to], (s, q) => [l.p[0] + a2[0] * q + l.d[0] * T(s), l.p[1] + a2[1] * q + l.d[1] * T(s)], { caps: mats.out, ...opts });
+    const h = bend(o, D, f.n, A, phi, [-from, from], [-to, to], (s, q) => [l.p[0] + a2[0] * q + l.d[0] * T(s), l.p[1] + a2[1] * q + l.d[1] * T(s)], { caps: k.flute ? mats.edge : mats.out, wave: Math.abs(l.d[0]) > 0.5, ...opts });
     const ax = (i) => h.d.clone().multiplyScalar(l.d[i]).addScaledVector(A, a2[i]);
     return { at: [l.p[0] + l.d[0] * R, l.p[1] + l.d[1] * R], o: h.o, ex: ax(0), ey: ax(1), n: h.n };
   };
-  return { geo, put, flat, bend, plug, panel, crease, R };
+  return { flat, bend, plug, ball, panel, crease, endFace, R };
 }
 
-// 瓦楞紙板：改用紙板的厚度，裁切邊畫出楞紋。顏色與一般紙邊共用同一個 Color，刷邊上色也會跟著變
-let fluteMat = null;
+// 瓦楞紙板：改用紙板的厚度，裁切邊畫出楞紋。面紙的顏色與一般紙邊共用同一個 Color（刷邊上色也會跟著變），芯紙另外上色
+const fluteMats = {};
+function fluteMat(id, mats) {
+  if (fluteMats[id]) return fluteMats[id];
+  const f = FLUTE[id], many = f.walls.length > 1 && f.period > 20;
+  const c = document.createElement('canvas'), w = (c.width = many ? 1024 : 256), n = 128; c.height = n * 2;
+  const x = c.getContext('2d');
+  // 紅：面紙的明暗；綠：是不是芯紙；藍：芯紙的明暗
+  const liner = '#ff00ff', px = clamp((0.24 / f.t) * n, 5, 16);
+  x.fillStyle = '#00ff48'; x.fillRect(0, 0, w, n); // 楞與楞之間的空隙是暗的
+  x.fillStyle = '#00ffb4'; x.fillRect(0, n, w, n); // 縱切面看到的是整片楞的側面
+  let y0 = 0;
+  for (const [share, waves] of f.walls) {
+    const h = share * n, mid = y0 + h / 2, amp = h / 2 - px * 0.9;
+    x.strokeStyle = '#00ffff'; x.lineWidth = px * 0.85; x.beginPath();
+    for (let i = -8; i <= w + 8; i += 2) x.lineTo(i, mid - amp * Math.cos((i / w) * waves * Math.PI * 2));
+    x.stroke();
+    x.fillStyle = liner;
+    for (const o of [0, n]) { if (y0) x.fillRect(0, o + y0 - px / 2, w, px); else x.fillRect(0, o, w, px); x.fillRect(0, o + Math.min(y0 + h, n) - px / (y0 + h < n - 1 ? 2 : 1), w, px); }
+    y0 += h;
+  }
+  const map = new THREE.CanvasTexture(c); map.wrapS = THREE.RepeatWrapping; map.anisotropy = 8;
+  const m = new THREE.MeshStandardMaterial({ map, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
+  m.color = mats.edge.color;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uCore = { value: mats.core };
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 uCore;\nvoid main() {')
+      .replace('#include <map_fragment>', 'vec4 fl = texture2D( map, vMapUv );\n\tdiffuseColor.rgb = mix( diffuseColor.rgb * fl.r, uCore * fl.b * fl.b, fl.g );');
+  };
+  m.customProgramCacheKey = () => 'flute';
+  return (fluteMats[id] = m);
+}
 function boarded(k) {
   const f = FLUTE[k.d.flute];
   if (!f) return k;
-  if (!fluteMat) {
-    const c = document.createElement('canvas'), n = 128; c.width = c.height = n;
-    const x = c.getContext('2d');
-    x.fillStyle = '#5d5a55'; x.fillRect(0, 0, n, n);
-    x.strokeStyle = '#e9e6df'; x.lineWidth = 7; x.beginPath();
-    for (let i = -8; i <= n + 8; i += 2) x.lineTo(i, 32 - 21 * Math.cos((i / n) * Math.PI * 2));
-    x.stroke();
-    x.fillStyle = '#a5a199'; x.fillRect(0, 64, n, 64); // 縱切面：中間是連續的楞紙側面
-    x.fillStyle = '#ffffff'; for (const y of [0, 57, 64, 121]) x.fillRect(0, y, n, 7);
-    const map = new THREE.CanvasTexture(c); map.wrapS = THREE.RepeatWrapping; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
-    fluteMat = new THREE.MeshStandardMaterial({ map, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
-  }
-  fluteMat.color = k.mats.edge.color;
-  return { ...k, t: boardT(k.d), flute: f.pitch, mats: { ...k.mats, edge: fluteMat } };
+  return { ...k, t: boardT(k.d), flute: f.period, mats: { ...k.mats, edge: fluteMat(k.d.flute, k.mats) } };
 }
 
 // 直筒盒共用：盒身相同，上下結構依刀模的 kind 決定
@@ -440,7 +480,7 @@ function buildCarton(k) {
   const { d, t, mats } = k;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const g = new THREE.Group();
-  const { geo, put, flat, bend, plug, panel, crease, R } = cartonSheet(k, g);
+  const { flat, bend, plug, panel, crease, endFace, R } = cartonSheet(k, g);
   const [head, base] = k.layout.kind;
   const P = (id) => k.piece(id);
   // 尺寸一律取自刀模（不用 d）：改尺寸的瞬間兩者可能還沒同步
@@ -464,6 +504,8 @@ function buildCarton(k) {
   const inn = (l) => (l === null ? 0.05 : l === 'flat' ? 0 : l * low + R);
   const top = {}, bot = {};
   for (const id of ['front', 'back', 'side']) { top[id] = yBody + inn(lvT[id]); bot[id] = yBot - inn(lvB[id]); }
+  // 浪板的四個盒角：折角的立柱做到側面折線的高度，搖蓋從兩旁讓開（開槽），切面都封起來
+  const col = hB - low;
   const body = (id, x0, x1, y0, y1, f, o, edges, opts) => flat([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], [x0, yBody + hB], o, f, {
     // 露出紙邊的只有 edges 列出的那幾邊
     fold: (a, b) => !edges.some((e) => (e === 'top' && a[1] === y0 && b[1] === y0) || (e === 'bottom' && a[1] === y1 && b[1] === y1) || (e === 'right' && a[0] === x1 && b[0] === x1)),
@@ -472,34 +514,36 @@ function buildCarton(k) {
   const x0 = -L / 2 + R, x1 = L / 2 - R, bx = L / 2 - seam - R; // bx：背面在接合處那一側的起點
   body('front', xF + R, xS - R, top.front, bot.front, F, V(x0, 0, W), lvT.front === null ? ['top'] : [], lvT.front === null ? { lim: { y0: yBody } } : {});
   // 接合處露出的紙邊用側面的印刷色，從背面看才不會多一條白線
-  body('side', xS + R, xS + W - gap, top.side, bot.side, S, V(L / 2, 0, W - R), ['top', 'bottom', 'right'], { lim: { x1: xS + W }, edgeMat: mats.out });
+  if (!k.flute) body('side', xS + R, xS + W - gap, top.side, bot.side, S, V(L / 2, 0, W - R), ['top', 'bottom', 'right'], { lim: { x1: xS + W }, edgeMat: mats.out });
+  else {
+    // 接合處那一側沒有折角立柱：側面自己往上做到同樣的高度，看得到紙板的切面
+    const xa = xS + R, xb = xS + W - R, xc = xS + W - gap, y0 = yBody + hB - col, y1 = yBody + hB + col;
+    flat([[xa, top.side], [xb, top.side], [xb, y0], [xc, y0], [xc, y1], [xb, y1], [xb, bot.side], [xa, bot.side]], [xa, yBody + hB], V(L / 2, 0, W - R), S,
+      { lim: { x1: xS + W }, fold: (a, b) => (a[0] === xa && b[0] === xa) || (a[1] === b[1] && (a[1] === top.side || a[1] === bot.side)) });
+  }
   body('back', xB + seam + R, xS2 - R, top.back, bot.back, B, V(bx, 0, 0), lvB.back === null ? ['bottom'] : [], lvB.back === null ? { lim: { y1: yBot } } : {});
   body('side2', xS2 + R, xF - R, top.side, bot.side, S2, V(-L / 2, 0, R), ['top', 'bottom']);
   // 直的三個折角：兩端高度不同（側面較短），上下緣順著斜過去
   const span = (id) => [yy(bot[id]), yy(top[id])];
   const corner = (o, dir, n, a, b, xFold) => {
-    // 瓦楞紙板的折線高低差很明顯，折角整段做到正背面的高度，不斜著順過去
-    const main = a === 'side' ? b : a, [p, q2] = k.flute ? [main, main] : [a, b];
-    return bend(o, dir, n, Y, Math.PI / 2, span(p), span(q2), (s, q) => [xFold - R + 2 * R * s, yBody + hB - q], { caps: k.flute ? mats.edge : mats.out, wave: !!k.flute });
+    const uv = (s, q) => [xFold - R + 2 * R * s, yBody + hB - q];
+    if (!k.flute) return bend(o, dir, n, Y, Math.PI / 2, span(a), span(b), uv, { caps: mats.out });
+    const h = bend(o, dir, n, Y, Math.PI / 2, [-col, col], [-col, col], uv, { wave: true });
+    for (const [p, nn, d, id] of [[o, n, neg(dir), a], [h.o, h.n, h.d, b]]) { endFace(p, nn, d, Y, yy(top[id]), col); endFace(p, nn, d, Y, -col, yy(bot[id])); }
+    return h;
   };
-  // 折角高出側面的那一小段：補上紙板的切面
-  if (k.flute) for (const [sx, z, nz, id] of [[1, W - R, -1, 'front'], [-1, R, 1, 'back'], [-1, W - R, -1, 'front']]) {
-    for (const lv of [bot, top]) {
-      const ya = yy(lv.side), yb = yy(lv[id]), xo = (sx * L) / 2, xi = xo - sx * t;
-      if (Math.abs(ya - yb) > 0.01) put(geo([xo, ya, z, xi, ya, z, xi, yb, z, xo, yb, z], [0, 0, nz, 0, 0, nz, 0, 0, nz, 0, 0, nz], [0, 0.49, 0, 0.01, 0, 0.01, 0, 0.49], [0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0]), mats.edge);
-    }
-  }
   corner(V(x1, 0, W), X, Z, 'front', 'side', xS);
   corner(V(x0, 0, 0), neg(X), neg(Z), 'back', 'side', xS2);
   corner(V(-L / 2, 0, W - R), Z, neg(X), 'side', 'front', xF);
-  // 瓦楞紙板的盒角本來就有開槽，露出紙板的切面，不用補
   if (!k.flute) for (const e of [1, -1]) for (const [sx, z] of [[1, R], [1, W - R], [-1, R], [-1, W - R]]) {
     const lv = e > 0 ? lvT : lvB, lower = low * Math.max(lv.side, +(z === R ? lv.back : lv.front) || 0); // 取這個角最低的折線
     plug(V(sx * (L / 2 - R), e * (hB - lower - R / 2 - 0.05), z), R * 0.97, R + 0.1, (sx > 0 ? xS : xS2) + W / 2, e > 0 ? top.side + 0.5 : bot.side - 0.5);
   }
   // 膠邊：從背面邊緣折進來，貼在側面的內側
   const gh = hB - 2 * t - R - 0.4, gy = (q) => Math.max(-gh, Math.min(gh, q));
-  const gl = bend(V(bx, 0, 0), X, neg(Z), Y, Math.PI / 2, span('back'), [-gh, gh], (s, q) => [xB + seam + R - 2 * R * s, yBody + hB - q], { caps: null });
+  const glue = k.flute ? [-col, col] : null;
+  const gl = bend(V(bx, 0, 0), X, neg(Z), Y, Math.PI / 2, glue || span('back'), glue || [-gh, gh], (s, q) => [xB + seam + R - 2 * R * s, yBody + hB - q], glue ? { wave: true } : { caps: null });
+  if (glue) for (const [p, nn, dd, y] of [[V(bx, 0, 0), neg(Z), neg(X), yy(top.back)], [gl.o, gl.n, gl.d, gh]]) { endFace(p, nn, dd, Y, y, col); endFace(p, nn, dd, Y, -col, -y); }
   const gx = xB + seam - R;
   flat([[gx, yBody + hB - gh], [0, yBody + G * 0.6], [0, yBot - G * 0.6], [gx, yBody + hB + gh]].map(([x, y]) => [x, yBody + hB - gy(yy(y))]),
     [gx, yBody + hB], gl.o, { r: neg(Z), u: Y, n: X }, { fold: (a, b) => a[0] === gx && b[0] === gx });
@@ -583,10 +627,12 @@ function buildCarton(k) {
   // 接在盒身上（e = 1）或下（e = -1）緣的單片折片；inset：折線兩端各縮多少
   const tab = (on, id, e, phi, inset, more = [], split) => {
     const q = sheets[on], p = P(id), lv = (e > 0 ? lvT : lvB)[on === 'side2' ? 'side' : on];
-    const line = { p: [q.x + q.w / 2, e > 0 ? yBody : yBot], d: [0, -e], dn: lv * low };
-    const lim = { x0: q.x, x1: q.x + q.w }, half = q.w / 2 - inset;
-    const f = crease(q.f, line, phi, Math.min(half, q.w / 2 - (q.w === L ? R : 0)), half, { lim });
-    const clampX = ([x, y]) => [clamp(x, q.x + inset, q.x + q.w - inset), y];
+    // 浪板：兩端各讓出一個折角的寬度（搖蓋之間的開槽）；背面接合處那一端再多讓出側面的厚度
+    const i1 = k.flute ? R : inset, i0 = i1 + (k.flute && on === 'back' ? seam : 0);
+    const line = { p: [q.x + (i0 + q.w - i1) / 2, e > 0 ? yBody : yBot], d: [0, -e], dn: lv * low };
+    const lim = { x0: q.x, x1: q.x + q.w }, half = (q.w - i0 - i1) / 2;
+    const f = crease(q.f, line, phi, k.flute ? half : Math.min(half, q.w / 2 - (q.w === L ? R : 0)), half, { lim });
+    const clampX = ([x, y]) => [clamp(x, q.x + i0, q.x + q.w - i1), y];
     const poly = p.poly.map(clampX), lines = [{ ...line, d: [0, e], dn: 0 }, ...more], opts = { lim: { ...lim, ...(more.length ? {} : e > 0 ? { y0: p.y } : { y1: p.y + p.h }) }, slots: p.slots };
     if (split) split(poly, (part, extra) => panel(part, f, lines, { ...opts, ...extra }));
     else panel(poly, f, lines, opts);
@@ -761,8 +807,12 @@ function buildTray(k, g, { pre = '', double, rim, hinge }) {
     // 兩端接角片：折線比外牆低一層，角片才會貼在左右外牆的內側
     const ends = (frame, ids, ya, yb, half, dn, phi) => ids.map((q, i) => {
       const s = i ? 1 : -1, l = { p: [cx + s * half, (ya + yb) / 2], d: [s, 0], dn };
-      const h = Math.abs(yb - ya) / 2, f2 = crease(frame, l, phi, h - R, h - 2.2, cut);
-      panel(P(q).poly, f2, [back(l)]);
+      const h = Math.abs(yb - ya) / 2;
+      if (double) { panel(P(q).poly, crease(frame, l, phi, h - R, h - 2.2, cut), [back(l)]); return l; }
+      // 飛機盒：頂端與牆的裁切邊齊高（低 1 mm），底端做到底板的折角裡，盒角才不會留洞
+      const v0 = 0.35 * t, v1 = 2 * h - 1, m = { ...l, p: [l.p[0], ya + (e * (v0 + v1)) / 2] }, f2 = crease(frame, m, phi, (v1 - v0) / 2, (v1 - v0) / 2, cut);
+      const root0 = P(q).poly, inY = ([x, y]) => [x, ya + e * clamp(e * (y - ya), R, v1)];
+      panel(root0.map(inY), f2, [back(m)]);
       return l;
     });
     const el = ends(f, [id + 'L', id + 'R'], y0, yT, L / 2, low, Q);
@@ -781,7 +831,7 @@ function buildTray(k, g, { pre = '', double, rim, hinge }) {
       continue;
     }
     // 頂端是裁切邊；飛機盒的背面牆中段接上蓋
-    const yc = yT - e * 0.5, leaf = hinge && e > 0 ? { p: [cx, yT], d: [0, e], half: hinge } : null, a = cx - hinge, c = cx + hinge;
+    const yc = yT - e * 1, leaf = hinge && e > 0 ? { p: [cx, yT], d: [0, e], half: hinge } : null, a = cx - hinge, c = cx + hinge;
     panel([[p.x, y0], [p.x, yc], ...(leaf ? [[a, yc], [a, yT], [c, yT], [c, yc]] : []), [p.x + L, yc], [p.x + L, y0]], f, leaf ? [...lines, leaf] : lines, { lim: e > 0 ? { y1: yT } : { y0: yT } });
     if (leaf) top = { f, leaf };
   }
@@ -790,8 +840,9 @@ function buildTray(k, g, { pre = '', double, rim, hinge }) {
     const at = (v) => ({ p: [line.p[0] + dx * v, cy], d: [dx, 0] }), l2 = { ...at(H), half: hr }, l3 = at(H + rim), l4 = { ...at(2 * H + rim), dn: 2 * low };
     const f = crease(root, line, Q, W / 2 - R, W / 2 - 0.05, {});
     // 外牆頂端：框邊以外的兩小段是裁切邊
-    const xt = l2.p[0], x0 = line.p[0], xe = xt - dx * R, y0 = w.y + 0.05, y1 = w.y + W - 0.05;
-    panel([[x0, y0], [xe, y0], [xe, cy - hr], [xt, cy - hr], [xt, cy + hr], [xe, cy + hr], [xe, y1], [x0, y1]], f, [back(line), l2]);
+    // 浪板：這兩小段直接做到框邊的高度，盒角才不會缺一塊
+    const xt = l2.p[0], x0 = line.p[0], xe = xt - dx * (double ? R : 0.4), y0 = w.y + 0.05, y1 = w.y + W - 0.05, hs = double ? hr : hr + 0.03;
+    panel([[x0, y0], [xe, y0], [xe, cy - hs], [xt, cy - hr], [xt, cy + hr], [xe, cy + hs], [xe, y1], [x0, y1]], f, [back(line), l2]);
     const f2 = crease(f, l2, Q, hr, hr, cut);
     panel(rm.poly, f2, [back(l2), l3]);
     const f3 = crease(f2, l3, Q, hr, hr, cut);
@@ -818,7 +869,7 @@ function mailerLayout(d) {
   folds.push({ x1: x0, y1: yL, x2: x0 + Lw, y2: yL }, { x1: x0, y1: yL + W, x2: x0 + Lw, y2: yL + W });
   for (const [sd, dx] of [['L', -1], ['R', 1]]) {
     const xf = dx < 0 ? x0 : x0 + Lw, xe = dx < 0 ? xt : xt + Lt, left = (x, w) => Math.min(x, x + dx * w), rad = Math.min(wd * 0.25, 9);
-    const w0 = W * 0.02, w1 = W * 0.975;
+    const w0 = foldR(d.flute, th), w1 = W - w0 - th - 0.15; // 兩端做到折角旁邊，盒角不留縫
     add('wing' + sd, 'side', '側翼', left(xf, wd), yL + w0, wd, w1 - w0, rounded([[0, w0], [wd, W * 0.13], [wd, W * 0.75], [0, w1]], [0, rad, rad, 0]).map(([q, v]) => [xf + dx * q, yL + v]));
     // 耳片：靠上蓋那側是小圓角，外側是大圓弧
     const a = W + Math.min(1.2, TH * 0.1), b = W + TH, ry = (b - a) * 0.7, r = Math.min(3, EL * 0.2, (b - a) * 0.2);
@@ -834,7 +885,7 @@ const ease = (v, a, b) => { const u = clamp((v - a) / (b - a), 0, 1); return u *
 function buildMailer(k) {
   const g = new THREE.Group(), { t } = k, Q = Math.PI / 2, P = (id) => k.piece(id);
   const lid = P('lid'), tk = P('lidTuck'), Lw = lid.w, Lt = tk.w, TH = tk.h;
-  const { W, hinge, panel, crease, back, R, cut } = buildTray(k, g, { rim: k.layout.tray.rim, hinge: Lw / 2 });
+  const { W, hinge, panel, crease, ball, back, R, cut } = buildTray(k, g, { rim: k.layout.tray.rim, hinge: Lw / 2 });
   const cx = lid.x + Lw / 2;
   // 上蓋往後掀，最開約 110°。插舌離開盒口前保持垂直，之後放鬆；側翼與耳片都和轉動方向平行，掀開後才稍微張開
   const theta = k.open * 1.92, clear = Math.asin(Math.min(1, TH / (W - 2 * R))), e1 = ease(theta, clear, clear + 0.4), e2 = ease(theta, 1.15, 1.8);
@@ -851,6 +902,12 @@ function buildMailer(k) {
   for (const { p, l, y1 } of wings) {
     const f2 = crease(f, l, mix(Q, 1.15, e2), l.half, l.half, cut);
     panel(p.poly.map(([x, y]) => [x, Math.min(y, y1)]), f2, [back(l)]);
+  }
+  // 上蓋的四個盒角：三片折角之間補成圓角。上蓋往後掀平時，後面兩角跟著縮掉
+  for (const [y, r] of [[lid.y + W - R - front.dn, R], [lid.y + R, R * clamp((Q - theta) / Q, 0, 1)]]) for (const e of [-1, 1]) {
+    if (r < 0.05) continue;
+    const p = [cx + e * (Lw / 2 - R), y];
+    ball(f.o.clone().addScaledVector(f.ex, p[0] - f.at[0]).addScaledVector(f.ey, p[1] - f.at[1]).addScaledVector(f.n, -r), r * 0.99, p[0], p[1]);
   }
   const f3 = crease(f, front, mix(Q + Math.min(theta, clear), 1.05, e1), Lw / 2, Lw / 2, cut);
   // 插舌比上蓋寬：折線兩端外側多出的部分是裁切邊
@@ -897,77 +954,79 @@ function buildTrayBox(k) {
   return g;
 }
 
+// kind：主要材質（card 卡紙、board 瓦楞浪板），品項選單依此分組
+export const BOX_KINDS = { card: '卡紙盒', board: '浪板盒（瓦楞）' };
 export const BOXES = [
   {
-    id: 'rte', group: 'box', name: '反插盒', sub: '上下插舌・彩盒',
-    dims: { w: 70, h: 120, d: 40, pose: 'lie' }, fields: ['w', 'd', 'h'], gsm: 350, open: 0.35,
-    options: [{ key: 'pose', label: '擺放', choices: [['lie', '平放（背面貼桌面）'], ['stand', '站立（底部貼桌面）']], geometryOnly: true, reframe: true }],
+    id: 'rte', group: 'box', kind: 'card', name: '反插盒', sub: '上下插舌・彩盒',
+    dims: { w: 70, h: 120, d: 40, pose: 'stand' }, fields: ['w', 'd', 'h'], gsm: 350, open: 0.35,
+    options: [{ key: 'pose', label: '擺放', choices: [['stand', '站立（底部貼桌面）'], ['lie', '平放（背面貼桌面）']], geometryOnly: true, reframe: true }],
     upright: (d) => d.pose === 'stand',
     presets: [['保養品盒 60 × 40 × 160', 60, 160, 40], ['小方盒 80 × 80 × 80', 80, 80, 80], ['扁盒 120 × 30 × 160', 120, 160, 30], ['香水盒 55 × 55 × 120', 55, 120, 55]],
     layout: carton('tuck', 'tuck'),
     build: buildCarton,
   },
   {
-    id: 'snap', group: 'box', name: '上插下扣盒', sub: '上插舌・扣底，承重較好',
-    dims: { w: 80, h: 120, d: 60, pose: 'lie' }, fields: ['w', 'd', 'h'], gsm: 350, open: 0.35,
-    options: [{ key: 'pose', label: '擺放', choices: [['lie', '平放（看得到扣底）'], ['stand', '站立（底部貼桌面）']], geometryOnly: true, reframe: true }],
+    id: 'snap', group: 'box', kind: 'card', name: '上插下扣盒', sub: '上插舌・扣底，承重較好',
+    dims: { w: 80, h: 120, d: 60, pose: 'stand' }, fields: ['w', 'd', 'h'], gsm: 350, open: 0.35,
+    options: [{ key: 'pose', label: '擺放', choices: [['stand', '站立（底部貼桌面）'], ['lie', '平放（看得到扣底）']], geometryOnly: true, reframe: true }],
     upright: (d) => d.pose === 'stand',
     presets: [['保健食品盒 70 × 70 × 130', 70, 130, 70], ['茶葉盒 90 × 60 × 150', 90, 150, 60], ['蠟燭盒 90 × 90 × 100', 90, 100, 90], ['馬克杯盒 120 × 90 × 105', 120, 105, 90]],
     layout: carton('tuck', 'snap'),
     build: buildCarton,
   },
   {
-    id: 'auto', group: 'box', name: '糊底盒', sub: '自動底・撐開就成型',
-    dims: { w: 80, h: 130, d: 60, pose: 'lie' }, fields: ['w', 'd', 'h'], gsm: 350, open: 0.35,
-    options: [{ key: 'pose', label: '擺放', choices: [['lie', '平放（看得到底部）'], ['stand', '站立（底部貼桌面）']], geometryOnly: true, reframe: true }],
+    id: 'auto', group: 'box', kind: 'card', name: '糊底盒', sub: '自動底・撐開就成型',
+    dims: { w: 80, h: 130, d: 60, pose: 'stand' }, fields: ['w', 'd', 'h'], gsm: 350, open: 0.35,
+    options: [{ key: 'pose', label: '擺放', choices: [['stand', '站立（底部貼桌面）'], ['lie', '平放（看得到底部）']], geometryOnly: true, reframe: true }],
     upright: (d) => d.pose === 'stand',
     presets: [['保健食品盒 70 × 70 × 130', 70, 130, 70], ['酒盒 90 × 90 × 300', 90, 300, 90], ['蠟燭盒 90 × 90 × 100', 90, 100, 90], ['禮品盒 120 × 80 × 160', 120, 160, 80]],
     layout: carton('tuck', 'auto'),
     build: buildCarton,
   },
   {
-    id: 'hang', group: 'box', name: '吊盒', sub: '背面吊掛片・扣底',
+    id: 'hang', group: 'box', kind: 'card', name: '吊盒', sub: '背面吊掛片・扣底',
     dims: { w: 80, h: 120, d: 35, pose: 'stand' }, fields: ['w', 'd', 'h'], gsm: 350, open: 0,
-    options: [{ key: 'pose', label: '擺放', choices: [['lie', '平放（背面貼桌面）'], ['stand', '站立（底部貼桌面）']], geometryOnly: true, reframe: true }],
+    options: [{ key: 'pose', label: '擺放', choices: [['stand', '站立（底部貼桌面）'], ['lie', '平放（背面貼桌面）']], geometryOnly: true, reframe: true }],
     upright: (d) => d.pose === 'stand',
     presets: [['3C 配件盒 80 × 30 × 120', 80, 120, 30], ['牙刷盒 60 × 25 × 180', 60, 180, 25], ['小物盒 60 × 40 × 80', 60, 80, 40], ['文具盒 100 × 30 × 150', 100, 150, 30]],
     layout: carton('hang', 'snap'),
     build: buildCarton,
   },
   {
-    id: 'gable', group: 'box', name: '手提盒', sub: '上方提把・扣底',
+    id: 'gable', group: 'box', kind: 'card', name: '手提盒', sub: '上方提把・扣底',
     dims: { w: 160, h: 90, d: 100, pose: 'stand' }, fields: ['w', 'd', 'h'], gsm: 350, open: 0,
-    options: [{ key: 'pose', label: '擺放', choices: [['lie', '平放（背面貼桌面）'], ['stand', '站立（底部貼桌面）']], geometryOnly: true, reframe: true }],
+    options: [{ key: 'pose', label: '擺放', choices: [['stand', '站立（底部貼桌面）'], ['lie', '平放（背面貼桌面）']], geometryOnly: true, reframe: true }],
     upright: (d) => d.pose === 'stand',
     presets: [['蛋糕盒 160 × 100 × 90', 160, 90, 100], ['餐盒 200 × 120 × 110', 200, 110, 120], ['大禮盒 240 × 140 × 150', 240, 150, 140], ['小點心盒 110 × 75 × 70', 110, 70, 75]],
     layout: carton('gable', 'snap'),
     build: buildCarton,
   },
   {
-    id: 'rsc', group: 'box', name: 'A 型盒', sub: '瓦楞外箱・上下四片對開',
-    dims: { w: 200, h: 200, d: 140, pose: 'stand', flute: 'B' }, fields: ['w', 'd', 'h'], gsm: 450, open: 0.6,
-    options: [{ key: 'pose', label: '擺放', choices: [['lie', '平放（看得到底部）'], ['stand', '站立（底部貼桌面）']], geometryOnly: true, reframe: true }, FLUTE_OPTION],
-    upright: (d) => d.pose === 'stand',
-    presets: [['小物流箱 200 × 150 × 150', 200, 150, 150], ['方箱 150 × 150 × 150', 150, 150, 150], ['書籍箱 230 × 160 × 100', 230, 100, 160], ['扁箱 300 × 220 × 80', 300, 80, 220]],
-    layout: carton('flaps', 'flaps'),
-    build: (k) => buildCarton(boarded(k)),
-  },
-  {
-    id: 'mailer', group: 'box', name: '飛機盒', sub: '一片成型・電商寄送',
-    dims: { w: 220, h: 55, d: 170, flute: 'E' }, fields: ['w', 'd', 'h'], gsm: 450, open: 0.85,
-    options: [FLUTE_OPTION],
-    upright: () => true,
-    presets: [['飾品盒 120 × 100 × 35', 120, 35, 100], ['服飾盒 300 × 220 × 60', 300, 60, 220], ['Pizza 盒 260 × 260 × 40', 260, 40, 260], ['禮品盒 220 × 160 × 80', 220, 80, 160]],
-    layout: mailerLayout,
-    build: (k) => buildMailer(boarded(k)),
-  },
-  {
-    id: 'tray', group: 'box', name: '天地盒', sub: '上蓋＋下盒・雙層牆',
+    id: 'tray', group: 'box', kind: 'card', name: '天地盒', sub: '上蓋＋下盒・雙層牆',
     dims: { w: 180, h: 45, d: 130, lid: 'half' }, fields: ['w', 'd', 'h'], gsm: 400, open: 1,
     options: [{ key: 'lid', label: '上蓋深度', choices: [['low', '淺蓋（約 1/3）'], ['half', '半蓋（約 2/3）'], ['full', '全罩（與下盒同高）']] }],
     upright: () => true,
     presets: [['方形禮盒 150 × 150 × 60', 150, 60, 150], ['襯衫盒 320 × 230 × 50', 320, 50, 230], ['餅乾盒 200 × 200 × 45', 200, 45, 200], ['飾品盒 90 × 90 × 35', 90, 35, 90]],
     layout: trayBoxLayout,
     build: buildTrayBox,
+  },
+  {
+    id: 'mailer', group: 'box', kind: 'board', thick: (d) => (FLUTE[d.flute] ? boardT(d) : null), name: '飛機盒', sub: '一片成型・電商寄送',
+    dims: { w: 220, h: 55, d: 170, flute: 'E', core: 'kraft' }, fields: ['w', 'd', 'h'], gsm: 450, open: 0.85,
+    options: boardOptions(['F', 'E', 'B', 'C', 'EB']),
+    upright: () => true,
+    presets: [['飾品盒 120 × 100 × 35', 120, 35, 100], ['服飾盒 300 × 220 × 60', 300, 60, 220], ['Pizza 盒 260 × 260 × 40', 260, 40, 260], ['禮品盒 220 × 160 × 80', 220, 80, 160]],
+    layout: mailerLayout,
+    build: (k) => buildMailer(boarded(k)),
+  },
+  {
+    id: 'rsc', group: 'box', kind: 'board', thick: (d) => (FLUTE[d.flute] ? boardT(d) : null), name: 'A 型盒', sub: '瓦楞外箱・上下四片對開',
+    dims: { w: 200, h: 200, d: 140, pose: 'stand', flute: 'B', core: 'kraft' }, fields: ['w', 'd', 'h'], gsm: 450, open: 0.6,
+    options: [{ key: 'pose', label: '擺放', choices: [['stand', '站立（底部貼桌面）'], ['lie', '平放（看得到底部）']], geometryOnly: true, reframe: true }, ...boardOptions(['E', 'B', 'C', 'A', 'EB', 'BC', 'AB'])],
+    upright: (d) => d.pose === 'stand',
+    presets: [['小物流箱 200 × 150 × 150', 200, 150, 150], ['方箱 150 × 150 × 150', 150, 150, 150], ['書籍箱 230 × 160 × 100', 230, 100, 160], ['扁箱 300 × 220 × 80', 300, 80, 220]],
+    layout: carton('flaps', 'flaps'),
+    build: (k) => buildCarton(boarded(k)),
   },
 ];

@@ -111,14 +111,13 @@ window.proofroomBoot = (() => {
     </div>
     <div class="hud" id="hud">
       <div class="views" role="group" aria-label="視角">
-        <button data-view="top">俯視</button><button data-view="three">斜 45°</button><button data-view="low">低角度</button><button data-view="side">側面</button><button id="flip" aria-pressed="false">翻面</button>
+        <button data-view="top">俯視</button><button data-view="three">斜 45°</button><button data-view="low">低角度</button><button data-view="side">側面</button><button id="flip" aria-pressed="false">翻面</button><button id="level" title="把畫面轉回水平" hidden>轉正</button>
       </div>
       <div class="hud-sliders">
         <label class="hs" id="hs-open"><span>開合</span><input type="range" id="open" min="0" max="1" step="0.01"></label>
         <label class="hs" id="hs-disc"><span id="disc-label">取出唱片</span><input type="range" id="disc" min="0" max="1" step="0.01"></label>
         <label class="hs" id="hs-bk" hidden><span>翻開歌本</span><input type="range" id="bkopen" min="0" max="1" step="0.01"></label>
         <label class="hs" id="hs-fan" hidden><span>頁面散開</span><input type="range" id="bkfan" min="0" max="1" step="0.01"></label>
-        <div class="hs" id="hs-roll" title="也可以按住 Alt（Mac：Option）在畫面上拖曳"><label for="roll">畫面傾斜</label><input type="range" id="roll" min="-180" max="180" step="1" value="0"><button type="button" class="linkbtn" id="roll-reset" title="轉正" aria-label="轉正" disabled>0°</button></div>
         <label class="check hs"><input type="checkbox" id="sweep"> 自動掃光</label>
       </div>
     </div>
@@ -198,7 +197,7 @@ window.proofroomBoot = (() => {
 
     <section class="sec" id="sec-product">
       <h2><span class="n">01 / PRODUCT</span>品項與尺寸</h2>
-      <p class="lead" id="product-lead">先選類別與品項，再調整尺寸與結構選項。紙張磅數會影響厚度與折線的圓弧。</p>
+      <p class="lead" id="product-lead">先選類別與品項，再調整尺寸與結構選項。紙張、磅數與浪板楞型在下一步「紙材」選。</p>
       <div class="seg cat" id="prod-cat" role="tablist" aria-label="品項類別">
         <button data-g="print" role="tab">一般印刷</button><button data-g="album" role="tab">專輯包裝</button><button data-g="box" role="tab">刀模包裝</button>
       </div>
@@ -224,17 +223,18 @@ window.proofroomBoot = (() => {
         <label class="num" data-f="r"><span>圓角</span><input id="dim-r" type="number" min="0" max="30" step="0.5"><em>mm</em></label>
       </div>
       <div class="opts" id="pkg-opts"></div>
-      <div class="row">
-        <label for="gsm">紙張磅數</label>
-        <select id="gsm"></select>
-      </div>
       <p class="meta" id="sheet-info"></p>
     </section>
 
     <section class="sec" id="sec-paper">
       <h2><span class="n">02 / PAPER</span>紙材</h2>
-      <p class="lead">紙材決定表面紋理、光澤與紙色；表面處理（上膜）會改變反光。</p>
+      <p class="lead" id="paper-lead">紙材決定表面紋理、光澤與紙色；表面處理（上膜）會改變反光。</p>
+      <div class="opts" id="paper-opts" hidden></div>
       <div class="papers" id="papers"></div>
+      <div class="row" id="gsm-row">
+        <label for="gsm">紙張磅數</label>
+        <select id="gsm"></select>
+      </div>
       <div class="row">
         <label for="paper-color">紙色</label>
         <div class="inline"><input type="color" id="paper-color"><button class="link" id="paper-color-reset">還原預設</button></div>
@@ -247,6 +247,7 @@ window.proofroomBoot = (() => {
         <label for="edge-on">刷邊上色</label>
         <div class="inline"><input type="checkbox" id="edge-on"><input type="color" id="edge-color" value="#c9a04a" aria-label="刷邊顏色"></div>
       </div>
+      <p class="meta" id="paper-info"></p>
     </section>
 
     <section class="sec" id="sec-art">
@@ -270,8 +271,16 @@ window.proofroomBoot = (() => {
 
     <section class="sec" id="sec-comp">
       <h2><span class="n">05 / COMPOSITION</span>構圖</h2>
-      <p class="lead">先選放在桌面或掛在牆上，再選擺放方式。選好的構圖會一直留在畫面上，下一步可以邊看邊調整光線。</p>
-      <div class="row">
+      <p class="lead" id="comp-lead"></p>
+      <div class="row" id="backwall-row" hidden>
+        <label for="backwall">背後牆面</label>
+        <select id="backwall"><option value="off">不要牆面</option><option value="on">加上牆面</option></select>
+      </div>
+      <div class="gobo-opts" id="backwall-opts" hidden>
+        <div class="row"><label for="wall-gap">離牆距離</label><input type="range" id="wall-gap" min="0" max="3" step="0.02"></div>
+        <div class="row"><label for="wall-color">牆面顏色</label><div class="inline"><input type="color" id="wall-color"><button class="link" type="button" id="wall-color-reset">與桌面相同</button></div></div>
+      </div>
+      <div class="row" id="wall-row">
         <label for="wall">場景</label>
         <select id="wall"><option value="table">桌面</option><option value="wall">牆面（海報、掛畫）</option></select>
       </div>

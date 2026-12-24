@@ -10,6 +10,7 @@ import { HorizontalBlurShader } from 'three/addons/shaders/HorizontalBlurShader.
 import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves } from './products.js';
+import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
 import { PAPERS, LAMINATIONS, FOILS, FINISHES, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
@@ -79,7 +80,7 @@ const state = {
     newLayer('spotuv', { params: { raised: 0.35 } }),
     newLayer('emboss', { params: { depth: 0.35, soft: 0.6 } }),
   ],
-  light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, mount: 'clips', hangGap: 0.18, frameTone: 'black',
+  light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, backWall: false, wallGap: 0.6, wallColor: null, mount: 'clips', hangGap: 0.18, frameTone: 'black',
   view: '3d', dieSide: 'out', dieArt: true, dieFinish: true,
   bkOpen: 1, // 可翻開的歌本翻開多少（0 = 闔上，1 = 攤平在「攤開頁面」）
   bkFan: 0.6, // 翻開途中其他頁面跟著散開的程度
@@ -107,7 +108,10 @@ const product = () => getProduct(state.product);
 const paper = () => PAPERS.find((p) => p.id === state.paper);
 const lamination = () => LAMINATIONS.find((l) => l.id === state.lam);
 const dims = () => (state.dimsBy[state.product] ||= { ...product().dims });
-const thickness = () => (state.gsm * paper().bulk) / 1000;
+const thickness = () => product().thick?.(dims()) ?? (state.gsm * paper().bulk) / 1000; // 浪板依楞型，其他依磅數
+// 盒子立在桌上，不能掛在牆上：牆面場景只對其他類別有效（偏好設定保留）
+const onWall = () => state.wall && product().group !== 'box';
+const hasBackWall = () => state.backWall && product().group === 'box';
 const sideNames = () => product().sides || ['外側', '內側'];
 
 /* ================= 3D 場景 ================= */
@@ -176,39 +180,59 @@ const fovFor = (mm) => (2 * Math.atan(12 / mm)) / DEG;
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
-controls.maxPolarAngle = Math.PI * 0.495;
-// 畫面傾斜（Z 軸）：OrbitControls 只有左右、上下兩個方向，畫面永遠保持水平。
-// 這裡在它每次更新鏡頭後，再繞視線轉一個角度；拖曳的方向也跟著轉，往哪拖畫面就往哪轉
+// 自由旋轉。OrbitControls 只能左右轉與上下轉，而且上下到正上方、正下方就停住。這裡補上兩件事：
+// 1. 上下可以一直轉過頭頂、轉到桌面下方看底部：越過頂點時方位角加 180°、畫面轉 180°，看起來是連續的
+// 2. 在畫面四周的邊緣拖曳（或按住 Alt）繞視線轉動；拖曳的方向跟著目前的傾斜換算，往哪拖畫面就往哪轉
 let viewRoll = 0; // 弧度，正值 = 畫面內容順時針
 {
   const update = controls.update.bind(controls), left = controls._rotateLeft.bind(controls), up = controls._rotateUp.bind(controls);
-  controls.update = (dt) => { const r = update(dt); if (viewRoll) camera.rotateZ(viewRoll); return r; };
+  const sph = new THREE.Spherical(), off = new THREE.Vector3(), POLE = 0.002;
+  const crossPole = () => {
+    const d = controls._sphericalDelta, step = d.phi * (controls.enableDamping ? controls.dampingFactor : 1);
+    if (!step) return;
+    sph.setFromVector3(off.copy(camera.position).sub(controls.target).applyQuaternion(controls._quat));
+    const phi = sph.phi + step;
+    if (phi > POLE && phi < Math.PI - POLE) return;
+    sph.phi = phi <= POLE ? 2 * POLE : Math.PI - 2 * POLE;
+    sph.theta += Math.PI;
+    d.phi *= -1;
+    camera.position.copy(controls.target).add(off.setFromSpherical(sph).applyQuaternion(controls._quatInverse));
+    viewRoll = wrapPi(viewRoll + Math.PI);
+    syncLevel();
+  };
+  controls.update = (dt) => { crossPole(); const r = update(dt); if (viewRoll) camera.rotateZ(viewRoll); return r; };
   controls._rotateLeft = (a) => { left(a * Math.cos(viewRoll)); up(-a * Math.sin(viewRoll)); };
   controls._rotateUp = (a) => { up(a * Math.cos(viewRoll)); left(a * Math.sin(viewRoll)); };
-  // 按住 Alt（Mac：Option）拖曳：繞畫面中心轉動。要比 OrbitControls 先收到事件，所以用 capture
+  // 要比 OrbitControls 先收到事件，所以用 capture
   const el = renderer.domElement;
   let last = null;
   const angle = (e) => { const b = el.getBoundingClientRect(); return Math.atan2(e.clientY - b.top - b.height / 2, e.clientX - b.left - b.width / 2); };
+  const onRim = (e) => {
+    const b = el.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, w = clamp(Math.min(b.width, b.height) * 0.06, 22, 44);
+    return e.altKey || Math.min(x, y, b.width - x, b.height - y) < w;
+  };
   el.addEventListener('pointerdown', (e) => {
-    if (!e.altKey || e.button !== 0) return;
+    if (!e.isPrimary || e.button !== 0 || !onRim(e)) return;
     e.stopImmediatePropagation(); e.preventDefault();
     controls.dispatchEvent({ type: 'start' });
     last = angle(e); el.setPointerCapture(e.pointerId);
   }, true);
   el.addEventListener('pointermove', (e) => {
-    if (last === null) return;
+    if (last === null) { if (!e.buttons) el.classList.toggle('roll', onRim(e)); return; }
     const a = angle(e);
-    setRoll(viewRoll + Math.atan2(Math.sin(a - last), Math.cos(a - last)));
+    setRoll(viewRoll + wrapPi(a - last));
     last = a;
   });
-  for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { last = null; });
+  for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => {
+    if (last !== null && Math.abs(viewRoll) < 2.5 * DEG) setRoll(0); // 靠近水平時吸附
+    last = null;
+  });
 }
+function wrapPi(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
+function syncLevel() { $('#level').hidden = Math.abs(viewRoll) < 0.5 * DEG; }
 function setRoll(a) {
-  viewRoll = Math.atan2(Math.sin(a), Math.cos(a));
-  const deg = Math.round(viewRoll / DEG);
-  $('#roll').value = deg;
-  $('#roll-reset').textContent = `${deg}°`;
-  $('#roll-reset').disabled = !deg;
+  viewRoll = wrapPi(a);
+  syncLevel();
   controls.update();
   invalidate();
 }
@@ -292,7 +316,7 @@ function updateGlint(sweep = 0) {
   const c = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
   const r = lightRadius();
   const v = camera.position.clone().sub(c);
-  const a = (state.az + sweep) * DEG;
+  const a = lightAz(sweep);
   // 鏡射方向（桌面法線向上）：水平分量反向、高度不變；再往主光方位偏移，亮光只佔產品的一部分
   const m = new THREE.Vector3(-v.x, v.y, -v.z).setLength(v.length() * 0.9);
   const side = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)).multiplyScalar(r * 0.55);
@@ -318,7 +342,7 @@ function updateFillRim(sweep = 0) {
   const c = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
   const r = lightRadius();
   // 補光：主光的對面、低角度（約 22°）
-  const a = (state.az + sweep) * DEG + Math.PI, e = 22 * DEG;
+  const la = lightAz(sweep), a = hasBackWall() ? -la : la + Math.PI, e = 22 * DEG;
   fillLight.position.copy(c).add(new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(r * 4));
   fillLight.width = r * 3.2; fillLight.height = r * 2;
   fillLight.lookAt(c);
@@ -373,19 +397,41 @@ float mottle(vec2 mm) {
   vec2 q = vec2(mFbm(p), mFbm(p + vec2(5.2, 1.3)));
   return 0.7 * mFbm(p + 1.6 * q) + 0.3 * mFbm(mm / 7.0);
 }`;
-table.material.userData.mottle = { value: 0 };
-table.material.onBeforeCompile = (sh) => {
-  sh.uniforms.uMottle = table.material.userData.mottle;
+const mottleAmount = { value: 0 };
+// axes：斑駁依哪個平面的座標計算（桌面 xz、背後的牆 xy）
+const mottled = (m, axes) => { m.onBeforeCompile = (sh) => {
+  sh.uniforms.uMottle = mottleAmount;
   sh.vertexShader = sh.vertexShader
     .replace('void main() {', 'varying vec2 vTP;\nvoid main() {')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTP = (modelMatrix * vec4(transformed, 1.0)).xz * 100.0;');
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTP = (modelMatrix * vec4(transformed, 1.0)).' + axes + ' * 100.0;');
   sh.fragmentShader = sh.fragmentShader
     .replace('void main() {', MOTTLE_GLSL + '\nvoid main() {')
     .replace('#include <map_fragment>', '#include <map_fragment>\n\tdiffuseColor.rgb *= 1.0 + uMottle * mottle(vTP);');
-};
+}; m.customProgramCacheKey = () => `mottled-${axes}`; };
+mottled(table.material, 'xz');
 table.rotation.x = -Math.PI / 2;
 table.receiveShadow = true;
 scene.add(table);
+// 盒子背後的牆（構圖步驟的「背後牆面」）：立在桌面上，正面朝前。轉到牆後方時看不到它，不會擋住商品
+const backWall = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).translate(0, 100, 0), new THREE.MeshStandardMaterial({ color: 0xd8d8d6, roughness: 0.95 }));
+mottled(backWall.material, 'xy');
+backWall.receiveShadow = true;
+backWall.visible = false;
+scene.add(backWall);
+function updateBackWall() {
+  backWall.visible = hasBackWall() && backdrop() === 'table';
+  backWall.material.color.set(state.wallColor || state.bg);
+  if (document.activeElement !== $('#wall-color')) $('#wall-color').value = state.wallColor || state.bg;
+  if (bounds.isEmpty()) return;
+  // 距離以盒子的大小為單位，換尺寸時比例不變
+  const d = dims();
+  backWall.position.z = bounds.min.z - 0.01 - (state.wallGap * Math.max(d.w, d.h, d.d)) / 100;
+}
+// 光源的方位角：背後有牆時光不能從牆後面來，自動換到同一側的前方
+function lightAz(sweep = 0) {
+  const a = (state.az + sweep) * DEG;
+  return hasBackWall() ? Math.atan2(Math.sin(a), Math.max(Math.abs(Math.cos(a)), 0.45)) : a;
+}
 // 商品照的純白／透明背景：不畫桌面，只留下主光陰影（接觸陰影另外疊加）
 const catcher = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShadowMaterial({ opacity: 0.3 }));
 catcher.rotation.x = -Math.PI / 2;
@@ -458,8 +504,8 @@ const contact = (() => {
 
     const bg = scene.background, fog = scene.fog;
     scene.background = null; scene.fog = null;
-    const tableWas = table.visible;
-    plane.visible = false; table.visible = false; hangLines.visible = false;
+    const tableWas = table.visible, wallWas = backWall.visible;
+    plane.visible = false; table.visible = false; backWall.visible = false; hangLines.visible = false;
     scene.overrideMaterial = depthMat;
     const alpha = renderer.getClearAlpha();
     renderer.setClearAlpha(0);
@@ -473,11 +519,13 @@ const contact = (() => {
     renderer.setRenderTarget(null);
     renderer.setClearAlpha(alpha);
     scene.background = bg; scene.fog = fog;
-    plane.visible = true; table.visible = tableWas; hangLines.visible = true;
+    plane.visible = true; table.visible = tableWas; backWall.visible = wallWas; hangLines.visible = true;
   }
   const setTint = (hex) => plane.material.color.set(hex);
   setTint(0x000000);
-  return { update, setTint };
+  // 從桌面下方看時不畫（桌面是單面的，從下面看得到盒底）
+  const show = (v) => { group.visible = v; };
+  return { update, setTint, show };
 })();
 
 // 紙的切邊與歌本內頁塊：俯看時側面幾乎垂直於畫面，深度測試在這種陡峭面上不準，
@@ -487,6 +535,7 @@ const mats = {
   out: createPaperMaterial(),
   in: createPaperMaterial(),
   edge: new THREE.MeshStandardMaterial({ roughness: 0.92, ...behind }),
+  core: new THREE.Color(CORES.kraft[1]), // 浪板芯紙的顏色
   plain: new THREE.MeshStandardMaterial({ roughness: 0.88 }), // 未印刷的紙（口袋、書脊）
   page: new THREE.MeshStandardMaterial({ color: 0xf3f2ec, roughness: 0.9, ...behind }), // 歌本內頁切口
   paperPlain: (() => { // 未印刷但保留紙紋的紙面（例如 Digipak 書背內側）
@@ -649,6 +698,7 @@ function rebuildGeometry(frame, recenter = frame) {
   spreadUsed = new Set();
   if (productObj) { scene.remove(productObj); disposeTree(productObj); }
   const P = product(), t = thickness();
+  syncCore();
   syncPageSlider();
   const k = {
     d: dims(), t, open: state.open, discOut: state.disc, bkOpen: state.bkOpen, bkFan: state.bkFan, discLift: anim.discLift, pageArt, labelTex, discTex,
@@ -670,10 +720,10 @@ function rebuildGeometry(frame, recenter = frame) {
     // 站立的物件（例如直立的紙盒）翻面時繞垂直軸轉，看背面而不是倒過來
     flipper.rotation[upright ? 'z' : 'y'] = flipped ? Math.PI : 0;
     // 裱框掛在牆上時，唱片／光碟收在封套裡
-    const framed = state.wall && state.mount.startsWith('frame');
+    const framed = onWall() && state.mount.startsWith('frame');
     flipper.add(P.build({ ...k, open: ov.open ?? k.open, discOut: ov.disc ?? (framed ? 0 : k.discOut), bkOpen: ov.bkOpen ?? k.bkOpen, discLift: ov.lift ?? k.discLift }));
     const placed = flipped && !upright ? settle(flipper) : flipper;
-    return state.wall && !upright ? mountOnWall(placed) : placed;
+    return onWall() && !upright ? mountOnWall(placed) : placed;
   };
   const root = new THREE.Group();
   root.rotation.x = -Math.PI / 2;
@@ -696,10 +746,12 @@ function rebuildGeometry(frame, recenter = frame) {
   bounds.copy(anim.bounds || boundsOf(root));
   updateSlateTile();
   updateHangLines();
+  updateBackWall();
   updateLight();
   if (!anim.applying) updateContactShadow(); // 動畫套用姿勢後才更新接觸陰影
-  // frame：true = 俯視重新取景（換品項）；或指定視角名稱（改尺寸、換擺放時沿用目前的視角）
-  if (frame) setView(typeof frame === 'string' ? frame : 'top', true);
+  // frame：true = 重新取景（換品項）；'keep' = 維持目前的角度，只調整遠近（改尺寸、換擺放）；或指定視角名稱
+  if (frame === 'keep') reframeKeep();
+  else if (frame) setView(typeof frame === 'string' ? frame : homeView(), true);
 }
 
 /* ---------- 翻面後放穩 ---------- */
@@ -783,7 +835,7 @@ const WALL_COMPS = ['single', 'pair', 'reveal', 'revealPair'];
 const FLUSH_COMPS = ['single', 'pair', 'diag'];
 function compositionsFor(P, d) {
   const all = allCompositions(P, d);
-  if (!state.wall) return all;
+  if (!onWall()) return all;
   const ok = state.mount === 'clips' ? WALL_COMPS : FLUSH_COMPS;
   return all.filter(([k]) => ok.includes(k));
 }
@@ -792,7 +844,8 @@ function allCompositions(P, d) {
   if (P.open !== undefined) list.push(['openClosed', '闔上＋打開（對角）']);
   if (P.disc !== undefined) list.push(['reveal', '唱片／光碟抽出一半'], ['revealPair', '一件收好＋一件抽出（並排）']);
   if (P.id === 'digipak' && d.booklet !== 'none') list.push(['spread', '歌本攤開（黏貼式，參考圖）']);
-  list.push(['fan', '多件扇形堆疊'], ['stagger', '錯位排列'], ['tile', '多張平鋪（排滿畫面）']);
+  const up = P.upright?.(d); // 立著的盒子不疊起來，改成在桌面上排開
+  list.push(['fan', up ? '多件弧形排列' : '多件扇形堆疊'], ['stagger', up ? '前後錯開排列' : '錯位排列'], ['tile', '多張平鋪（排滿畫面）']);
   if (P.group === 'print') list.push(['stack', '一疊＋一張展示']);
   list.push(['float', '懸浮'], ['podium', '放在台座上']);
   return list;
@@ -864,13 +917,32 @@ const COMP_PARAMS = {
 };
 // 錯位排列：和扇形同一套參數，只是預設成不旋轉、斜向錯開、正反交錯
 COMP_PARAMS.stagger = COMP_PARAMS.fan.map((q) => ({ ...q, def: { count: 4, spread: 0, sx: 0.2, sy: -0.24, rot: -18, sides: 'alt' }[q.k] ?? q.def }));
+// 立著的盒子：另一套參數與預設值，每件都放在桌面上
+COMP_PARAMS.fanUp = [
+  { k: 'count', name: '件數', min: 2, max: 7, step: 1, def: 3, unit: 'n' },
+  { k: 'spread', name: '展開角度', min: -120, max: 120, step: 1, def: 44, unit: 'deg' },
+  { k: 'sx', name: '左右距離', min: 0.2, max: 2.5, step: 0.01, def: 1.22, unit: 'W' },
+  { k: 'arc', name: '中央後退', min: -2, max: 2, step: 0.01, def: 0.35, unit: 'H' },
+  { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: 0, unit: 'deg' },
+  { k: 'sides', name: '正反面', def: 'front', choices: [['front', '全部正面'], ['alt', '正反交錯']] },
+];
+COMP_PARAMS.staggerUp = [
+  { k: 'count', name: '件數', min: 2, max: 7, step: 1, def: 3, unit: 'n' },
+  { k: 'sx', name: '左右錯開', min: -2, max: 2, step: 0.01, def: 0.72, unit: 'W' },
+  { k: 'sy', name: '前後錯開', min: -3, max: 3, step: 0.01, def: -1.2, unit: 'H' },
+  { k: 'spread', name: '展開角度', min: -120, max: 120, step: 1, def: 0, unit: 'deg' },
+  { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: 0, unit: 'deg' },
+  { k: 'sides', name: '正反面', def: 'front', choices: [['front', '全部正面'], ['alt', '正反交錯']] },
+];
+COMP_PARAMS.tileUp = COMP_PARAMS.tile.map((q) => (q.k === 'lift' ? { ...q, def: 0 } : q));
+const compKey = (comp) => (COMP_PARAMS[comp + 'Up'] && product().upright?.(dims()) ? comp + 'Up' : comp);
 // 固定的偽隨機（同一組參數每次排出來都一樣）
 const jitter = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; };
 const PODIUM_TONES = { white: '#f2f0eb', grey: '#b9b7b2', black: '#1d1d1f' };
 let compUnit = { W: 100, H: 100 }; // 最近一次排構圖時單件的寬高（mm），介面換算距離用
 function compParams(comp) {
-  const defs = COMP_PARAMS[comp] || [];
-  const cur = (state.photo.cp[comp] ||= {});
+  const key = compKey(comp), defs = COMP_PARAMS[key] || [];
+  const cur = (state.photo.cp[key] ||= {});
   for (const q of defs) if (!(q.k in cur)) cur[q.k] = q.def;
   return cur;
 }
@@ -886,6 +958,14 @@ function rectsOverlap(a, b) {
     const pa = A.map(([x, y]) => x * ax + y * ay), pb = B.map(([x, y]) => x * ax + y * ay);
     return Math.max(...pa) > Math.min(...pb) + 0.01 && Math.max(...pb) > Math.min(...pa) + 0.01;
   });
+}
+
+// 立著的盒子不能互相穿過、也不疊起來：重疊時整組等比例往外移，直到都分開
+function apart(list) {
+  for (let i = 0; i < 80 && list.some((a, j) => list.slice(j + 1).some((b) => rectsOverlap(a, b))); i++) {
+    if (list.every((q) => Math.hypot(q.x - list[0].x, q.y - list[0].y) < 1)) list.forEach((q, j) => { q.x += j * 2; });
+    for (const q of list) { q.x *= 1.05; q.y *= 1.05; }
+  }
 }
 
 // 單件的佔地大小（mm，本地座標；翻面後重新讓底面貼齊桌面）
@@ -943,7 +1023,7 @@ function arrange(root, instance, comp) {
   const probe = measure({}); // 目前狀態的尺寸，用來決定間距
   const W = probe.w, H = probe.h, gap = Math.max(W, H) * 0.12;
   compUnit = { W, H };
-  const cp = compParams(comp);
+  const cp = compParams(comp), up = !!product().upright?.(dims());
   const discOut = product().disc !== undefined ? 0.55 : undefined;
   switch (comp) {
     case 'pair': {
@@ -961,6 +1041,7 @@ function arrange(root, instance, comp) {
       // 左上一件、右下一件；兩件重疊時第二件疊在第一件上面
       const a = { x: -cp.dx * W / 2, y: cp.dy * H / 2, w: W, h: H, deg: 0 };
       const b = { x: cp.dx * W / 2, y: -cp.dy * H / 2, w: W, h: H, deg: cp.rot2 };
+      if (up) apart([a, b]);
       const side = (i) => (cp.sides === 'back' + i ? { flip: !state.flip } : {});
       put(side(1), a.x, a.y, a.deg);
       put(side(2), b.x, b.y, b.deg, rectsOverlap(a, b) ? probe.t + 0.3 : 0);
@@ -984,6 +1065,18 @@ function arrange(root, instance, comp) {
       put({ disc: discOut, withDisc: true }, (W + gap) / 2 + W * 0.2, 0);
       break;
     case 'fan': case 'stagger': {
+      if (up) {
+        // 動畫時只有最後一件（最前面或最右邊）會動
+        const still = fz ? { ...fz.states[0] } : {}, n = Math.round(cp.count), mid = (n - 1) / 2;
+        const list = Array.from({ length: n }, (_, i) => {
+          const u = i / (n - 1) - 0.5, v = i - mid;
+          return { x: v * cp.sx * W, y: comp === 'fan' ? (0.25 - u * u) * 4 * cp.arc * H : v * cp.sy * H, w: W, h: H, deg: comp === 'fan' ? -cp.spread * u : cp.spread * u };
+        });
+        apart(list);
+        list.forEach((q, i) => put({ ...(i === n - 1 ? {} : still), ...(cp.sides === 'alt' && i % 2 ? { flip: !state.flip } : {}) }, q.x, q.y, q.deg));
+        rig.rotation.z = cp.rot * DEG;
+        break;
+      }
       // 多件由下往上疊，每件轉一點角度；上層抬高一個厚度避免穿插。
       // 動畫時只有最上面一件會動，下面幾件維持動畫開始時的狀態（疊在一起的東西不會一起打開），
       // 疊的高度也以開始時的厚度計算，不會因為打開後變高而懸空
@@ -1103,11 +1196,15 @@ function arrange(root, instance, comp) {
       const top = hgt + 0.02;
       // 壓在下面的件闔上，疊的高度用闔上的厚度
       const closed = product().open !== undefined ? { open: 0 } : {}, ct = measure(closed).t;
-      if (cp.load === 'two') {
+      if (up && cp.load === 'two') {
+        const c = Math.cos(cp.rot2 * DEG), s = Math.sin(cp.rot2 * DEG), g = W * 0.56;
+        for (const e of [-1, 1]) put(e < 0 ? closed : {}, e * g * c, e * g * s, cp.rot2, top);
+      } else if (cp.load === 'two') {
         put(closed, -W * 0.12, H * 0.1, cp.rot2, top);
         put({ flip: !state.flip }, W * 0.12, -H * 0.1, cp.rot2 + 14, top + ct + 0.3);
       } else if (cp.load === 'stack') {
-        for (let i = 0; i < 6; i++) put(i < 5 ? closed : {}, jitter(i, 1) * W * 0.006, jitter(i, 2) * H * 0.006, cp.rot2 + jitter(i, 3) * 1.5, top + i * (ct + 0.02));
+        const n = up ? 3 : 6;
+        for (let i = 0; i < n; i++) put(i < n - 1 ? closed : {}, jitter(i, 1) * W * 0.006, jitter(i, 2) * H * 0.006, cp.rot2 + jitter(i, 3) * 1.5, top + i * (ct + 0.02));
       } else put({}, 0, 0, cp.rot2, top);
       break;
     }
@@ -1136,7 +1233,7 @@ function setView(name, instant) {
   state.lastView = name; // 記住目前的視角：改尺寸或換擺放後重新取景時沿用
   const c = bounds.getCenter(new THREE.Vector3());
   const r = bounds.getSize(new THREE.Vector3()).length() / 2;
-  const dir = new THREE.Vector3(...(state.wall ? VIEWS_WALL : VIEWS)[name]).normalize();
+  const dir = new THREE.Vector3(...(onWall() ? VIEWS_WALL : VIEWS)[name]).normalize();
   // 輸出畫面時以取景框為準：框的高度只佔畫面的一部分，等效的視角較小、比例為框的比例
   const fr = state.view === 'photo' && frameRect;
   const tanH = Math.tan((camera.fov * DEG) / 2) * (fr ? fr.h / fr.H : 1);
@@ -1151,20 +1248,58 @@ function setView(name, instant) {
     dist = (r / sinH) * Math.max(1, 1 / aspect) * 1.08;
   }
   const to = c.clone().add(dir.multiplyScalar(dist));
-  controls.minDistance = r * 0.3;
-  controls.maxDistance = r * 12;
-  tableFog = new THREE.Fog(state.bg, dist * 2.2, dist * 7);
-  scene.fog = backdrop() === 'table' ? tableFog : null;
-  // 依距離調整近/遠裁切面，保持深度精度，避免桌面與陰影層互相閃爍
-  camera.near = dist / 60;
-  camera.far = dist * 20;
-  camera.updateProjectionMatrix();
+  setRange(dist, r); // 近／遠裁切面跟著距離，保持深度精度，避免桌面與陰影層互相閃爍
+  autoPull = null;
   if (instant) {
     camera.position.copy(to); controls.target.copy(c); controls.update();
     tween = null;
   } else {
     tween = { t0: performance.now(), from: camera.position.clone(), fromT: controls.target.clone(), to, toT: c };
   }
+}
+
+// 縮放範圍、裁切面與遠景霧依鏡頭距離設定
+function setRange(dist, r) {
+  controls.minDistance = r * 0.3;
+  controls.maxDistance = Math.max(r * 12, dist * 1.5);
+  camera.near = dist / 60;
+  camera.far = dist * 20;
+  camera.updateProjectionMatrix();
+  tableFog = new THREE.Fog(state.bg, dist * 2.2, dist * 7);
+  scene.fog = backdrop() === 'table' ? tableFog : null;
+}
+const endTween = () => { if (tween) { camera.position.copy(tween.to); controls.target.copy(tween.toT); tween = null; } };
+
+// 換構圖後的取景：角度與遠近都不動；只有超出畫面時才移到新構圖的中央、退到放得下。
+// 記住移動之前的位置，換回較小的構圖時（使用者沒有另外轉動）回到原本的遠近
+let autoPull = null;
+const stillPulled = () => autoPull && camera.position.distanceTo(autoPull.at) < 1e-3 && controls.target.distanceTo(autoPull.atT) < 1e-3;
+function fitKeep() {
+  if (!productObj) return;
+  endTween();
+  controls._sphericalDelta.set(0, 0, 0); controls._panOffset.set(0, 0, 0); // 拖曳的慣性到此為止
+  if (stillPulled()) { camera.position.copy(autoPull.pos); controls.target.copy(autoPull.target); }
+  autoPull = null;
+  const pos = camera.position.clone(), target = controls.target.clone();
+  camera.lookAt(target); camera.rotateZ(viewRoll);
+  setRange(pos.distanceTo(target), bounds.getSize(new THREE.Vector3()).length() / 2);
+  controls.update();
+  if (activeComp() !== 'tile') { // 滿版平鋪本來就要延伸到畫面外
+    const pts = [];
+    collectCorners(productObj, pts);
+    if (frameOverflow(pts, 0.94) > 1) {
+      fitCamera(bounds, 0.88); // 角度不變，移到新構圖的中央
+      autoPull = { pos, target, at: camera.position.clone(), atT: controls.target.clone() };
+    }
+  }
+  invalidate();
+}
+// 改尺寸、換擺放：角度不變，遠近依新的大小重新取景。平放改成站立時，正上方只看得到盒口，改用斜 45°
+function reframeKeep() {
+  endTween();
+  const v = camera.position.clone().sub(controls.target).normalize();
+  if (!onWall() && product().upright?.(dims()) && v.y > 0.97) { setView('three', true); return; }
+  fitCamera(bounds, 0.74);
 }
 
 /* ---------- 光線 ---------- */
@@ -1180,7 +1315,7 @@ function updateLight(sweep = 0) {
   const L = LIGHTS[state.light];
   const c = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
   const r = lightRadius();
-  const a = (state.az + sweep) * DEG, e = L.elev * DEG;
+  const a = lightAz(sweep), e = L.elev * DEG;
   const dir = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
   key.position.copy(c).addScaledVector(dir, r * 5);
   key.target.position.copy(c);
@@ -1199,7 +1334,7 @@ function updateLight(sweep = 0) {
   key.map = goboTexture();
   const hdri = scene.environment === envs.hdri;
   scene.environmentIntensity = L.env * (hdri ? HDRI_GAIN : 1);
-  scene.environmentRotation.y = (state.az + sweep - (hdri ? HDRI_KEY_AZ : SOFTBOX_AZ)) * DEG;
+  scene.environmentRotation.y = lightAz(sweep) - (hdri ? HDRI_KEY_AZ : SOFTBOX_AZ) * DEG;
 }
 
 function setTableTexture() {
@@ -1226,8 +1361,11 @@ function setTableTexture() {
     m.map = tex;
   }
   m.roughness = T.rough || 0.95;
-  m.userData.mottle.value = T.mottle || 0;
+  mottleAmount.value = T.mottle || 0;
   m.needsUpdate = true;
+  // 背後的牆與桌面同一種材質
+  const w = backWall.material;
+  w.map = m.map; w.normalMap = m.normalMap; w.normalScale.copy(m.normalScale); w.roughness = m.roughness; w.needsUpdate = true;
   invalidate();
 }
 
@@ -1435,7 +1573,7 @@ function bentSheet(path, t, x0, x1) {
 }
 
 // 用鋼索吊著的品項：離牆一段距離，影子落在後方的牆上
-const isHung = () => state.wall && state.mount === 'clips' && !product().upright?.(dims());
+const isHung = () => onWall() && state.mount === 'clips' && !product().upright?.(dims());
 // 至少 8 mm：夾子靠牆那支把手才不會插進牆裡
 const hangLift = () => (isHung() ? Math.max(state.hangGap * Math.max(dims().w || 0, dims().h || 0, 60), 8) / 100 : 0);
 // 鋼索的絞線：6 股斜向的圓股，一格貼圖是繞一圈、前進一個股距。同時產生法線與溝槽的明暗
@@ -1625,20 +1763,20 @@ function mountOnWall(obj) {
 
 // 切換桌面／牆面：鏡頭 up、旋轉限制、視角按鈕名稱
 function applyWallMode() {
-  camera.up.set(0, state.wall ? 0 : 1, state.wall ? -1 : 0);
+  camera.up.set(0, onWall() ? 0 : 1, onWall() ? -1 : 0);
   controls._quat.setFromUnitVectors(camera.up, new THREE.Vector3(0, 1, 0));
   controls._quatInverse.copy(controls._quat).invert();
-  // 牆面：只能從牆前方看（方位角 ±88°），上下都可以；桌面：不能轉到桌面下
-  controls.minAzimuthAngle = state.wall ? -88 * DEG : -Infinity;
-  controls.maxAzimuthAngle = state.wall ? 88 * DEG : Infinity;
-  controls.minPolarAngle = state.wall ? 0.02 : 0;
-  controls.maxPolarAngle = state.wall ? Math.PI - 0.02 : Math.PI * 0.495;
-  for (const b of document.querySelectorAll('[data-view]')) b.textContent = VIEW_LABELS[b.dataset.view][state.wall ? 1 : 0];
+  for (const b of document.querySelectorAll('[data-view]')) b.textContent = VIEW_LABELS[b.dataset.view][onWall() ? 1 : 0];
   const lab = document.querySelector('label[for="bg"]');
-  if (lab) lab.textContent = state.wall ? '牆面顏色' : '桌面顏色';
+  if (lab) lab.textContent = onWall() ? '牆面顏色' : '桌面顏色';
   const tl = document.querySelector('label[for="table-tex"]');
-  if (tl) tl.textContent = state.wall ? '牆面材質' : '桌面材質';
-  $('#wall-opts').hidden = !state.wall;
+  if (tl) tl.textContent = onWall() ? '牆面材質' : '桌面材質';
+  const box = product().group === 'box';
+  $('#wall-row').hidden = box;
+  $('#backwall-row').hidden = !box;
+  $('#backwall-opts').hidden = !hasBackWall();
+  $('#comp-lead').textContent = box ? '選擇盒子的擺放方式，也可以在商品背後加一面牆。換構圖時視角不會變，下一步可以邊看邊調整光線。' : '先選放在桌面或掛在牆上，再選擺放方式。換構圖時視角不會變，下一步可以邊看邊調整光線。';
+  $('#wall-opts').hidden = !onWall();
   $('#frame-tone-row').hidden = !state.mount.startsWith('frame');
   $('#hang-gap-row').hidden = state.mount !== 'clips';
 }
@@ -1768,6 +1906,7 @@ function goboTexture() {
 
 function setBackground() {
   table.material.color.set(state.bg);
+  updateBackWall();
   if (backdrop() !== 'table') return; // 商品照的純白／透明背景不受桌面顏色影響
   scene.background = new THREE.Color(state.bg);
   if (scene.fog) scene.fog.color.set(state.bg);
@@ -2153,7 +2292,9 @@ function renderProducts() {
     const box = $(`#products-${g}`);
     box.hidden = g !== productCat;
     box.innerHTML = '';
+    let kind = null;
     for (const P of PRODUCTS.filter((p) => p.group === g)) {
+      if (P.kind && P.kind !== kind) { kind = P.kind; box.append(el('div', { class: 'chip-kind' }, BOX_KINDS[kind])); } // 盒型依主要材質分組
       box.append(el('button', { class: 'chip', 'aria-pressed': String(P.id === state.product), onclick: () => selectProduct(P.id) }, `<b>${P.name}</b><small>${P.sub}</small>`));
     }
   }
@@ -2172,7 +2313,7 @@ function setupPageCategory() {
   if (!PAGE_CAT) return;
   document.title = `Proofroom 打樣室・${PAGE_CAT.name}`;
   $('#prod-cat').hidden = true;
-  $('#product-lead').textContent = '選擇品項，再調整尺寸與結構選項。紙張磅數會影響厚度與折線的圓弧。';
+  $('#product-lead').textContent = '選擇品項，再調整尺寸與結構選項。紙張、磅數與浪板楞型在下一步「紙材」選。';
   if (art) { $('#brand-sub').textContent = PAGE_CAT.name; return; }
   $('#brand-sub').hidden = true;
   const menu = $('#cat-menu');
@@ -2194,8 +2335,10 @@ function bindProductCat() {
 function selectProduct(id) {
   if (anim.active) stopAnim();
   state.product = id;
-  const P = product();
+  const P = product(), wasWall = camera.up.z !== 0;
   state.gsm = P.gsm;
+  applyWallMode();
+  if (wasWall !== onWall()) setRoll(0);
   state.open = P.open ?? 0;
   state.disc = P.disc ?? 0;
   renderProducts();
@@ -2244,19 +2387,25 @@ function updateSheetInfo() {
     if (dims().s < need) html += `<br><span class="warn">托盤加歌本合起來約需書背 ${need} mm，目前 ${dims().s} mm 會闔不起來</span>`;
   }
   $('#sheet-info').innerHTML = html;
+  const full = product().thick?.(dims()) && FLUTE[dims().flute].t;
+  $('#paper-info').textContent = `紙厚約 ${thickness().toFixed(2)} mm${full > thickness() + 0.01 ? `（標準 ${full} mm；盒子較小，畫面上按比例變薄）` : ''}`;
 }
 
 // 品項專屬選項（托盤、歌本等）
 let optTimer = 0;
 function renderOptions() {
-  const box = $('#pkg-opts');
-  box.innerHTML = '';
-  const P = product(), d = dims();
-  box.hidden = !P.options;
+  // paper 的選項（浪板的楞型、芯紙）屬於紙材，放在「紙材」步驟
+  const main = $('#pkg-opts'), paperBox = $('#paper-opts');
+  main.innerHTML = paperBox.innerHTML = '';
+  const P = product(), d = dims(), board = !!P.thick?.(d);
+  main.hidden = !P.options?.some((o) => !o.paper);
+  paperBox.hidden = !P.options?.some((o) => o.paper);
+  $('#gsm-row').hidden = board; // 浪板的厚度由楞型決定
+  $('#paper-lead').textContent = board ? '浪板由面紙與中間的芯紙組成：先選楞型與芯紙，再選面紙的紙材；表面處理（上膜）會改變反光。' : '紙材決定表面紋理、光澤與紙色；表面處理（上膜）會改變反光。';
   if (!P.options) return;
   const apply = (o) => {
     // reframe：換擺放方式（平放／站立）時外形差很多，重新取景
-    if (o.geometryOnly) { updateSheetInfo(); rebuildGeometry(o.reframe ? keepView() : false, true); if (P.options.some((x) => x.when)) renderOptions(); return; }
+    if (o.geometryOnly) { updateSheetInfo(); rebuildGeometry(o.reframe ? 'keep' : false, true); if (P.options.some((x) => x.when)) renderOptions(); return; }
     renderOptions();
     rebuildLayout(false);
   };
@@ -2264,6 +2413,7 @@ function renderOptions() {
   for (const o of P.options) {
     if (o.when && !o.when(d)) continue;
     // 選項很多時分組（例如 Digipak 的托盤／書背／歌本），每組前加一個小標
+    const box = o.paper ? paperBox : main;
     if (o.group && o.group !== group) { group = o.group; box.append(el('div', { class: 'grp-label' }, group)); }
     const id = `opt-${o.key}`;
     let ctl;
@@ -2297,12 +2447,8 @@ function renderOptions() {
 }
 const fmt = (v) => (Math.round(v * 10) / 10).toString();
 
-// 改尺寸、換常用尺寸或擺放時重新取景，但沿用目前的視角（換品項才回到俯視）。
-// 站立的物件從正上方只看得到盒口，這時改用斜 45°
-function keepView() {
-  const v = state.lastView || 'top';
-  return v === 'top' && product().upright?.(dims()) ? 'three' : v;
-}
+// 換品項時的視角。站立的物件從正上方只看得到盒口，改用斜 45°
+const homeView = () => (product().upright?.(dims()) ? 'three' : 'top');
 
 let dimTimer = 0;
 function bindDims() {
@@ -2313,7 +2459,7 @@ function bindDims() {
       const lim = { w: [20, 1200], h: [20, 1200], d: [5, 600], s: [0, 30], r: [0, 40] }[f];
       dims()[f] = clamp(v, lim[0], lim[1]);
       clearTimeout(dimTimer);
-      dimTimer = setTimeout(() => { syncPresetOnly(); rebuildLayout(keepView()); }, 350);
+      dimTimer = setTimeout(() => { syncPresetOnly(); rebuildLayout('keep'); }, 350);
     });
   }
   $('#preset').addEventListener('change', (e) => {
@@ -2322,7 +2468,7 @@ function bindDims() {
     const p = P.presets[+e.target.value];
     Object.assign(dims(), { w: p[1], h: p[2] }, p[3] !== undefined ? { d: p[3] } : {});
     syncProductUI();
-    rebuildLayout(keepView());
+    rebuildLayout('keep');
   });
   $('#gsm').innerHTML = GSM_OPTIONS.map((g) => `<option value="${g}">${g} g/m²</option>`).join('');
   $('#gsm').addEventListener('change', (e) => {
@@ -2358,6 +2504,9 @@ function renderPapers() {
   }
 }
 
+// 芯紙的顏色；刷邊上色時整個切面都染到，芯紙也一樣
+function syncCore() { mats.core.set(state.edgeOn ? state.edgeColor : (CORES[dims().core] || CORES.kraft)[1]); }
+
 function bindPaper() {
   $('#paper-color').value = paper().color;
   $('#paper-color').addEventListener('input', (e) => { state.paperColor = e.target.value; scheduleTextures(120); });
@@ -2365,10 +2514,10 @@ function bindPaper() {
   $('#lam').innerHTML = LAMINATIONS.map((l) => `<option value="${l.id}">${l.name}</option>`).join('');
   $('#lam').value = state.lam;
   $('#lam').addEventListener('change', (e) => { state.lam = e.target.value; scheduleTextures(); });
-  $('#edge-on').addEventListener('change', (e) => { state.edgeOn = e.target.checked; mats.edge.color.set(state.edgeOn ? state.edgeColor : state.paperColor || paper().color); });
+  $('#edge-on').addEventListener('change', (e) => { state.edgeOn = e.target.checked; mats.edge.color.set(state.edgeOn ? state.edgeColor : state.paperColor || paper().color); syncCore(); });
   $('#edge-color').addEventListener('input', (e) => {
     state.edgeColor = e.target.value;
-    if (state.edgeOn) mats.edge.color.set(state.edgeColor);
+    if (state.edgeOn) { mats.edge.color.set(state.edgeColor); syncCore(); }
   });
 }
 
@@ -2677,7 +2826,7 @@ function bindLayers() {
 /* ---------- 5 場景 ---------- */
 
 // 場景偏好（光線、桌面顏色與材質、陰影柔和度）存在瀏覽器，下次打開沿用
-const SCENE_KEYS = ['light', 'az', 'bg', 'soft', 'fill', 'rim', 'tint', 'tableTex', 'quality', 'focal', 'ao', 'env', 'gobo', 'goboSize', 'goboSoft', 'goboStrength', 'goboRot', 'wall', 'mount', 'hangGap', 'frameTone'];
+const SCENE_KEYS = ['light', 'az', 'bg', 'soft', 'fill', 'rim', 'tint', 'tableTex', 'quality', 'focal', 'ao', 'env', 'gobo', 'goboSize', 'goboSoft', 'goboStrength', 'goboRot', 'wall', 'backWall', 'wallGap', 'wallColor', 'mount', 'hangGap', 'frameTone'];
 // 預設值更新時換一個鍵，讓舊的瀏覽器紀錄不會蓋掉新預設
 const PREFS_KEY = 'proofroom-scene-v3';
 function loadScenePrefs() {
@@ -2711,16 +2860,24 @@ function bindScene() {
   $('#az').value = state.az;
   $('#az').addEventListener('input', (e) => { state.az = +e.target.value; updateLight(); });
   // 場景：桌面／牆面。切換後重新組裝（掛法道具）並回到正面（俯視）取景
-  $('#wall').value = state.wall ? 'wall' : 'table';
+  $('#wall').value = onWall() ? 'wall' : 'table';
   $('#wall').addEventListener('change', (e) => { state.wall = e.target.value === 'wall'; applyWallMode(); setRoll(0); syncCompList(); rebuildGeometry('top', true); });
   const mt = $('#mount');
   mt.innerHTML = Object.entries(MOUNTS).map(([k, m]) => `<option value="${k}">${m.name}</option>`).join('');
   mt.value = state.mount;
-  mt.addEventListener('change', () => { state.mount = mt.value; applyWallMode(); syncCompList(); rebuildGeometry(keepView(), true); });
+  mt.addEventListener('change', () => { state.mount = mt.value; applyWallMode(); syncCompList(); rebuildGeometry(false, true); fitKeep(); });
   const ft = $('#frame-tone');
   ft.innerHTML = Object.entries(FRAME_TONES).map(([k, [n]]) => `<option value="${k}">${n}</option>`).join('');
   ft.value = state.frameTone;
   ft.addEventListener('change', () => { state.frameTone = ft.value; rebuildGeometry(false); });
+  // 盒子背後的牆面
+  $('#backwall').value = state.backWall ? 'on' : 'off';
+  $('#backwall').addEventListener('change', (e) => { state.backWall = e.target.value === 'on'; applyWallMode(); updateBackWall(); updateLight(); invalidate(); });
+  $('#wall-gap').value = state.wallGap;
+  $('#wall-gap').addEventListener('input', (e) => { state.wallGap = +e.target.value; updateBackWall(); invalidate(); });
+  $('#wall-color').value = state.wallColor || state.bg;
+  $('#wall-color').addEventListener('input', (e) => { state.wallColor = e.target.value; updateBackWall(); invalidate(); });
+  $('#wall-color-reset').addEventListener('click', () => { state.wallColor = null; updateBackWall(); saveScenePrefs(); invalidate(); });
   $('#hang-gap').value = state.hangGap;
   $('#hang-gap').addEventListener('input', (e) => { state.hangGap = +e.target.value; rebuildGeometry(false, true); });
   applyWallMode();
@@ -2753,9 +2910,14 @@ function bindScene() {
   camera.fov = fovFor(state.focal); camera.updateProjectionMatrix();
   fs.addEventListener('change', () => {
     state.focal = +fs.value;
+    // 角度不變，前後移動鏡頭讓商品在畫面裡維持一樣大
+    endTween();
+    const was = Math.tan((camera.fov * DEG) / 2);
     camera.fov = fovFor(state.focal);
-    camera.updateProjectionMatrix();
-    setView('three', true);
+    const v = camera.position.clone().sub(controls.target).multiplyScalar(was / Math.tan((camera.fov * DEG) / 2));
+    camera.position.copy(controls.target).add(v);
+    setRange(v.length(), bounds.getSize(new THREE.Vector3()).length() / 2);
+    controls.update();
     saveScenePrefs();
   });
   const ev = $('#env');
@@ -2791,12 +2953,7 @@ function bindScene() {
   $('#bkfan').value = state.bkFan;
   $('#bkfan').addEventListener('input', (e) => { state.bkFan = +e.target.value; rebuildGeometry(false); });
   $('#sweep').addEventListener('change', (e) => { state.sweep = e.target.checked; sweepT0 = performance.now(); if (!state.sweep) updateLight(); });
-  $('#roll').addEventListener('input', (e) => {
-    controls.dispatchEvent({ type: 'start' }); // 動畫中：和拖曳一樣，暫停並以調整後的鏡頭為準
-    const a = +e.target.value;
-    setRoll((Math.abs(a) <= 2 ? 0 : a) * DEG); // 靠近 0 時吸附回水平
-  });
-  $('#roll-reset').addEventListener('click', () => setRoll(0));
+  $('#level').addEventListener('click', () => setRoll(0));
   for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => {
     setRoll(0); // 視角按鈕同時把畫面轉正
     // 動畫進行中：換視角後以新的角度重新取景
@@ -2821,6 +2978,7 @@ function setTab(v) {
     // 進出輸出畫面：沿用前面步驟擺好的視角，直接成為取景
     applyBackdrop();
     resize();
+    if (v !== 'photo' && stillPulled()) fitKeep(); // 輸出時退後的鏡頭回到原本的遠近
   }
   // 從上方切回 3D 預覽或展開圖時，側欄回到離開商品照前的步驟
   if (v !== 'photo' && curStep === 'photo-sec') showStep(lastStep);
@@ -2835,14 +2993,17 @@ const activeComp = () => (COMP_STEPS.includes(curStep) ? state.photo.comp : 'sin
 function syncStepComp() {
   if (activeComp() !== builtComp) {
     rebuildGeometry(false, true);
-    setView(state.lastView || 'top', true);
+    fitKeep();
   } else if (state.view === 'photo' && productObj) {
     // 擺好的東西比輸出框寬或高時，沿著目前的視線退到剛好放得下
     const pts = [];
     collectCorners(productObj, pts);
     // 單品在前一步就已經拉近到明顯超出畫面：是刻意取的特寫，視角不動（唱片滑出時本來就會略超出，不算）
     if (builtComp === 'single' && !tween && frameOverflow(pts, 1, true) > 1.5) return;
-    if (!pullBackToFit(pts, 0.92)) setView(state.lastView || 'top', true);
+    endTween();
+    const from = stillPulled() ? autoPull : { pos: camera.position.clone(), target: controls.target.clone() };
+    if (!pullBackToFit(pts, 0.92)) fitCamera(bounds, 0.9);
+    autoPull = { pos: from.pos, target: from.target, at: camera.position.clone(), atT: controls.target.clone() }; // 離開輸出時回到原本的遠近
   }
 }
 
@@ -2856,6 +3017,7 @@ function photoSize() {
 function applyBackdrop() {
   const b = backdrop();
   table.visible = b === 'table';
+  updateBackWall();
   catcher.visible = b !== 'table';
   $('#stage').classList.toggle('checker', b === 'transparent');
   // 純白背景直接當清除色（不經過色調映射）才會是 #ffffff；陰影疊在上面才看得出來（見 renderFrame）
@@ -2877,17 +3039,18 @@ function renderPhotoComps() {
   const list = compositionsFor(product(), dims());
   if (!list.some(([k]) => k === state.photo.comp)) state.photo.comp = 'single';
   sel.innerHTML = list.map(([k, n]) => `<option value="${k}" ${k === state.photo.comp ? 'selected' : ''}>${n}</option>`).join('');
+  const up = product().upright?.(dims());
   const notes = {
     spread: '已自動切換為「不附托盤、歌本可翻開、靠近書背」，外盒與歌本攤平。要展示的跨頁在「品項與尺寸」的「攤開頁面」選，各跨頁圖稿在「圖稿」上傳。',
     openClosed: '左上為闔上、右下為完全打開。',
-    fan: '多件相同的品項，適合展示整套或限定版。',
-    stagger: '多件斜向錯開排成一列，預設正反交錯，一次看到兩面。',
+    fan: up ? '多件盒子圍成弧形、朝向中央；太近時會自動往外移，不會重疊。' : '多件相同的品項，適合展示整套或限定版。',
+    stagger: up ? '多件盒子一前一後斜向排開；太近時會自動往外移，不會重疊。' : '多件斜向錯開排成一列，預設正反交錯，一次看到兩面。',
     stack: '一疊卡片加一張展示卡，常用於名片。疊在下面的都是正面朝上、闔上的狀態。',
     tile: '同一件斜排成滿版，四周延伸到畫面外；滾輪拉近拉遠可以改變畫面中的件數。桌面換成品牌色，效果最明顯。',
     float: '各件懸浮在桌面上方；離桌高度從每件最低點算起，影子落在桌面上。',
     podium: '台座的顏色預設跟著「光線與場景」的桌面顏色，稍微亮一點。',
   };
-  $('#ph-note').textContent = [notes[state.photo.comp], state.wall && '牆面只列出適合掛著的構圖，其他擺法請切回「桌面」。'].filter(Boolean).join('');
+  $('#ph-note').textContent = [notes[state.photo.comp], onWall() && '牆面只列出適合掛著的構圖，其他擺法請切回「桌面」。'].filter(Boolean).join('');
   renderCompOpts();
   renderVideoAnims();
 }
@@ -2908,7 +3071,7 @@ function compValueText(q, v) {
 }
 function renderCompOpts() {
   const box = $('#ph-comp-opts');
-  const comp = state.photo.comp, defs = COMP_PARAMS[comp];
+  const comp = state.photo.comp, defs = COMP_PARAMS[compKey(comp)];
   box.innerHTML = '';
   box.hidden = !defs;
   if (!defs) return;
@@ -2917,7 +3080,7 @@ function renderCompOpts() {
   for (const q of defs) {
     if (q.when && !q.when(cp)) continue;
     const id = `cp-${q.k}`, row = el('div', { class: 'row' });
-    const label = el('label', { for: id }, state.wall ? q.name.replace('前後', '上下') : q.name);
+    const label = el('label', { for: id }, onWall() ? q.name.replace('前後', '上下') : q.name);
     let ctl;
     if (q.choices) {
       // 選項可能決定其他欄位是否顯示（when），改了就重畫面板
@@ -2936,7 +3099,7 @@ function renderCompOpts() {
     row.append(label, ctl);
     box.append(row);
   }
-  const reset = el('button', { class: 'linkbtn', type: 'button', onclick: () => { state.photo.cp[comp] = {}; renderCompOpts(); queueCompRebuild(); } }, '恢復預設擺法');
+  const reset = el('button', { class: 'linkbtn', type: 'button', onclick: () => { state.photo.cp[compKey(comp)] = {}; renderCompOpts(); queueCompRebuild(); } }, '恢復預設擺法');
   box.append(reset);
   // 排好之後單件的寬高才確定，距離的 mm 數重新顯示一次
   requestAnimationFrame(() => readouts.forEach((f) => f()));
@@ -2984,14 +3147,14 @@ function updateRail() {
   syncRanges();
   const d = dims(), P = product();
   $('#sum-product').textContent = P.name + (d.w && d.h ? `・${fmt(d.w)}×${d.d ? fmt(d.d) + '×' : ''}${fmt(d.h)}` : '');
-  $('#sum-paper').textContent = `${paper().name}・${state.gsm} g`;
+  $('#sum-paper').textContent = `${paper().name}・${P.thick?.(d) ? `${d.flute} 楞浪板` : `${state.gsm} g`}`;
   const ups = ['out', 'in', 'disc'].filter((k) => state.art[k]).length + Object.keys(state.art).filter((k) => k.includes(':') && state.art[k]).length + state.art.spreads.filter(Boolean).length;
   $('#sum-art').textContent = ups ? `已上傳 ${ups} 個檔案` : '使用範例圖稿';
   const on = state.layers.filter((L) => L.visible);
   $('#sum-finish').textContent = on.length ? on.map((L) => (FINISHES[L.type]?.name || L.type).split(/[ （/]/)[0]).join('・') : '無';
   const comp = $('#ph-comp').selectedOptions[0];
   $('#sum-photo').textContent = `${PHOTO_SIZES[state.photo.size].name.split('（')[0]}・${state.photo.format.toUpperCase()}`;
-  $('#sum-comp').textContent = `${state.wall ? `牆面・${MOUNTS[state.mount].name.split('＋')[0]}` : '桌面'}${comp ? `・${comp.textContent.split('（')[0]}` : ''}`;
+  $('#sum-comp').textContent = `${onWall() ? `牆面・${MOUNTS[state.mount].name.split('＋')[0]}` : hasBackWall() ? '桌面＋背牆' : '桌面'}${comp ? `・${comp.textContent.split('（')[0]}` : ''}`;
   $('#sum-scene').textContent = `${LIGHTS[state.light].name.split('：')[0].split('（')[0]}・${TABLES[state.tableTex].name}${state.gobo !== 'none' ? `・${GOBOS[state.gobo].name}` : ''}`;
 }
 
@@ -3037,7 +3200,7 @@ function bindPhoto() {
       rebuildLayout(false);
     } else rebuildGeometry(false, true);
     renderPhotoComps();
-    setView(state.lastView || 'top', true);
+    fitKeep(); // 視角不重設
   };
   $('#ph-comp').addEventListener('change', (e) => { droppedComp = null; changeComp(e.target.value); });
   $('#ph-bg').value = state.photo.bg;
@@ -3167,6 +3330,7 @@ controls.addEventListener('change', () => invalidate());
 // fast：轉動鏡頭時略過縫隙陰影。仍走同一條後製流程（只關掉 AO），
 // 若改成直接算圖，每個材質都要再編譯一份著色器，第一次轉動反而會卡
 function renderFrame(direct = false, fast = false) {
+  contact.show(camera.position.y > 0);
   // 純白／透明背景直接算圖：經過後製（AO + 色調映射）會把白底壓成灰白
   if (direct || state.ao <= 0 || backdrop() !== 'table') { renderer.render(scene, camera); return; }
   composer.ao.enabled = !fast;
@@ -3189,7 +3353,7 @@ function exportImage({ width: targetW, height: targetH, format, transparent, nam
   // 只算取景框內：用 view offset 從目前的畫面裁出框的範圍
   const fr = frameRect;
   if (fr) { camera.setViewOffset(fr.W, fr.H, fr.x, fr.y, fr.w, fr.h); camera.updateProjectionMatrix(); }
-  if (transparent) { scene.background = null; scene.fog = null; table.visible = false; renderer.setClearAlpha(0); }
+  if (transparent) { scene.background = null; scene.fog = null; table.visible = backWall.visible = false; renderer.setClearAlpha(0); }
   // 超取樣：以最多 2 倍的尺寸算圖再縮小，細字、燙金邊緣與紙紋更銳利、不鋸齒。
   // 總像素有上限（後製緩衝區很吃顯示記憶體），大尺寸輸出時倍率會自動降低
   const maxPx = matchMedia('(pointer: coarse)').matches ? 6e6 : 14e6;
@@ -3443,7 +3607,7 @@ function frameOverflow(pts, margin, wholeStage = false) {
 
 // 維持目前的視角與中心，只沿著視線往後退到所有點都在框內；退不回來（中心偏太多）時回傳 false
 function pullBackToFit(pts, margin) {
-  if (tween) { camera.position.copy(tween.to); controls.target.copy(tween.toT); tween = null; }
+  endTween();
   let f = frameOverflow(pts, margin);
   if (f <= 1) return true;
   const target = controls.target.clone();
@@ -3457,13 +3621,7 @@ function pullBackToFit(pts, margin) {
   }
   if (f > 1.02) return false;
   const r = anim.bounds ? anim.bounds.getSize(new THREE.Vector3()).length() / 2 : d / 4;
-  controls.minDistance = r * 0.3;
-  controls.maxDistance = Math.max(r * 12, d * 1.5);
-  camera.near = d / 60;
-  camera.far = d * 20;
-  camera.updateProjectionMatrix();
-  tableFog = new THREE.Fog(state.bg, d * 2.2, d * 7);
-  scene.fog = backdrop() === 'table' ? tableFog : null;
+  setRange(d, r);
   controls.update();
   return true;
 }
@@ -3472,7 +3630,7 @@ function pullBackToFit(pts, margin) {
 // margin：佔取景框的比例
 function fitCamera(box, margin = 0.88) {
   // 還在進行的視角切換直接跳到終點（以新視角取景），否則它之後會把鏡頭拉回去
-  if (tween) { camera.position.copy(tween.to); controls.target.copy(tween.toT); tween = null; }
+  endTween();
   const dir = camera.position.clone().sub(controls.target).normalize();
   const fr = state.view === 'photo' && frameRect;
   const tanV = Math.tan((camera.fov * DEG) / 2) * (fr ? fr.h / fr.H : 1) * margin;
@@ -3505,15 +3663,9 @@ function fitCamera(box, margin = 0.88) {
   }
   // 縮放範圍也要跟著放寬，否則 OrbitControls 會把距離夾回原本的上限
   const r = box.getSize(new THREE.Vector3()).length() / 2;
-  controls.minDistance = r * 0.3;
-  controls.maxDistance = Math.max(r * 12, d * 1.5);
   camera.position.copy(target).addScaledVector(dir, d);
   controls.target.copy(target);
-  camera.near = d / 60;
-  camera.far = d * 20;
-  camera.updateProjectionMatrix();
-  tableFog = new THREE.Fog(state.bg, d * 2.2, d * 7);
-  scene.fog = backdrop() === 'table' ? tableFog : null;
+  setRange(d, r);
   controls.update();
 }
 
@@ -3649,7 +3801,7 @@ function compBlocks(comp, c) {
     if (c.lift) b.takeout = '從托盤取出光碟需要外盒完全攤平';
   }
   if (comp === 'reveal' || comp === 'revealPair') b.show = b.takeout = '這個構圖已固定唱片／光碟抽出的位置';
-  if (state.wall) {
+  if (onWall()) {
     b.turn = '掛在牆上轉一整圈會穿過牆面';
     if (!isHung()) b.flip ||= '貼在牆上或裱框時不能翻面';
   }
@@ -3681,7 +3833,7 @@ function updateVideoNote() {
   const byReason = new Map();
   for (const [k, a] of off) byReason.set(blocks[k], [...(byReason.get(blocks[k]) || []), a.name.split('（')[0]]);
   const tips = [...byReason].map(([why, names]) => `${names.join('、')}：${why}，此構圖不提供。`);
-  if (state.photo.comp === 'fan') tips.push('多件堆疊時只有最上面一件會動。');
+  if (state.photo.comp === 'fan' || state.photo.comp === 'stagger') tips.push(product().upright?.(dims()) ? '多件排列時只有最後一件會動。' : '多件堆疊時只有最上面一件會動。');
   $('#vd-note').textContent = [...tips, VIDEO_NOTE].join('\n');
 }
 
