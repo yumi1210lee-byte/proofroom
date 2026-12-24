@@ -40,15 +40,17 @@ const hangParts = (L, H) => {
   const tab = Math.round(clamp(L * 0.32, 20, 38));
   return { tab, strip: Math.min(clamp(L * 0.12, 7, 14), H * 0.4), slot: Math.min(30, L * 0.38), sc: Math.min(1, tab / 32), rad: Math.min(5, L * 0.08) };
 };
-// 手提盒：正背兩片往中央斜靠成屋頂，屋脊以上是直立的提把。提把兩側各有一個耳鉤，穿過側面耳片的長孔後卡在耳片外側；
-// 正面提把孔裁出的舌片往後折，穿過背面的提把孔壓在背面斜面上，把兩片扣在一起
+// 手提盒：正背兩片往中央斜靠成屋頂，屋脊以上是直立的提把。提把兩端各有一個耳鉤，耳鉤與中央提把之間是 V 形缺口；
+// 側面耳片往內斜靠，長孔套過耳鉤，長孔上方的紙橋落在 V 口的最低點。正面提把孔裁出的舌片往後折，穿過背面的提把孔壓在背面斜面上，把兩片扣在一起
 const gableParts = (L, W) => {
   const roof = W * 0.56, h = Math.sqrt(roof * roof - (W * W) / 4), hh = clamp(W * 0.5, 14, 60); // 斜面長度、屋脊高度、提把高度
-  const tan = Math.min(0.25, (L * 0.1) / (h + hh)), cos = 1 / Math.hypot(1, tan);
+  const vb = hh * 0.56, zv = h + vb, xv = Math.min(L * 0.17, zv * 0.52), tan = xv / zv, cos = 1 / Math.hypot(1, tan); // V 口最低點：離側面 xv、離屋脊 vb；耳片的斜度由它決定
   const ridge = h * tan + 1.6; // 屋脊兩端往內縮，留在耳片內側；往上再張開成耳鉤
+  const reach = Math.hypot(xv, zv), v1 = Math.max(2, Math.min(hh * 0.28, ridge * 0.7 + 1)); // reach：耳片折線到 V 口的距離；v1：耳鉤下緣的高度
+  const low = Math.min(...Array.from({ length: 9 }, (_, i) => Math.hypot(ridge + ((0.5 - ridge) * i) / 8, h + 1 + ((v1 - 1) * i) / 8))); // 耳鉤下緣離折線最近的地方
   return {
-    roof, hh, ridge, lean: Math.atan(tan), ear: (h + hh * 1.09) / cos, hw: Math.min(L * 0.15, 42), hole: hh * 0.42,
-    slit: [(h * 0.75) / cos, (h + hh * 0.92) / cos + 1.5], sw: clamp(W * 0.055, 3.2, 6),
+    roof, h, hh, ridge, lean: Math.atan(tan), tan, xv, vb, v1, reach, ear: (h + hh * 0.95) / cos, hw: Math.min(L * 0.15, 42), hole: hh * 0.42,
+    slit: [low - 1.2, reach + 0.7], sw: clamp(W * 0.055, 3.2, 6),
   };
 };
 // 瓦楞紙板。t：厚度（mm）；period：楞紋貼圖一個重複單位的長度（mm）；walls：由外到內每一層楞的 [所佔厚度比例, 一個單位裡的波數]
@@ -184,11 +186,14 @@ function cartonLayout(d, top, bottom) {
     piece('dustT1', 'fill', '防塵翼', xS, yBody - D, W, D, dust(xS, yBody - D, true, lidBack)),
     piece('dustT2', 'fill', '防塵翼', xS2, yBody - D, W, D, dust(xS2, yBody - D, true, !lidBack)),
   ];
-  // 提把的外形（左半）：屋脊 → 耳鉤 → V 形缺口 → 中央提把
+  // 提把的外形（左半）：屋脊 → 耳鉤 → V 形缺口 → 中央提把。
+  // 耳鉤上緣是以耳片折線為圓心的圓弧，耳片轉進來時長孔才套得過去；V 口內側比耳片再斜一點，讓耳片靠得進來
   const lobe = () => {
-    const { hh, ridge } = A, v1 = Math.max(2, Math.min(hh * 0.28, ridge * 0.7 + 1)), rx = L * 0.1, vb = hh * 0.55;
-    const curve = Array.from({ length: 13 }, (_, i) => { const a = (Math.PI / 2) * (i / 12); return [0.5 + rx * (1 - Math.cos(a)), vb + hh * 0.37 * Math.sin(a)]; });
-    return [[ridge, 0], [ridge, 1], [0.5, v1], ...curve, [L * 0.15, hh * 0.88], [L * 0.18, hh * 0.74], [L * 0.25, hh]];
+    const { h, hh, ridge, v1, xv, vb, tan, reach } = A, rr = reach - 0.4, rc = Math.min(6, hh * 0.14, xv * 0.25), y0 = Math.sqrt(rr * rr - 0.25) - h; // rc：耳鉤外上角的圓角
+    const a1 = Math.asin((0.5 + rc * 2.1) / rr), a2 = Math.asin((xv - 0.8) / rr);
+    const arc = Array.from({ length: 13 }, (_, i) => { const a = a1 + ((a2 - a1) * i) / 12; return [rr * Math.sin(a), rr * Math.cos(a) - h]; });
+    const xt = Math.min(xv + 1.4 + (hh - vb) * (tan + 0.16), L * 0.42), pts = [[ridge, 0], [ridge, 1], [0.5, v1], [0.5, y0], ...arc, [xv - 0.3, vb], [xv + 1.4, vb], [xt, hh], [L * 0.5, hh]];
+    return rounded(pts, pts.map((_, i) => (i === 2 ? 1 : i === 3 ? rc : i === pts.length - 2 ? 3 : 0))).slice(0, -1);
   };
   const roofs = (id, name, x) => {
     const yR = yBody - A.roof, c = L / 2, half = lobe(), rad = Math.min(5, A.hole * 0.5);
