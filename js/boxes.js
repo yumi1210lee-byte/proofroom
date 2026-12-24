@@ -40,18 +40,21 @@ const hangParts = (L, H) => {
   const tab = Math.round(clamp(L * 0.32, 20, 38));
   return { tab, strip: Math.min(clamp(L * 0.12, 7, 14), H * 0.4), slot: Math.min(30, L * 0.38), sc: Math.min(1, tab / 32), rad: Math.min(5, L * 0.08) };
 };
-// 手提盒：正背兩片往中央斜靠成屋頂，屋脊以上是直立的提把。提把兩端各有一個耳鉤，耳鉤與中央提把之間是 V 形缺口；
-// 側面耳片往內斜靠，長孔套過耳鉤，長孔上方的紙橋落在 V 口的最低點。正面提把孔裁出的舌片往後折，穿過背面的提把孔壓在背面斜面上，把兩片扣在一起
+// 手提盒：正背兩片各是側寬的一半，往中央蓋平後，提把在正中央直立。斜面到提把的兩側是同一條直線，頂端收成圓弧的耳鉤，
+// 耳鉤與中央提把之間是 V 形缺口；側面耳片是三角形，往內斜靠時長孔套過耳鉤，長孔上方的紙橋落在 V 口的最低點。
+// 正面提把孔裁出的舌片往後折，穿過背面的提把孔，把兩片扣在一起
+const GABLE_IN = 1; // 斜面與提把的兩側往內讓的距離，留給側面耳片的折角
 const gableParts = (L, W) => {
-  const roof = W * 0.56, h = Math.sqrt(roof * roof - (W * W) / 4), hh = clamp(W * 0.5, 14, 60); // 斜面長度、屋脊高度、提把高度
-  const vb = hh * 0.56, zv = h + vb, xv = Math.min(L * 0.17, zv * 0.52), tan = xv / zv, cos = 1 / Math.hypot(1, tan); // V 口最低點：離側面 xv、離屋脊 vb；耳片的斜度由它決定
-  const ridge = h * tan + 1.6; // 屋脊兩端往內縮，留在耳片內側；往上再張開成耳鉤
-  const reach = Math.hypot(xv, zv), v1 = Math.max(2, Math.min(hh * 0.28, ridge * 0.7 + 1)); // reach：耳片折線到 V 口的距離；v1：耳鉤下緣的高度
-  const low = Math.min(...Array.from({ length: 9 }, (_, i) => Math.hypot(ridge + ((0.5 - ridge) * i) / 8, h + 1 + ((v1 - 1) * i) / 8))); // 耳鉤下緣離折線最近的地方
-  return {
-    roof, h, hh, ridge, lean: Math.atan(tan), tan, xv, vb, v1, reach, ear: (h + hh * 0.95) / cos, hw: Math.min(L * 0.15, 42), hole: hh * 0.42,
-    slit: [low - 1.2, reach + 0.7], sw: clamp(W * 0.055, 3.2, 6),
-  };
+  const roof = W * 0.5, h = 0.8, hh = clamp(W * 0.5, 14, 60); // 蓋片長度、蓋平後提把底的高度、提把高度
+  const vb = hh * 0.62, xv = Math.min(hh * 0.365, L * 0.16), tan = xv / (h + vb), reach = Math.hypot(xv, h + vb); // V 口最低點：離側面 xv、離提把底 vb；耳片的斜度由它決定
+  // 耳鉤：頂端是半圓，外側直線一路到底
+  const rad = (xv - 0.6 - GABLE_IN) / 2, cz = vb + hh * 0.04;
+  const hook = Array.from({ length: 17 }, (_, i) => { const a = Math.PI * (1 - i / 16); return [GABLE_IN + rad + rad * Math.cos(a), cz + rad * Math.sin(a)]; });
+  const slit = [1.2, reach + 0.7];
+  // 耳鉤頂端比長孔高：扣上、鬆開耳片時要先把提把壓低 dip
+  const dip = Math.max(0, ...hook.map(([x, v]) => v + h - Math.sqrt(slit[1] ** 2 - x * x))) + 0.4;
+  const hw = Math.min(L * 0.153, 42), hole = Math.min(hh * 0.41, 24, hw * 1.2);
+  return { roof, h, hh, vb, xv, tan, lean: Math.atan(tan), reach, hook, slit, dip, ear: hh * 1.13, hw, hole, hy: hh * 0.29, sw: clamp(W * 0.04, 3, 5) };
 };
 // 瓦楞紙板。t：厚度（mm）；period：楞紋貼圖一個重複單位的長度（mm）；walls：由外到內每一層楞的 [所佔厚度比例, 一個單位裡的波數]
 export const FLUTE = {
@@ -71,19 +74,19 @@ const boardOptions = (list) => [
   { key: 'core', label: '芯紙', paper: true, geometryOnly: true, choices: Object.entries(CORES).map(([k, [n]]) => [k, n]), when: (d) => !!FLUTE[d.flute] },
 ];
 // 把每個轉角換成圓角；r 可以是單一半徑或逐點的陣列
-const rounded = (pts, r) => pts.flatMap((b, i) => {
+const rounded = (pts, r, n0 = 8) => pts.flatMap((b, i) => {
   const a = pts[(i + pts.length - 1) % pts.length], c = pts[(i + 1) % pts.length], q = Array.isArray(r) ? r[i] : r;
   const la = Math.hypot(a[0] - b[0], a[1] - b[1]), lc = Math.hypot(c[0] - b[0], c[1] - b[1]);
   const k = Math.min(q || 0, la * 0.48, lc * 0.48);
   if (k < 0.05) return [b];
   const p = [b[0] + ((a[0] - b[0]) * k) / la, b[1] + ((a[1] - b[1]) * k) / la], n = [b[0] + ((c[0] - b[0]) * k) / lc, b[1] + ((c[1] - b[1]) * k) / lc];
-  return Array.from({ length: 9 }, (_, j) => { const u = j / 8, v = 1 - u; return [v * v * p[0] + 2 * u * v * b[0] + u * u * n[0], v * v * p[1] + 2 * u * v * b[1] + u * u * n[1]]; });
+  return Array.from({ length: n0 + 1 }, (_, j) => { const u = j / n0, v = 1 - u; return [v * v * p[0] + 2 * u * v * b[0] + u * u * n[0], v * v * p[1] + 2 * u * v * b[1] + u * u * n[1]]; });
 });
 // 兩端半圓的長孔，中心 (cx, cy)
-const pill = (cx, cy, w, h) => {
+const pill = (cx, cy, w, h, n = 8) => {
   const q = h / 2, a = w / 2 - q, pts = [];
-  for (let i = 0; i <= 8; i++) { const v = -Math.PI / 2 + (Math.PI * i) / 8; pts.push([cx + a + q * Math.cos(v), cy + q * Math.sin(v)]); }
-  for (let i = 0; i <= 8; i++) { const v = Math.PI / 2 + (Math.PI * i) / 8; pts.push([cx - a + q * Math.cos(v), cy + q * Math.sin(v)]); }
+  for (let i = 0; i <= n; i++) { const v = -Math.PI / 2 + (Math.PI * i) / n; pts.push([cx + a + q * Math.cos(v), cy + q * Math.sin(v)]); }
+  for (let i = 0; i <= n; i++) { const v = Math.PI / 2 + (Math.PI * i) / n; pts.push([cx - a + q * Math.cos(v), cy + q * Math.sin(v)]); }
   return pts;
 };
 // 蝴蝶孔（吊掛用）：長孔中央有一個往上凸的圓弧；dir = -1 時凸向 y 較小的一側
@@ -186,34 +189,25 @@ function cartonLayout(d, top, bottom) {
     piece('dustT1', 'fill', '防塵翼', xS, yBody - D, W, D, dust(xS, yBody - D, true, lidBack)),
     piece('dustT2', 'fill', '防塵翼', xS2, yBody - D, W, D, dust(xS2, yBody - D, true, !lidBack)),
   ];
-  // 提把的外形（左半）：屋脊 → 耳鉤 → V 形缺口 → 中央提把。
-  // 耳鉤上緣是以耳片折線為圓心的圓弧，耳片轉進來時長孔才套得過去；V 口內側比耳片再斜一點，讓耳片靠得進來
+  // 提把的外形（左半）：直線 → 耳鉤 → V 形缺口 → 中央提把。V 口內側比耳片再斜一點，讓耳片靠得進來
   const lobe = () => {
-    const { h, hh, ridge, v1, xv, vb, tan, reach } = A, rr = reach - 0.4, rc = Math.min(6, hh * 0.14, xv * 0.25), y0 = Math.sqrt(rr * rr - 0.25) - h; // rc：耳鉤外上角的圓角
-    const a1 = Math.asin((0.5 + rc * 2.1) / rr), a2 = Math.asin((xv - 0.8) / rr);
-    const arc = Array.from({ length: 13 }, (_, i) => { const a = a1 + ((a2 - a1) * i) / 12; return [rr * Math.sin(a), rr * Math.cos(a) - h]; });
-    const xt = Math.min(xv + 1.4 + (hh - vb) * (tan + 0.16), L * 0.42), pts = [[ridge, 0], [ridge, 1], [0.5, v1], [0.5, y0], ...arc, [xv - 0.3, vb], [xv + 1.4, vb], [xt, hh], [L * 0.5, hh]];
-    return rounded(pts, pts.map((_, i) => (i === 2 ? 1 : i === 3 ? rc : i === pts.length - 2 ? 3 : 0))).slice(0, -1);
+    const { hh, xv, vb, tan, hook } = A, pts = [[GABLE_IN, 0], ...hook, [xv - 0.4, vb], [xv + 1, vb], [xv + 1 + (hh - vb) * (tan + 0.05), hh], [L * 0.5, hh]];
+    return rounded(pts, pts.map((_, i) => (i === pts.length - 2 ? 2.5 : 0))).slice(0, -1);
   };
   const roofs = (id, name, x) => {
-    const yR = yBody - A.roof, c = L / 2, half = lobe(), rad = Math.min(5, A.hole * 0.5);
-    const hole = rounded([[c + A.hw, 0], [c + A.hw, A.hole], [c - A.hw, A.hole], [c - A.hw, 0]], [0, rad, rad, 0]);
-    const hand = [...half, ...half.map(([q, v]) => [L - q, v]).reverse(), ...hole].map(([q, v]) => [x + q, yR - v]);
-    const out = [
-      piece(`roof${id}`, 'fill', `${name}斜面`, x, yR, L, A.roof, [[0, 0], [1.6, 1], [A.ridge, A.roof], [c - A.hw, A.roof], [c + A.hw, A.roof], [L - A.ridge, A.roof], [L - 1.6, 1], [L, 0]].map(([q, v]) => [x + q, yBody - v])),
-      piece(`hand${id}`, 'fill', `${name}提把`, x, yR - A.hh, L, A.hh, hand),
-    ];
-    if (id === 'F') {
-      const tw = A.hw - 0.6;
-      out.push(piece('tongue', 'fill', '舌片', x + c - A.hw, yR - A.hole, 2 * A.hw, A.hole, rounded([[c + tw, 0], [c + tw, A.hole - 0.6], [c - tw, A.hole - 0.6], [c - tw, 0]], [0, rad, rad, 0]).map(([q, v]) => [x + q, yR - v])));
-    }
+    const yR = yBody - A.roof, c = x + L / 2, half = lobe(), yh = yR - A.hy - A.hole / 2, m = GABLE_IN;
+    const hand = piece(`hand${id}`, 'fill', `${name}提把`, x, yR - A.hh, L, A.hh, [...half, ...half.map(([q, v]) => [L - q, v]).reverse()].map(([q, v]) => [x + q, yR - v]));
+    const out = [piece(`roof${id}`, 'fill', `${name}蓋片`, x, yR, L, A.roof, [[m, 0], [m, A.roof], [L - m, A.roof], [L - m, 0]].map(([q, v]) => [x + q, yBody - v])), hand];
+    // 正面的提把孔不裁掉，上緣留一段折線成為舌片；背面的孔上緣多 0.8 mm，舌片才穿得過去
+    if (id === 'F') out.push(piece('tongue', 'fill', '舌片', c - A.hw, yh - A.hole / 2, 2 * A.hw, A.hole, pill(c, yh, 2 * A.hw, A.hole, 20)));
+    else hand.slots = [pill(c, yh - 0.4, 2 * A.hw, A.hole + 0.8, 20)];
     return out;
   };
-  // 耳片：上窄下寬的圓頂，中央的長孔套住提把的耳鉤
+  // 耳片：圓頂的三角形，中央的長孔從折線開到 V 口的高度
   const ear = (id, x) => {
-    const c = x + W / 2, [s0, s1] = A.slit, half = Array.from({ length: 25 }, (_, i) => { const v = Math.sin((Math.PI / 2) * (i / 24)); return [(W / 2 - 0.5) * Math.pow(Math.max(0, 1 - Math.pow(v, 2.6)), 1 / 2.2), A.ear * v]; });
-    return { ...piece(id, 'side', '耳片', x, yBody - A.ear, W, A.ear, [...half.map(([q, v]) => [c - q, yBody - v]), ...half.slice(0, -1).reverse().map(([q, v]) => [c + q, yBody - v])]),
-      slots: [pill(0, 0, s1 - s0, A.sw).map(([a, b]) => [c + b, yBody - (s0 + s1) / 2 + a])] };
+    const c = x + W / 2, [s0, s1] = A.slit, top = A.ear * 1.13, b = W / 2 - 0.5, k = (2 * (top - A.ear) * Math.hypot(b, top)) / top;
+    return { ...piece(id, 'side', '耳片', x, yBody - A.ear, W, A.ear, rounded([[c - b, yBody], [c, yBody - top], [c + b, yBody]], [0, k, 0], 20)),
+      slots: [pill(0, 0, s1 - s0, A.sw).map(([u, v]) => [c + v, yBody - (s0 + s1) / 2 + u])] };
   };
   const head = {
     tuck: lidTop,
@@ -255,7 +249,7 @@ function cartonLayout(d, top, bottom) {
     ...{
       tuck: () => [hz(xB, L, yBody), hz(xB, L, yBody - W)],
       hang: () => [hz(xB, L, yBody), hz(xB + N.rad, L - 2 * N.rad, yBody - N.tab), hz(xB + 1, L - 2, yBody - 2 * N.tab), hz(xF, L, yBody), hz(xF, L, yBody - W)],
-      gable: () => [hz(xB, L, yBody), hz(xF, L, yBody), ...[xB, xF].flatMap((x) => [hz(x + A.ridge, L / 2 - A.hw - A.ridge, yBody - A.roof), hz(x + L / 2 + A.hw, L / 2 - A.hw - A.ridge, yBody - A.roof)]), hz(xF + L / 2 - A.hw, 2 * A.hw, yBody - A.roof)],
+      gable: () => [hz(xB, L, yBody), hz(xF, L, yBody), ...[xB, xF].map((x) => hz(x + GABLE_IN, L - 2 * GABLE_IN, yBody - A.roof)), hz(xF + L / 2 - A.hw + A.hole / 2, 2 * A.hw - A.hole, yBody - A.roof - A.hy - A.hole)],
       flaps: () => [hz(xB, L, yBody), hz(xF, L, yBody)],
     }[top](),
     ...{
@@ -678,24 +672,23 @@ function buildCarton(k) {
     tab('side', 'topS', 1, b, 1 + t);
     tab('side2', 'topS2', 1, b, 1 + t);
   } else {
-    // 屋頂的角度由刀模長度反推，讓兩片提把剛好在盒子中央相貼
+    // 蓋片的角度由刀模長度反推，讓兩片提把剛好在盒子中央相貼
     const A = gableParts(L, W), len = (Math.PI / 2) * t, s = A.roof - 2 * R, goal = W / 2 - t - 0.02;
-    let lo = 0.02, hi = 1.5;
+    let lo = 0.02, hi = Q;
     for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if ((2 * len * (1 - Math.cos(m))) / m + s * Math.sin(m) < goal) lo = m; else hi = m; }
-    // 打開：兩側耳片先鬆開往外倒，屋頂才往上張開
-    const u1 = smooth(k.open, 0, 0.4), u2 = smooth(k.open, 0.35, 1);
-    const roof = lo * (1 - u2) - 0.2 * u2, hand = -lo * (1 - u2), ear = A.lean * (1 - u1) - 0.45 * u1;
+    // 打開的順序：舌片收回、提把往下壓一點，兩側耳片才從耳鉤上鬆開往外倒；接著蓋片往上張開
+    const u0 = smooth(k.open, 0, 0.1), u1 = smooth(k.open, 0.08, 0.42), u2 = smooth(k.open, 0.36, 1), dip = Math.asin(Math.min(0.5, A.dip / A.roof)) * u0 * (1 - smooth(k.open, 0.34, 0.5));
+    const roof = lo * (1 - u2) - 0.2 * u2 + dip, hand = -lo * (1 - u2) - dip, ear = A.lean * (1 - u1) - 0.45 * u1;
     for (const [on, id, x] of [['front', 'F', xF], ['back', 'B', xB]]) {
-      // 屋脊的折線被提把孔分成左右兩段；正面中間那段接著舌片
-      const c = x + L / 2, yR = yBody - A.roof, half = (L / 2 - A.hw - A.ridge) / 2, p = P(`hand${id}`), lim = { x0: x, x1: x + L };
-      const segs = [-1, 1].map((e) => ({ p: [c + e * (A.hw + half), yR], d: [0, -1], half })), mid = { p: [c, yR], d: [0, -1], half: A.hw };
-      const f = tab(on, `roof${id}`, 1, roof, 0.15, id === 'F' ? [...segs, mid] : segs);
-      const [f2] = segs.map((l) => crease(f, l, hand, half, half, { lim, caps: mats.edge }));
-      panel(p.poly, f2, segs.map((l) => ({ ...l, d: [0, 1] })), { lim });
-      if (id === 'F') {
-        const f3 = crease(f, mid, (Math.PI - 2 * lo - 0.05) * (1 - u1), A.hw - 0.1, A.hw - 0.6, { lim, caps: mats.edge });
-        panel(P('tongue').poly, f3, [{ ...mid, d: [0, 1] }], { lim });
-      }
+      const c = x + L / 2, half = L / 2 - GABLE_IN, p = P(`hand${id}`), line = { p: [c, yBody - A.roof], d: [0, -1], half }, lim = { x0: x, x1: x + L };
+      const f = tab(on, `roof${id}`, 1, roof, GABLE_IN, [line]), f2 = crease(f, line, hand, half, half, { lim, caps: mats.edge });
+      const tongue = id === 'F' && P('tongue');
+      panel(p.poly, f2, [{ ...line, d: [0, 1] }], { lim, slots: tongue ? [tongue.poly] : p.slots });
+      if (!tongue) continue;
+      // 舌片從孔的上緣往後折，穿過背面的孔後微微翹起
+      const hf = A.hw - A.hole / 2, hinge = { p: [c, tongue.y], d: [0, 1], half: hf, dn: -R }, cy = tongue.y + A.hole / 2, gap = 0.3;
+      const f3 = crease(f2, hinge, (Q + 0.45) * (1 - smooth(k.open, 0, 0.3)), hf, hf, { lim, caps: mats.edge });
+      panel(tongue.poly.map(([a, b]) => [c + (a - c) * (1 - gap / A.hw), Math.max(tongue.y + R, cy + (b - cy) * (1 - (2 * gap) / A.hole))]), f3, [{ ...hinge, d: [0, -1], dn: 0 }], { lim });
     }
     tab('side', 'ear1', 1, ear, 0.5);
     tab('side2', 'ear2', 1, ear, 0.5);
