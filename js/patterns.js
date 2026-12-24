@@ -76,8 +76,8 @@ const DRAW = {
       c.save(); c.translate(x, y); c.rotate(a);
       for (let i = 0, n = Math.max(2, Math.round(wide * 11)); i < n; i++) {
         const o = (i / Math.max(1, n - 1) - 0.5) * wide, a0 = rnd() * 0.22, a1 = 0.78 + rnd() * 0.22;
-        c.globalAlpha = 0.6 + rnd() * 0.4; c.lineWidth = 0.09 + rnd() * 0.11;
-        c.setLineDash([1 + rnd() * 3.5, 0.15 + rnd() * 0.5]);
+        c.globalAlpha = 0.28 + rnd() * 0.42; c.lineWidth = 0.06 + rnd() * 0.08;
+        c.setLineDash([0.5 + rnd() * 2.6, 0.2 + rnd() * 0.6]);
         const P = (t) => [(t - 0.5) * len, bend * (1 - (2 * t - 1) * (2 * t - 1)) + o * Math.sin(Math.PI * t) * 1.2 + (t - a0) * bend * 0.25];
         const p = P(a0), q = P(0.5), r = P(a1);
         c.beginPath(); c.moveTo(...p); c.quadraticCurveTo(2 * q[0] - (p[0] + r[0]) / 2, 2 * q[1] - (p[1] + r[1]) / 2, ...r); c.stroke();

@@ -25,7 +25,7 @@ export const PAPERS = [
   { id: 'recycled', art: true, name: '再生紙', note: '含纖維雜點', color: '#e8e2d2', rough: 0.9, detail: 'speck', detailStrength: 0.55, bulk: 1.3, inkDull: 0.16, colorVar: 0.05 },
   { id: 'red-phoenix', red: true, name: '鳳花紋', note: '金羽紋・背白', color: '#d91c0a', rough: 0.6, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'phoenix', color: '#f08a4e', metal: 0.35, rough: 0.4 } },
   { id: 'red-maple', red: true, name: '楓葉紋', note: '細線葉片・背白', color: '#d6261c', rough: 0.58, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'maple', color: '#f3957a', metal: 0.3, rough: 0.4 } },
-  { id: 'red-strand', red: true, name: '金絲紋', note: '棉絲紋・背白', color: '#cf1607', rough: 0.68, detail: 'coated', detailStrength: 0.12, bulk: 1.2, inkDull: 0.06, white: 'none', core: '#f3efec', print: { kind: 'strand', color: '#f2cd94', metal: 0.35, rough: 0.4 } },
+  { id: 'red-strand', red: true, name: '金絲紋', note: '棉絲紋・背白', color: '#cf1607', rough: 0.68, detail: 'coated', detailStrength: 0.12, bulk: 1.2, inkDull: 0.06, white: 'none', core: '#f3efec', print: { kind: 'strand', color: '#f0ab78', metal: 0.3, rough: 0.42 } },
   { id: 'red-velvet', red: true, name: '絲絨紋', note: '素面細壓紋', color: '#c61518', rough: 0.74, detail: 'satin', detailStrength: 0.6, bulk: 1.3, inkDull: 0.08, white: 'none' },
   { id: 'red-star', red: true, name: '滿天星', note: '銀色亮點', color: '#b8172f', rough: 0.68, detail: 'fiber', detailStrength: 0.22, bulk: 1.2, inkDull: 0.06, white: 'none', print: { kind: 'star', color: '#f4e4e2', metal: 0.75, rough: 0.25, both: true } },
   { id: 'red-linen', red: true, name: '紅萊妮', note: '細十字布紋', color: '#b5142b', rough: 0.8, detail: 'linen', detailStrength: 0.55, bulk: 1.3, inkDull: 0.1, white: 'none', colorVar: 0.06 },
@@ -64,10 +64,23 @@ export const FOILS = {
   white: { name: '白色色箔', color: [0.96, 0.96, 0.95], metal: 0, rough: 0.45 },
 };
 
+// 冷燙的底箔：多半燙銀，再把彩色疊印上去
+export const COLD_FOILS = ['silver', 'gold', 'holo'];
+// 冷燙上面疊印的顏色
+export const COLD_OVER = { art: '疊印圖稿的彩色', grad: '疊印漸層', solid: '疊印單色', none: '不疊印（原箔色）' };
+// 立體燙金的作法。打凸、打凹用公母模壓紙，背面會出現相反的起伏；立體浮金是一層厚的透明膜，背面平整
+export const FOIL3D_WAYS = {
+  up: { name: '打凸燙金', depth: 0.35 },
+  down: { name: '打凹燙金', depth: 0.3 },
+  raise: { name: '立體浮金（厚膜）', depth: 0.12 },
+};
+
 // sample: 對應範例圖稿中的哪一個遮罩
 // tint：介面上代表這種加工的顏色（圖層色條、展開圖上的範圍標示）
 export const FINISHES = {
   foil: { name: '燙金 / 燙箔', tint: '#ff7036', sample: 'title' },
+  foil3d: { name: '立體燙金 / 燙銀', tint: '#ffb02e', sample: 'title' },
+  coldfoil: { name: '冷燙', tint: '#b7a6ff', sample: 'moon' },
   spotuv: { name: '局部光（UV）', tint: '#bff2f0', sample: 'moon' },
   glitter: { name: '星鑽 / 亮粉 UV', tint: '#92ff5f', sample: 'rings' },
   emboss: { name: '壓凸', tint: '#cff1d2', sample: 'logo' },
@@ -332,15 +345,34 @@ export function blur(src, w, h, r) {
   return a;
 }
 
+// 遮罩內每一點到邊緣的距離（像素，超過 max 不再細算），圓弧浮雕用
+function edgeDistance(m, w, h, max) {
+  const D = new Float32Array(m.length), S = Math.SQRT2;
+  for (let i = 0; i < D.length; i++) D[i] = m[i] > 0.98 ? max : m[i] > 0.02 ? m[i] : 0; // 邊緣半透明的像素當作不到一格，斜線才平順
+  for (let y = 1; y < h; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (D[i]) D[i] = Math.min(D[i], D[i - 1] + 1, D[i - w] + 1, D[i - w - 1] + S, D[i - w + 1] + S); }
+  for (let y = h - 2; y >= 0; y--) for (let x = w - 2; x > 0; x--) { const i = y * w + x; if (D[i]) D[i] = Math.min(D[i], D[i + 1] + 1, D[i + w] + 1, D[i + w + 1] + S, D[i + w - 1] + S); }
+  return D;
+}
+
+// 立體燙金的起伏（mm）。flat：平台，只有邊緣是斜的；round：由邊緣往中間隆起的圓弧
+function foilRelief(L, w, h, ppm) {
+  const p = L.params, way = p.way || 'up', d = (p.depth ?? 0.35) * (way === 'down' ? -1 : 1);
+  if (way !== 'raise' && p.shape !== 'round') { const b = blur(L.mask, w, h, 0.22 * ppm); for (let i = 0; i < b.length; i++) b[i] *= d; return b; }
+  const R = (way === 'raise' ? 0.7 : 1.8) * ppm, D = edgeDistance(L.mask, w, h, R);
+  for (let i = 0; i < D.length; i++) { const t = 1 - Math.min(1, D[i] / R); D[i] = d * (1 - t * t); }
+  return blur(D, w, h, 0.15 * ppm);
+}
+
 /* ---------- 合成 ---------- */
 
-// 某一面所有壓凸/壓凹造成的高度（mm），用來同時算正面與背面透出的起伏
+// 某一面所有壓凸／壓凹／立體燙金造成的高度（mm），用來同時算正面與背面透出的起伏
 export function reliefHeight(layers, w, h, ppm) {
   let H = null;
   for (const L of layers) {
-    if (L.type !== 'emboss' && L.type !== 'deboss') continue;
-    const b = blur(L.mask, w, h, (L.params.soft ?? 0.5) * ppm / 2);
-    const d = (L.params.depth ?? 0.35) * (L.type === 'emboss' ? 1 : -1);
+    const f3 = L.type === 'foil3d' && L.params.way !== 'raise'; // 立體浮金沒有壓到紙，背面看不出來
+    if (!f3 && L.type !== 'emboss' && L.type !== 'deboss') continue;
+    const b = f3 ? foilRelief(L, w, h, ppm) : blur(L.mask, w, h, (L.params.soft ?? 0.5) * ppm / 2);
+    const d = f3 ? 1 : (L.params.depth ?? 0.35) * (L.type === 'emboss' ? 1 : -1);
     if (!H) H = new Float32Array(w * h);
     for (let i = 0; i < H.length; i++) H[i] += b[i] * d;
   }
@@ -416,9 +448,36 @@ export function composeSideData(o) {
   // 後加工依圖層順序疊加
   for (const L of layers) {
     const m = L.mask, p = L.params;
-    if (L.type === 'foil') {
+    if (L.type === 'coldfoil') {
+      // 冷燙：先上膠貼箔、再印彩色，最後才上膜。表面沒有壓痕，紙紋會透出來；彩色油墨半透明，箔的金屬光從底下透上來
+      const F = FOILS[p.foil] || FOILS.silver, over = p.over || 'art';
+      const c1 = p.c1 || [1, 1, 1], c2 = over === 'grad' ? p.c2 || c1 : c1;
+      let x0 = w, x1 = 0, y0 = h, y1 = 0;
+      if (over === 'grad') for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y * w + x] > 0.5) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      const gx = p.dir === 'v' ? 0 : 1 / Math.max(1, x1 - x0), gy = p.dir === 'h' ? 0 : 1 / Math.max(1, y1 - y0), gk = gx && gy ? 0.5 : 1;
+      const Fr = Math.max(F.rough + 0.06, lam.metalRough || 0);
+      for (let i = 0; i < N; i++) {
+        const a = m[i]; if (a <= 0.002) continue;
+        let r = 1, g = 1, b = 1;
+        if (over === 'art') {
+          if (ad) { const k = ad[i * 4 + 3] / 255; r = 1 - k + k * ad[i * 4] / 255; g = 1 - k + k * ad[i * 4 + 1] / 255; b = 1 - k + k * ad[i * 4 + 2] / 255; }
+        } else if (over !== 'none') {
+          const t = over === 'grad' ? clamp(((i % w - x0) * gx + (((i / w) | 0) - y0) * gy) * gk) : 0;
+          r = c1[0] + (c2[0] - c1[0]) * t; g = c1[1] + (c2[1] - c1[1]) * t; b = c1[2] + (c2[2] - c1[2]) * t;
+        }
+        col[i * 3] += (F.color[0] * r - col[i * 3]) * a;
+        col[i * 3 + 1] += (F.color[1] * g - col[i * 3 + 1]) * a;
+        col[i * 3 + 2] += (F.color[2] * b - col[i * 3 + 2]) * a;
+        metal[i] += (F.metal * (1 - 0.6 * (1 - Math.max(r, g, b))) - metal[i]) * a; // 濃重的深色會遮住金屬光
+        rough[i] += (Fr - rough[i]) * a;
+        irid[i] += ((F.irid || 0) - irid[i]) * a;
+        holo[i] += ((F.irid ? 1 : 0) - holo[i]) * a;
+        tone[i] *= 1 - a;
+      }
+    } else if (L.type === 'foil' || L.type === 'foil3d') {
       const F = FOILS[p.foil] || FOILS.gold;
-      const imp = blur(m, w, h, 0.12 * ppm);
+      const flat = L.type === 'foil', raise = !flat && p.way === 'raise';
+      const imp = flat ? blur(m, w, h, 0.12 * ppm) : raise ? foilRelief(L, w, h, ppm) : null; // 打凸、打凹的起伏在 reliefHeight
       for (let i = 0; i < N; i++) {
         const a = m[i]; if (a <= 0.002) continue;
         col[i * 3] += (F.color[0] - col[i * 3]) * a;
@@ -429,9 +488,9 @@ export function composeSideData(o) {
         coat[i] *= 1 - a;
         irid[i] += ((F.irid || 0) - irid[i]) * a;
         holo[i] += ((F.irid ? 1 : 0) - holo[i]) * a;
-        detail[i] *= 1 - 0.65 * a;
+        detail[i] *= 1 - (raise ? 0.95 : flat ? 0.65 : 0.8) * a; // 厚膜會把紙紋填平
         tone[i] *= 1 - a;
-        height[i] -= imp[i] * 0.04;
+        if (imp) height[i] += imp[i] * (flat ? -0.04 : 1);
       }
     } else if (L.type === 'spotuv' || L.type === 'glitter') {
       const raised = L.type === 'spotuv' ? (p.raised ?? 0) : 0.4;
@@ -468,6 +527,12 @@ export function composeSideData(o) {
 
   if (o.relief) for (let i = 0; i < N; i++) height[i] += o.relief[i];
   if (o.through) for (let i = 0; i < N; i++) height[i] += o.through[i];
+  // 立體燙金轉折很急的邊緣：反光散開一點，斜看時才不會變成一排閃爍的小點
+  for (const L of layers) if (L.type === 'foil3d') for (let i = w; i < N - w; i++) {
+    if (L.mask[i] <= 0.02) continue;
+    const bend = Math.abs(height[i - 1] + height[i + 1] + height[i - w] + height[i + w] - 4 * height[i]) * ppm * 2.2;
+    rough[i] = Math.max(rough[i], Math.min(0.5, Math.sqrt(rough[i] * rough[i] + bend * bend * 0.5)));
+  }
 
   // 打包成貼圖（DataTexture 第 0 列在下，所以寫入時上下翻轉）
   const cU = new Uint8Array(N * 4), ormU = new Uint8Array(N * 4), nU = new Uint8Array(N * 4);
@@ -552,7 +617,7 @@ export function composeBoth(job) {
 // 瀏覽器不允許時回傳 null，由呼叫端改在主執行緒計算
 export function createTextureWorker() {
   try {
-    const fns = [hash2, boxPass, blur, mirrorX, reliefHeight, composeSideData, composeBoth];
+    const fns = [hash2, boxPass, blur, mirrorX, edgeDistance, foilRelief, reliefHeight, composeSideData, composeBoth];
     const src = [
       `const clamp = ${clamp.toString()};`,
       `const FOILS = ${JSON.stringify(FOILS)};`,

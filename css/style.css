@@ -268,7 +268,7 @@ input[type="range"]:hover { border-color: var(--ink-2); }
 .up .spec { grid-column: 1 / -1; font-size: 11.5px; line-height: 1.65; color: var(--muted); border-top: 1px solid var(--line); padding-top: 6px; }
 .svg-pop { width: 210px; gap: 6px; padding: 10px; }
 .svg-pop .btn { justify-content: flex-start; }
-.filebtn { position: relative; overflow: hidden; }
+.filebtn { position: relative; overflow: hidden; flex: none; }
 .filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .sm { padding: 4px 12px; font-size: 12px; }
 

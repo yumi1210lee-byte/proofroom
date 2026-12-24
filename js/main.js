@@ -11,7 +11,7 @@ import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves } from './products.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
-import { PAPERS, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { PAPERS, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
@@ -50,12 +50,15 @@ const SOFTBOX_AZ = -37;
 const HDRI_GAIN = 1.2;
 const HDRI_KEY_AZ = 0;
 
+const FOIL_TYPES = ['foil', 'foil3d', 'coldfoil']; // 可以互換的燙箔工法
 const SRC_LABEL = { sample: '範例遮罩', upload: '上傳遮罩檔', dark: '擷取圖稿深色處', light: '擷取圖稿淺色處' };
 
 let uid = 1;
 function defaultsFor(type) {
   switch (type) {
     case 'foil': return { foil: 'gold' };
+    case 'foil3d': return { foil: 'gold', way: 'up', shape: 'flat', depth: FOIL3D_WAYS.up.depth };
+    case 'coldfoil': return { foil: 'silver', over: 'art', c1: '#00a0e0', c2: '#e5308a', dir: 'd' };
     case 'spotuv': return { raised: 0.3 };
     case 'glitter': return { density: 0.5 };
     case 'emboss': case 'deboss': return { depth: 0.35, soft: 0.6 };
@@ -2140,7 +2143,8 @@ function prepareTextures() {
     if (!L.visible) continue;
     let m = null;
     if (L.src === 'sample') {
-      m = sampleMask(L.side, FINISHES[L.type].sample);
+      m = sampleMask(L.side, L.sample || FINISHES[L.type].sample);
+      if (L.type === 'coldfoil' && !L.sample && !m.some((v) => v > 0.5)) m = sampleMask(L.side, 'title'); // 紅包袋的範例只有燙金那一塊
       if (L.invert) m = m.map((v) => 1 - v);
     } else if (L.src === 'upload') {
       const g = groups.length > 1 ? groups.find((x) => x.id === L.group) || groups[0] : null;
@@ -2159,7 +2163,8 @@ function prepareTextures() {
       if (!cut) cut = new Float32Array(w * h);
       for (let i = 0; i < cut.length; i++) cut[i] = Math.max(cut[i], mo[i]);
     }
-    bySide[L.side].push({ type: L.type, params: L.params, mask: m, id: L.id });
+    const params = L.type === 'coldfoil' ? { ...L.params, c1: hexToRgb(L.params.c1), c2: hexToRgb(L.params.c2) } : L.params;
+    bySide[L.side].push({ type: L.type, params, mask: m, id: L.id });
   }
 
   // 銀箔卡單面裱箔時，內側是白卡；單面染紅的紅包紙，內側是白的
@@ -2839,8 +2844,15 @@ function alertInline(msg) {
 
 /* ---------- 4 後加工 ---------- */
 
+// 摘要用的短名稱
+function finishShort(L) {
+  if (L.type === 'foil3d') return /silver/.test(L.params.foil) ? '立體燙銀' : '立體燙金';
+  return (FINISHES[L.type]?.name || L.type).split(/[ （/]/)[0];
+}
 function layerTitle(L) {
   const f = FINISHES[L.type].name;
+  if (L.type === 'foil3d') return `${finishShort(L)}・${FOILS[L.params.foil].name}`;
+  if (L.type === 'coldfoil') return `${f}・${FOILS[L.params.foil].name}${{ art: '疊彩', grad: '疊漸層', solid: '疊單色', none: '' }[L.params.over]}`;
   return L.type === 'foil' ? `${f}・${FOILS[L.params.foil].name}` : f;
 }
 function layerSub(L) {
@@ -2926,7 +2938,45 @@ function layerCard(L) {
 
   // 各加工的參數
   const p = L.params;
-  if (L.type === 'foil') {
+  const pick = (label, key, opts, after) => {
+    const s = el('select', { 'aria-label': label, onchange: (e) => { p[key] = e.target.value; after?.(); refresh(); } });
+    s.innerHTML = opts.map(([k, n]) => `<option value="${k}" ${k === p[key] ? 'selected' : ''}>${n}</option>`).join('');
+    body.append(row(label, s));
+  };
+  if (FOIL_TYPES.includes(L.type)) {
+    // 同一塊範圍可以直接換工法比較
+    const t = el('select', { 'aria-label': '工法', onchange: (e) => {
+      L.sample ||= FINISHES[L.type].sample;
+      const keep = p.foil;
+      L.type = e.target.value; L.params = { ...defaultsFor(L.type), ...p };
+      L.params.foil = L.type === 'coldfoil' && !COLD_FOILS.includes(keep) ? 'silver' : keep;
+      refresh();
+    } });
+    t.innerHTML = [['foil', '平面燙（熱燙）'], ['foil3d', '立體燙金 / 燙銀'], ['coldfoil', '冷燙']].map(([k, n]) => `<option value="${k}" ${k === L.type ? 'selected' : ''}>${n}</option>`).join('');
+    body.append(row('工法', t));
+  }
+  if (L.type === 'foil3d') {
+    pick('作法', 'way', Object.entries(FOIL3D_WAYS).map(([k, v]) => [k, v.name]), () => { p.depth = FOIL3D_WAYS[p.way].depth; });
+    pick('箔色', 'foil', Object.entries(FOILS).map(([k, f]) => [k, f.name]));
+    if (p.way !== 'raise') pick('造型', 'shape', [['flat', p.way === 'down' ? '平底（邊緣陡）' : '平台（邊緣立起）'], ['round', p.way === 'down' ? '圓弧（中間最深）' : '圓弧（中間隆起）']]);
+    const [lo, hi] = p.way === 'raise' ? [0.04, 0.2] : [0.1, 0.8];
+    body.append(row(p.way === 'down' ? '深度' : '高度', rangeCtl(lo, hi, 0.01, p.depth, (v) => `${v.toFixed(2)} mm`, (v) => { p.depth = v; scheduleTextures(); })));
+    body.append(el('p', { class: 'hint' }, p.way === 'raise' ? '金箔鋪在一層厚膜上，表面圓潤，不會壓到紙，背面平整。' : `用公母模壓出來，背面同一個位置會${p.way === 'up' ? '凹下去' : '凸起來'}，避免放小字。建議 300 g 以上的紙，太細的線條浮凸不明顯。`));
+  } else if (L.type === 'coldfoil') {
+    pick('底箔', 'foil', COLD_FOILS.map((k) => [k, FOILS[k].name]));
+    pick('疊印', 'over', Object.entries(COLD_OVER));
+    if (p.over === 'grad' || p.over === 'solid') {
+      const w = el('div', { class: 'inline' });
+      for (const k of p.over === 'grad' ? ['c1', 'c2'] : ['c1']) {
+        const c = el('input', { type: 'color', value: p[k], 'aria-label': k === 'c1' ? '疊印顏色' : '漸層另一端的顏色' });
+        c.addEventListener('change', () => { p[k] = c.value; scheduleTextures(); });
+        w.append(c);
+      }
+      body.append(row('顏色', w));
+    }
+    if (p.over === 'grad') pick('方向', 'dir', [['d', '斜向'], ['h', '左到右'], ['v', '上到下']]);
+    body.append(el('p', { class: 'hint' }, '先貼箔再印彩色，沒有壓痕，可以做彩色金屬和漸層；圖稿白色的地方會露出箔的原色。適合銅版紙、雪銅紙等表面平滑的紙，吸墨或紋路深的紙不容易附著。'));
+  } else if (L.type === 'foil') {
     const s = el('select', { 'aria-label': '箔色', onchange: (e) => { p.foil = e.target.value; refresh(); } });
     s.innerHTML = Object.entries(FOILS).map(([k, f]) => `<option value="${k}" ${k === p.foil ? 'selected' : ''}>${f.name}</option>`).join('');
     body.append(row('箔色', s));
@@ -2955,6 +3005,7 @@ function rangeCtl(min, max, step, value, fmtV, onChange) {
   const out = el('output', { class: 'valout' }, fmtV(value));
   const r = el('input', { type: 'range', min, max, step });
   r.value = value;
+  r.style.setProperty('--v', `${((r.value - min) / (max - min || 1)) * 100}%`);
   r.addEventListener('input', () => { out.textContent = fmtV(+r.value); });
   r.addEventListener('change', () => onChange(+r.value));
   w.append(r, out);
@@ -2966,7 +3017,9 @@ function bindLayers() {
   $('#add-layer').addEventListener('click', () => {
     const type = $('#add-type').value;
     for (const L of state.layers) L.open = false;
-    state.layers.push(newLayer(type, { open: true, src: state.art.out ? 'upload' : 'sample' }));
+    const L = newLayer(type, { open: true, src: state.art.out ? 'upload' : 'sample' });
+    if (type === 'coldfoil' && L.src === 'sample') L.params.over = 'grad'; // 範例圖稿看不出疊彩，先用漸層示範
+    state.layers.push(L);
     renderLayers();
     scheduleTextures();
   });
@@ -3300,7 +3353,7 @@ function updateRail() {
   const ups = ['out', 'in', 'disc'].filter((k) => state.art[k]).length + Object.keys(state.art).filter((k) => k.includes(':') && state.art[k]).length + state.art.spreads.filter(Boolean).length;
   $('#sum-art').textContent = ups ? `已上傳 ${ups} 個檔案` : '使用範例圖稿';
   const on = state.layers.filter((L) => L.visible);
-  $('#sum-finish').textContent = on.length ? on.map((L) => (FINISHES[L.type]?.name || L.type).split(/[ （/]/)[0]).join('・') : '無';
+  $('#sum-finish').textContent = on.length ? on.map(finishShort).join('・') : '無';
   const comp = $('#ph-comp').selectedOptions[0];
   $('#sum-photo').textContent = `${PHOTO_SIZES[state.photo.size].name.split('（')[0]}・${state.photo.format.toUpperCase()}`;
   $('#sum-comp').textContent = `${onWall() ? `牆面・${MOUNTS[state.mount].name.split('＋')[0]}` : hasBackWall() ? '桌面＋背牆' : '桌面'}${comp ? `・${comp.textContent.split('（')[0]}` : ''}`;
