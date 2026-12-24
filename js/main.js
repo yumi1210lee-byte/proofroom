@@ -728,7 +728,7 @@ function rebuildGeometry(frame, recenter = frame) {
     flipper.rotation[upright ? 'z' : 'y'] = flipped ? Math.PI : 0;
     // 裱框掛在牆上時，唱片／光碟收在封套裡
     const framed = onWall() && state.mount.startsWith('frame');
-    flipper.add(P.build({ ...k, open: ov.open ?? k.open, discOut: ov.disc ?? (framed ? 0 : k.discOut), bkOpen: ov.bkOpen ?? k.bkOpen, discLift: ov.lift ?? k.discLift }));
+    flipper.add(P.build({ ...k, flipped, onWall: onWall(), open: ov.open ?? k.open, discOut: ov.disc ?? (framed ? 0 : k.discOut), bkOpen: ov.bkOpen ?? k.bkOpen, discLift: ov.lift ?? k.discLift }));
     const placed = flipped && !upright ? settle(flipper) : flipper;
     return onWall() && !upright ? mountOnWall(placed) : placed;
   };
@@ -2352,7 +2352,7 @@ function renderProducts() {
     box.innerHTML = '';
     let kind = null;
     for (const P of PRODUCTS.filter((p) => p.group === g)) {
-      if (P.kind && P.kind !== kind) { kind = P.kind; box.append(el('div', { class: 'chip-kind' }, { ...BOX_KINDS, sheet: '單張', fold: '折頁' }[kind])); } // 盒型依主要材質分組
+      if (P.kind && P.kind !== kind) { kind = P.kind; box.append(el('div', { class: 'chip-kind' }, { ...BOX_KINDS, sheet: '單張', fold: '折頁', env: '信封・紅包袋' }[kind])); } // 盒型依主要材質分組
       box.append(el('button', { class: 'chip', 'aria-pressed': String(P.id === state.product), onclick: () => selectProduct(P.id) }, `<b>${P.name}</b><small>${P.sub}</small>`));
     }
   }
@@ -2404,6 +2404,7 @@ function selectProduct(id) {
   rebuildLayout(true);
 }
 
+const presetIndex = (P, d) => P.presets.findIndex((p) => p[1] === d.w && p[2] === d.h && (p[3] === undefined || p[3] === d.d) && (!p[4] || Object.entries(p[4]).every(([k, v]) => d[k] === v)));
 function syncProductUI() {
   const P = product(), d = dims();
   for (const f of ['w', 'h', 'd', 's', 'r']) {
@@ -2417,7 +2418,7 @@ function syncProductUI() {
   $('#preset-row').hidden = !P.presets;
   if (P.presets) {
     pre.innerHTML = '<option value="">自訂尺寸</option>' + P.presets.map((p, i) => `<option value="${i}">${p[0]}</option>`).join('');
-    const i = P.presets.findIndex((p) => p[1] === d.w && p[2] === d.h && (p[3] === undefined || p[3] === d.d));
+    const i = presetIndex(P, d);
     pre.value = i >= 0 ? String(i) : '';
   }
   $('#gsm').value = String(state.gsm);
@@ -2491,7 +2492,7 @@ function renderOptions() {
       // choices 可以是函式（依其他選項產生，例如依歌本頁數列出可翻開的位置）
       const list = typeof o.choices === 'function' ? o.choices(d) : o.choices;
       if (!list.some(([v]) => String(v) === String(d[o.key]))) d[o.key] = o.fallback ? o.fallback(d) : list[0][0];
-      ctl = el('select', { id, onchange: (e) => { d[o.key] = o.number ? +e.target.value : e.target.value; apply(o); } });
+      ctl = el('select', { id, onchange: (e) => { const was = d[o.key]; d[o.key] = o.number ? +e.target.value : e.target.value; if (o.set) { o.set(d, was); syncProductUI(); } apply(o); } });
       ctl.innerHTML = list.map(([v, n]) => `<option value="${v}" ${String(v) === String(d[o.key]) ? 'selected' : ''}>${n}</option>`).join('');
     } else {
       ctl = el('label', { class: 'num' });
@@ -2532,7 +2533,7 @@ function bindDims() {
     const P = product();
     if (e.target.value === '') return;
     const p = P.presets[+e.target.value];
-    Object.assign(dims(), { w: p[1], h: p[2] }, p[3] !== undefined ? { d: p[3] } : {});
+    Object.assign(dims(), { w: p[1], h: p[2] }, p[3] !== undefined ? { d: p[3] } : {}, p[4]); // p[4]：一起套用的版型
     syncProductUI();
     rebuildLayout('keep');
   });
@@ -2546,7 +2547,7 @@ function bindDims() {
 function syncPresetOnly() {
   const P = product(), d = dims();
   if (!P.presets) return;
-  const i = P.presets.findIndex((p) => p[1] === d.w && p[2] === d.h && (p[3] === undefined || p[3] === d.d));
+  const i = presetIndex(P, d);
   $('#preset').value = i >= 0 ? String(i) : '';
 }
 
@@ -3613,6 +3614,7 @@ function buildAnim(id) {
     case 'turn':
       return { ...timeline(base, [{ set: { turn: 360 }, dur: 9, linear: true }]), loops: true };
     case 'flip':
+      if (P.kind === 'env') base.open = Math.round(base.open); // 封口半開時翻不過去
       return timeline(base, [{ hold: 0.8 }, { set: { flip: 1 }, dur: 1.8, hold: 1.4 }]);
     case 'sweep':
       return { ...timeline(base, [{ hold: 0.3 }, { set: { sweep: -55 }, dur: 1.5 }, { set: { sweep: 55 }, dur: 3 }, { set: { sweep: 0 }, dur: 1.5, hold: 0.3 }]), loops: true };

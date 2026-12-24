@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { pushBack, BOXES } from './boxes.js';
 import { FOLDS } from './folds.js';
+import { ENVELOPES } from './envelopes.js';
 
 export const BLEED = 3;
 export const GSM_OPTIONS = [128, 157, 200, 250, 300, 350, 400, 450, 600];
@@ -1704,6 +1705,7 @@ export const PRODUCTS = [
     },
   },
   ...FOLDS,
+  ...ENVELOPES,
   {
     id: 'lp12', group: 'album', name: '黑膠 12" 單封套', sub: '314 × 314 mm',
     dims: { w: 314, h: 314, vinyl: 'black', inner: 'none', innerWear: 'used' }, fields: ['w', 'h'], gsm: 350, disc: 0.35, discLabel: '黑膠圓標', discMM: 100,

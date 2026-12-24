@@ -232,7 +232,85 @@ function drawPage(ctx, w, h, kind, { n = 0, bare }) {
   if (h > w * 1.2 || !(n % 2)) text(ctx, String(n + 1).padStart(2, '0'), pad - m * 0.008, pad + m * (n % 2 ? 0.08 : 0.3) * CAP, m * (n % 2 ? 0.08 : 0.3));
 }
 
-const ROLE = { page: drawPage, front: drawFront, back: drawBack, spine: drawSpine, inner: drawInner, fill: drawFill, side: drawSide, plain: drawPlain, blank: () => {} };
+/* ---------- 信封與紅包袋 ---------- */
+
+const CRIMSON = '#c8141c', GOLD = '#f0c58c', NAVY = '#1f2f6f';
+const ground = (ctx, color, w, h) => { ctx.fillStyle = color; ctx.fillRect(-2, -2, w + 4, h + 4); };
+// 信封正面：左上寄件人、右上郵票，收件人是三條細線
+function drawMailFront(ctx, w, h, kind, { bare }) {
+  const m = Math.min(w, h), pad = m * 0.08, f = pen(ctx, kind), tall = h > w * 1.15, su = m * (tall ? 0.24 : 0.2), sx = w - pad - su, r = su / 26;
+  if (kind === 'art') {
+    if (!bare) ground(ctx, PAPER, w, h);
+    ctx.fillStyle = INK;
+    text(ctx, 'Proofroom', pad, pad + m * 0.05 * CAP, m * 0.05);
+    text(ctx, '打樣室', pad, pad + m * 0.05 * CAP + m * 0.045, m * 0.03);
+    const x = tall ? pad : w * 0.42, y = h * (tall ? 0.62 : 0.6), lw = w - pad - x;
+    text(ctx, 'To', x, y - m * 0.045, m * 0.034);
+    for (let i = 0; i < 3; i++) ctx.fillRect(x, y + i * m * 0.085, lw * (i === 2 ? 0.6 : 1), Math.max(1, m * 0.0022));
+  }
+  // 郵票：齒孔邊
+  const n = 11, g = su / n;
+  f(kind === 'art' ? '#fffefb' : '#fff', (c) => { c.rect(sx, pad, su, su); for (let i = 0; i <= n; i++) for (const [a, b] of [[i * g, 0], [i * g, su], [0, i * g], [su, i * g]]) disc(c, sx + a, pad + b, r); });
+  if (kind === 'art') { ctx.save(); ctx.globalAlpha = 0.22; ctx.lineWidth = Math.max(0.5, m * 0.0012); ctx.strokeStyle = INK; ctx.strokeRect(sx + r, pad + r, su - 2 * r, su - 2 * r); ctx.restore(); }
+  tile(ctx, 'O3', sx + r * 2.4, pad + r * 2.4, su - r * 4.8, kind);
+}
+// 封口蓋（折好的方向，尖端朝下）：靠近尖端一個對位標記，當作封緘
+function drawMailFlap(ctx, w, h, kind, { bare }) {
+  if (kind === 'art' && !bare) ground(ctx, PAPER, w, h);
+  const r = Math.min(h * 0.24, w * 0.055), y = h - r - Math.max(r * 0.75, h * 0.17), x = w / 2;
+  pen(ctx, kind)(RED, (c) => { wedge(c, x, y, r * 0.8, 0, 0.25); wedge(c, x, y, r * 0.8, 0.5, 0.75); }, 'title');
+  pen(ctx, kind)(RED, (c) => { disc(c, x, y, r); disc(c, x, y, r * 0.9); }, 'title');
+}
+function drawMailFill(ctx, w, h, kind, { bare }) { if (kind === 'art' && !bare) ground(ctx, PAPER, w, h); }
+// 內襯：從開口往外散開的放射線
+function drawLiner(ctx, w, h, kind) {
+  if (kind !== 'art') return;
+  ground(ctx, NAVY, w, h);
+  ctx.fillStyle = LILAC;
+  const n = 64, x = w / 2, y = h * 0.62, R = Math.hypot(w, h);
+  ctx.beginPath();
+  for (let i = 0; i < n; i += 2) wedge(ctx, x, y, R, i / n, (i + 0.42) / n);
+  ctx.fill();
+  ctx.fillStyle = NAVY; ctx.beginPath(); disc(ctx, x, y, h * 0.12); ctx.fill();
+}
+
+// 錢紋：圓與圓相疊，留下四片葉形
+function coins(c, x0, y0, cols, rows, u) {
+  const leaf = (x, y, a) => { const [dx, dy] = a ? [1, 0] : [0, 1], b = u * 0.27, e = 0.06; c.moveTo(x + dx * u * e, y + dy * u * e); c.quadraticCurveTo(x + dx * u / 2 + dy * b, y + dy * u / 2 + dx * b, x + dx * u * (1 - e), y + dy * u * (1 - e)); c.quadraticCurveTo(x + dx * u / 2 - dy * b, y + dy * u / 2 - dx * b, x + dx * u * e, y + dy * u * e); };
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) { if (i < cols) leaf(x0 + i * u, y0 + j * u, 1); if (j < rows) leaf(x0 + i * u, y0 + j * u, 0); }
+}
+// 紅包正面：滿版的錢紋，中間一個圓放「吉」字，字用方塊拼成
+function drawRedFront(ctx, w, h, kind) {
+  const m = Math.min(w, h), f = pen(ctx, kind), wide = w > h * 1.15;
+  if (kind === 'art') ground(ctx, CRIMSON, w, h);
+  const cols = wide ? Math.max(4, Math.round((w / h) * 4)) : 4, u = w / cols, r = wide ? h * 0.3 : m * 0.34;
+  const y0 = wide ? 0 : h * 0.42, n = Math.ceil((h - y0) / u) + 1, x = w / 2, y = wide ? h / 2 : h * 0.42;
+  // 直式：錢紋只在下半；圓壓在交界，周圍空一圈
+  ctx.save();
+  ctx.beginPath(); ctx.rect(-2, -2, w + 4, h + 4); disc(ctx, x, y, r * 1.12); ctx.clip('evenodd');
+  ctx.beginPath(); ctx.rect(-2, y0, w + 4, h - y0 + 2); ctx.clip();
+  f(GOLD, (c) => coins(c, 0, wide ? (h - Math.floor(h / u) * u) / 2 - u : y0, cols, n + 1, u), 'title');
+  ctx.restore();
+  f(GOLD, (c) => { disc(c, x, y, r); disc(c, x, y, r * 0.95); }, 'title');
+  // 吉：士＋口
+  const q = r * 1.02, X = (a) => x + (a - 0.5) * q, Y = (b) => y + (b - 0.5) * q, bar = (c, a, b, ww, hh) => c.rect(X(a), Y(b), ww * q, hh * q), s = 0.085;
+  f(GOLD, (c) => { bar(c, 0.04, 0.16, 0.92, s); bar(c, 0.5 - s / 2, 0, s, 0.16); bar(c, 0.5 - s / 2, 0.16 + s, s, 0.2); bar(c, 0.17, 0.445, 0.66, s); }, 'title');
+  f(GOLD, (c) => { bar(c, 0.13, 0.65, 0.74, 0.35); bar(c, 0.13 + s, 0.65 + s, 0.74 - 2 * s, 0.35 - 2 * s); }, 'title');
+}
+function drawRedFill(ctx, w, h, kind) { if (kind === 'art') ground(ctx, CRIMSON, w, h); }
+function drawRedFlap(ctx, w, h, kind) {
+  drawRedFill(ctx, w, h, kind);
+  if (h < w * 0.3) return; // 短蓋只有底色
+  const r = Math.min(h, w) * 0.13;
+  pen(ctx, kind)(GOLD, (c) => { const y = h * 0.52; disc(c, w / 2, y, r); disc(c, w / 2, y, r * 0.86); c.rect(w / 2 - r * 0.32, y - r * 0.32, r * 0.64, r * 0.64); }, 'title');
+}
+function drawRedBack(ctx, w, h, kind) {
+  drawRedFill(ctx, w, h, kind);
+  const m = Math.min(w, h);
+  if (kind === 'art') { ctx.fillStyle = GOLD; text(ctx, 'Proofroom 打樣室', w / 2, h - m * (w > h ? 0.13 : 0.3), m * 0.055, { align: 'center' }); }
+}
+
+const ROLE = { mailFront: drawMailFront, mailFlap: drawMailFlap, mailFill: drawMailFill, mailBack: drawMailFill, liner: drawLiner, redFront: drawRedFront, redFlap: drawRedFlap, redFill: drawRedFill, redBack: drawRedBack, page: drawPage, front: drawFront, back: drawBack, spine: drawSpine, inner: drawInner, fill: drawFill, side: drawSide, plain: drawPlain, blank: () => {} };
 
 // kind: 'art' 或遮罩名稱（title / moon / rings / logo / window）；group：品項分類（album / print / box），決定背面放什麼
 // bare：印在牛皮、黑卡或銀箔上時，留白的底不印刷，露出紙的本色
