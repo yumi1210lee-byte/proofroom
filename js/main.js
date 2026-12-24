@@ -11,7 +11,7 @@ import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves } from './products.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
-import { PAPERS, LAMINATIONS, FOILS, FINISHES, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { PAPERS, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
 import { CATEGORIES, getCategory, pageCategory, pageHref, HUB_HREF } from './catalog.js';
@@ -71,6 +71,8 @@ const state = {
   gsm: 350,
   open: 0, disc: 0.35,
   paper: 'uncoated', paperColor: null, lam: 'soft',
+  white: {}, whiteK: 1, whiteArt: {}, // 白墨底：各紙材選的鋪法、濃度、上傳的白墨圖層（鍵同 art）
+  foilSide: 'single', // 銀箔卡：單面裱箔（背面白卡）或雙面
   edgeOn: false, edgeColor: '#c9a04a',
   art: { out: null, in: null, disc: null, spreads: [] }, // spreads[i]：歌本第 i 個跨頁（第 2i 與 2i+1 頁）
   discBase: 'silver',
@@ -106,6 +108,9 @@ const PHOTO_BATCH = ['ig11', 'ig45', 'story', 'wide'];
 
 const product = () => getProduct(state.product);
 const paper = () => PAPERS.find((p) => p.id === state.paper);
+const whiteMode = () => state.white[state.paper] || paper().white || 'none';
+// 切邊與沒有印刷的紙面：銀箔卡是白卡紙芯
+const coreColor = () => paper().core || state.paperColor || paper().color;
 const lamination = () => LAMINATIONS.find((l) => l.id === state.lam);
 const dims = () => (state.dimsBy[state.product] ||= { ...product().dims });
 const thickness = () => product().thick?.(dims()) ?? (state.gsm * paper().bulk) / 1000; // 浪板依楞型，其他依磅數
@@ -678,7 +683,7 @@ function pageArt(page, hi) {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = state.paperColor || pap.color; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = coreColor(); ctx.fillRect(0, 0, W, H);
   if (a) {
     // 上傳的跨頁含出血時裁掉四邊 3 mm
     const iw = a.img.naturalWidth, ih = a.img.naturalHeight;
@@ -2078,13 +2083,13 @@ function applyPlaceholder() {
       cU: px([r, g, b, 255]),
       ormU: px([255, Math.round((lam.rough ?? pap.rough) * 255), Math.round((pap.metal || 0) * 255), 255]),
       nU: px([128, 128, 255, 255]),
-      coatU: px([Math.round((lam.coat ?? pap.coat ?? 0) * 255), Math.round((lam.coatRough ?? 0.12) * 255), 0, 255]),
+      coatU: px([Math.round((lam.coat ?? pap.coat ?? 0) * 255), Math.round((lam.coatRough ?? 0.12) * 255), 255, 255]),
       // 保留珠光／鏤空貼圖的有無，材質不必重新編譯
       iridU: mat.iridescenceMap ? px([0, 0, 0, 255]) : null,
       alphaU: mat.alphaMap ? px([255, 255, 255, 255]) : null,
       P: new Uint8ClampedArray([r, g, b, 255]),
     };
-    applySurface(mat, surfaceFromData(d), { opacity: pap.opacity ?? 1, sheen: lam.sheen || 0, detailTex: getDetail(pap.detail).tex, repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM, detailStrength: pap.detailStrength });
+    applySurface(mat, surfaceFromData(d), { sheen: lam.sheen || 0, detailTex: getDetail(pap.detail).tex, repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM, detailStrength: pap.detailStrength, toneStrength: pap.colorVar, foil: pap.foil });
   }
   invalidate();
 }
@@ -2104,20 +2109,20 @@ function prepareTextures() {
   };
   const imgId = (img) => (img._pid ||= ++imgSeq);
 
-  const artData = {};
+  const artData = {}, bare = !!pap.white;
   const groups = artGroups();
   for (const side of ['out', 'in']) {
     if (groups.length === 1) {
       const a = state.art[side];
       artData[side] = a
         ? cached(`art${imgId(a.img)}`, () => readPixels(rasterize(a.img, w, h, bleed)))
-        : cached(`sample-art-${side}`, () => readPixels(sampleCanvas(layout, side, 'art', ppm, product().group)));
+        : cached(`sample-art-${side}-${bare}`, () => readPixels(sampleCanvas(layout, side, 'art', ppm, product().group, bare)));
       continue;
     }
     // 多個部件：沒上傳的部件沿用範例圖稿，上傳的部件貼在各自的位置
     const parts = groups.map((g) => state.art[artKey(side, g.id)]);
-    artData[side] = cached(`artg-${side}-${parts.map((a) => (a ? imgId(a.img) : 's')).join('-')}`, () => {
-      const c = parts.every(Boolean) ? blankCanvas(w, h) : sampleCanvas(layout, side, 'art', ppm, product().group);
+    artData[side] = cached(`artg-${side}-${bare}-${parts.map((a) => (a ? imgId(a.img) : 's')).join('-')}`, () => {
+      const c = parts.every(Boolean) ? blankCanvas(w, h) : sampleCanvas(layout, side, 'art', ppm, product().group, bare);
       const ctx = c.getContext('2d');
       groups.forEach((g, i) => { if (parts[i]) placeOnSheet(ctx, parts[i].img, g, side, w, h); });
       return readPixels(c);
@@ -2154,9 +2159,38 @@ function prepareTextures() {
     bySide[L.side].push({ type: L.type, params: L.params, mask: m, id: L.id });
   }
 
-  const det = getDetail(pap.detail);
-  const side = (k) => ({ art: artData[k] ? artData[k].data : null, layers: bySide[k].map((L) => ({ type: L.type, params: L.params, mask: L.mask })) });
-  const job = { w, h, ppm, paper: pap, lam, paperRGB: hexToRgb(state.paperColor || pap.color), tint: det.tint, out: side('out'), in: side('in'), cut };
+  // 銀箔卡單面裱箔時，內側是白卡
+  const back = pap.core && state.foilSide === 'single' ? { ...pap, metal: 0, foil: false, rough: 0.72, color: pap.core, inkDull: 0.05 } : null;
+  const whiteOf = (k) => {
+    const mode = whiteMode();
+    if (mode === 'none' || !artData[k] || (k === 'in' && back)) return null;
+    let m = null;
+    if (mode === 'upload') {
+      for (const g of groups) {
+        const a = state.whiteArt[artKey(k, g.id)];
+        if (!a || (k === 'in' && g.outOnly)) continue;
+        const one = cached(`white${imgId(a.img)}-${g.id}-${k}`, () => {
+          const c = groups.length > 1 ? blankCanvas(w, h) : rasterize(a.img, w, h, bleed);
+          if (groups.length > 1) placeOnSheet(c.getContext('2d'), a.img, g, k, w, h);
+          const px = readPixels(c);
+          // 去背的檔案以有內容的地方為白墨（不管什麼顏色）；不透明的檔案以黑色為白墨
+          return hasAlpha(a.img) ? Float32Array.from({ length: w * h }, (_, i) => px.data[i * 4 + 3] / 255) : coverage(px, false);
+        });
+        m = m ? m.map((v, i) => Math.max(v, one[i])) : one;
+      }
+    } else {
+      const px = artData[k].data;
+      m = new Float32Array(w * h);
+      for (let i = 0, j = 0; i < m.length; i++, j += 4) {
+        const u = mode === 'all' ? 1 : clamp((Math.min(px[j], px[j + 1], px[j + 2]) / 255 - 0.8) / 0.12);
+        m[i] = (px[j + 3] / 255) * u;
+      }
+    }
+    return m && state.whiteK < 1 ? m.map((v) => v * state.whiteK) : m;
+  };
+  const face = (k) => { const q = (k === 'in' && back) || pap; return { paper: q, paperRGB: hexToRgb(q === back ? back.color : state.paperColor || pap.color), white: whiteOf(k) }; };
+  const side = (k) => ({ ...face(k), art: artData[k] ? artData[k].data : null, layers: bySide[k].map((L) => ({ type: L.type, params: L.params, mask: L.mask })) });
+  const job = { w, h, ppm, lam, out: side('out'), in: side('in'), cut };
   return { job, apply: (r) => applyTextures(r, bySide, w, h) };
 }
 
@@ -2166,7 +2200,7 @@ function applyTextures(r, bySide, w, h) {
   const det = getDetail(pap.detail);
   const sOut = surfaceFromData(r.out), sIn = surfaceFromData(r.in);
   const o = {
-    opacity: pap.opacity ?? 1,
+    toneStrength: pap.colorVar, foil: pap.foil,
     sheen: lam.sheen || 0,
     detailTex: det.tex,
     repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM,
@@ -2174,18 +2208,17 @@ function applyTextures(r, bySide, w, h) {
   };
   applySurface(mats.out, sOut, o);
   applySurface(mats.in, sIn, o);
-  mats.edge.color.set(state.edgeOn ? state.edgeColor : state.paperColor || pap.color);
-  mats.plain.color.set(state.paperColor || pap.color);
+  mats.edge.color.set(state.edgeOn ? state.edgeColor : coreColor());
+  mats.plain.color.set(coreColor());
   const pp = mats.paperPlain;
-  pp.color.set(state.paperColor || pap.color);
-  pp.roughness = lam.rough ?? pap.rough;
+  pp.color.set(coreColor());
+  pp.roughness = lam.rough ?? (pap.core ? 0.72 : pap.rough);
   pp.sheen = Math.max(o.sheen, 1e-4); // 同 applySurface：避免換上膜時重新編譯
   pp.userData.u.detailMap.value = o.detailTex;
   pp.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);
   pp.userData.u.detailStrength.value = o.detailStrength * (lam.detailMul ?? 1);
+  pp.userData.u.toneStrength.value = pap.colorVar || 0;
   pp.needsUpdate = true;
-  mats.edge.transparent = o.opacity < 1;
-  mats.edge.opacity = o.opacity;
 
   surfaces = { out: sOut, in: sIn, w, h };
   lastMasks = bySide;
@@ -2287,6 +2320,12 @@ function el(tag, attrs = {}, html = '') {
   }
   if (html) e.innerHTML = html;
   return e;
+}
+
+// 圖檔有沒有透明的地方（結果記在圖上）
+function hasAlpha(img) {
+  if (img._alpha === undefined) { const d = readPixels(rasterize(img, 96, 96)).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] < 128) n++; img._alpha = n > 20; }
+  return img._alpha;
 }
 
 function loadImage(file) {
@@ -2518,12 +2557,15 @@ function renderPapers() {
   box.innerHTML = '';
   for (const p of PAPERS) {
     const sw = p.id === 'pearl' ? `linear-gradient(135deg, #f4f1f7, #dfe6ee 45%, #f7eff0)`
-      : p.id === 'tracing' ? `repeating-linear-gradient(45deg, #fff 0 4px, #e3e8ea 4px 8px)` : p.color;
+      : p.foil ? 'linear-gradient(135deg, #f4f6f9, #a9aeb8 38%, #eef1f5 55%, #9aa0ab)' : p.color;
     box.append(el('button', { class: 'paper', 'aria-pressed': String(p.id === state.paper), onclick: () => {
       state.paper = p.id;
       state.paperColor = null;
       $('#paper-color').value = p.color;
+      // 還沒自己選過表面處理時改成不上膜，才看得到紙材本身的紋理與光澤
+      if (!state.lamSet) $('#lam').value = state.lam = 'none';
       renderPapers();
+      renderWhite();
       updateSheetInfo();
       scheduleTextures();
       rebuildGeometry(false);
@@ -2534,14 +2576,65 @@ function renderPapers() {
 // 芯紙的顏色；刷邊上色時整個切面都染到，芯紙也一樣
 function syncCore() { mats.core.set(state.edgeOn ? state.edgeColor : (CORES[dims().core] || CORES.kraft)[1]); }
 
+// 白墨底：牛皮、黑卡與銀箔卡才有。先印白墨再印彩色，沒鋪白的地方透出紙的本色
+function renderWhite() {
+  const box = $('#white-opts'), pap = paper();
+  box.hidden = !pap.white;
+  box.innerHTML = '';
+  if (!pap.white) return;
+  const pick = (id, label, map, value, fn) => {
+    const s = el('select', { id, onchange: (e) => fn(e.target.value) });
+    s.innerHTML = Object.entries(map).map(([k, n]) => `<option value="${k}" ${k === value ? 'selected' : ''}>${n}</option>`).join('');
+    const r = el('div', { class: 'row' });
+    r.append(el('label', { for: id }, label), s);
+    box.append(r);
+  };
+  const mode = whiteMode(), names = sideNames(), single = pap.core && state.foilSide === 'single';
+  const under = pap.foil ? '銀箔' : pap.id === 'black' ? '黑卡' : '牛皮紙';
+  if (pap.core) pick('foil-side', '銀箔面', { single: `只有${names[0]}（${names[1]}為白卡）`, both: '雙面' }, state.foilSide, (v) => { state.foilSide = v; renderWhite(); scheduleTextures(); });
+  pick('white-mode', '白墨', WHITE_MODES, mode, (v) => { state.white[state.paper] = v; renderWhite(); scheduleTextures(); updateRail(); });
+  if (mode !== 'none') box.append(row('白墨濃度', rangeCtl(0.1, 1, 0.05, state.whiteK, (v) => `${Math.round(v * 100)}%`, (v) => { state.whiteK = v; scheduleTextures(); })));
+  const hint = {
+    none: `油墨是半透明的，直接印會透出${under}；圖稿裡的白色等於沒有印。`,
+    whites: `圖稿中的白色印成白墨，其他顏色直接印在${under}上${pap.foil ? '，帶有金屬光澤' : '，顏色較深'}。`,
+    all: `圖稿有畫面的地方先鋪一層白墨，顏色最接近原稿；透明的地方露出${under}。`,
+    upload: `和圖稿同尺寸的檔案，指定哪裡印白墨：白底黑圖時黑色＝白墨；去背 PNG 時有內容的地方＝白墨。沒上傳的面不印白墨，透出${under}。`,
+  }[mode];
+  if (mode === 'upload') {
+    for (const g of artGroups()) for (const side of g.outOnly || single ? ['out'] : ['out', 'in']) {
+      const slot = artKey(side, g.id), a = state.whiteArt[slot], title = `${g.name}${g.outOnly ? '' : names[side === 'out' ? 0 : 1]}白墨`;
+      const set = async (f) => { try { state.whiteArt[slot] = { img: await loadImage(f), name: f.name }; renderWhite(); scheduleTextures(); } catch (e) { alertInline(e.message); } };
+      const r = el('div', { class: 'up mini' }), thumb = el('div', { class: 'thumb' }), warn = a && aspectWarning(a.img, false, g);
+      if (a) thumb.style.backgroundImage = `url(${a.img.src})`;
+      const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': `上傳${title}圖層` });
+      input.addEventListener('change', () => input.files[0] && set(input.files[0]));
+      const up = el('span', { class: 'btn ghost sm filebtn' }, '上傳'), btns = el('div', { class: 'b' });
+      up.append(input); btns.append(up);
+      if (a) btns.append(el('button', { class: 'btn ghost sm', onclick: () => { state.whiteArt[slot] = null; renderWhite(); scheduleTextures(); } }, '清除'));
+      const info = el('div', { class: 't' });
+      info.append(el('b', {}, title), el('small', warn ? { class: 'warn' } : {}, a ? warn || a.name : '尚未上傳'));
+      r.append(thumb, info, btns);
+      r.addEventListener('dragover', (e) => { e.preventDefault(); r.classList.add('drag'); });
+      r.addEventListener('dragleave', () => r.classList.remove('drag'));
+      r.addEventListener('drop', (e) => { e.preventDefault(); r.classList.remove('drag'); if (e.dataTransfer.files[0]) set(e.dataTransfer.files[0]); });
+      box.append(r);
+    }
+  }
+  box.append(el('p', { class: 'hint' }, hint));
+  // 圖稿沒有去背時，整個底（含白色背景）都會被當成要印的內容
+  const solid = artGroups().some((g) => { const a = state.art[artKey('out', g.id)]; return a && !hasAlpha(a.img); });
+  if (solid && (mode === 'whites' || mode === 'all')) box.append(el('p', { class: 'hint white-warn' }, `上傳的圖稿沒有去背，${mode === 'all' ? '整面' : '白色背景也'}會印上白墨，看不到${under}。想露出${under}，請把背景改成透明的 PNG，或改用「${WHITE_MODES.upload}」。`));
+  syncRanges();
+}
+
 function bindPaper() {
   $('#paper-color').value = paper().color;
   $('#paper-color').addEventListener('input', (e) => { state.paperColor = e.target.value; scheduleTextures(120); });
   $('#paper-color-reset').addEventListener('click', () => { state.paperColor = null; $('#paper-color').value = paper().color; scheduleTextures(); });
   $('#lam').innerHTML = LAMINATIONS.map((l) => `<option value="${l.id}">${l.name}</option>`).join('');
   $('#lam').value = state.lam;
-  $('#lam').addEventListener('change', (e) => { state.lam = e.target.value; scheduleTextures(); });
-  $('#edge-on').addEventListener('change', (e) => { state.edgeOn = e.target.checked; mats.edge.color.set(state.edgeOn ? state.edgeColor : state.paperColor || paper().color); syncCore(); });
+  $('#lam').addEventListener('change', (e) => { state.lam = e.target.value; state.lamSet = true; scheduleTextures(); });
+  $('#edge-on').addEventListener('change', (e) => { state.edgeOn = e.target.checked; mats.edge.color.set(state.edgeOn ? state.edgeColor : coreColor()); syncCore(); });
   $('#edge-color').addEventListener('input', (e) => {
     state.edgeColor = e.target.value;
     if (state.edgeOn) { mats.edge.color.set(state.edgeColor); syncCore(); }
@@ -2560,6 +2653,7 @@ function aspectWarning(img, forDisc, g = artGroups()[0]) {
 }
 
 function renderUploads() {
+  renderWhite(); // 白墨的上傳欄位與提醒依版面與圖稿而定
   const box = $('#uploads');
   box.innerHTML = '';
   const names = sideNames();

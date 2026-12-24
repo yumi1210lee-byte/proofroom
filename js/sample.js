@@ -93,10 +93,10 @@ function gridFor(w, h) {
     .sort((a, b) => b.fill - a.fill)[0];
 }
 
-function drawFront(ctx, w, h, kind, { solo }) {
+function drawFront(ctx, w, h, kind, { solo, bare }) {
   const m = Math.min(w, h), pad = m * 0.055, { c, r, u } = gridFor(w, h);
   const top = h - r * u, side = w - c * u;
-  if (kind === 'art') { ctx.fillStyle = PAPER; ctx.fillRect(0, 0, w, h); }
+  if (kind === 'art' && !bare) { ctx.fillStyle = PAPER; ctx.fillRect(0, 0, w, h); }
   for (let k = 0; k < c * r; k++) tile(ctx, WORD[k], (k % c) * u, top + Math.floor(k / c) * u, u, kind, solo);
   if (kind !== 'art') return;
   ctx.fillStyle = ctx.strokeStyle = INK;
@@ -170,11 +170,11 @@ function drawSpine(ctx, w, h, kind) {
 }
 
 // 內側：一面是字，另一面是放大的字母
-function drawInner(ctx, w, h, kind, { turn }) {
+function drawInner(ctx, w, h, kind, { turn, bare }) {
   if (kind !== 'art') return;
   const m = Math.min(w, h), pad = m * 0.055;
   if (turn % 2) {
-    ctx.fillStyle = TILES.O2.bg; ctx.fillRect(0, 0, w, h);
+    if (!bare) { ctx.fillStyle = TILES.O2.bg; ctx.fillRect(0, 0, w, h); }
     tile(ctx, 'O2', (w - m) / 2 + pad, (h - m) / 2 + pad, m - pad * 2, 'art');
     return;
   }
@@ -215,16 +215,17 @@ function drawSide(ctx, w, h, kind) { if (kind === 'art') { ctx.fillStyle = INK; 
 // page：折頁的內頁與折入頁。單數頁是大頁碼加一行字，雙數頁是滿版字母，相鄰的頁顏色不同
 const PAGE_TILES = ['O2', 'R2', 'O3', 'P', 'M', 'F', 'O', 'O4'], PAGE_BG = [LILAC, PAPER, RED, PAPER, GREEN, LILAC, PAPER, BLUE];
 const PAGE_TEXT = [['Print it.', '印出來。'], ['Fold it.', '折起來。'], ['Open it.', '再打開。'], ['Hold it.', '拿在手上。'], ['Read it.', '讀一遍。'], ['Check it.', '對一次色。'], ['Change it.', '再改一次。'], ['Pass it on.', '傳給下一位。']];
-function drawPage(ctx, w, h, kind, { n = 0 }) {
+function drawPage(ctx, w, h, kind, { n = 0, bare }) {
   if (kind !== 'art') return;
+  const ground = (q) => { if (bare && q === PAPER) return; ctx.fillStyle = q; ctx.fillRect(0, 0, w, h); };
   const m = Math.min(w, h), pad = m * 0.055, i = (n >> 1) % PAGE_TILES.length, fs = m * 0.05;
   if (n % 2) {
     const id = PAGE_TILES[i], u = m - pad * 2;
-    ctx.fillStyle = TILES[id].bg; ctx.fillRect(0, 0, w, h);
+    ground(TILES[id].bg);
     tile(ctx, id, (w - u) / 2, h - u - pad, u, 'art');
     ctx.fillStyle = TILES[id].bg === INK ? PAPER : INK;
   } else {
-    ctx.fillStyle = PAGE_BG[i]; ctx.fillRect(0, 0, w, h);
+    ground(PAGE_BG[i]);
     ctx.fillStyle = INK;
     lines(ctx, PAGE_TEXT[i], pad, h - pad - fs * 2.2, fs, { max: w - pad * 2 });
   }
@@ -234,7 +235,8 @@ function drawPage(ctx, w, h, kind, { n = 0 }) {
 const ROLE = { page: drawPage, front: drawFront, back: drawBack, spine: drawSpine, inner: drawInner, fill: drawFill, side: drawSide, plain: drawPlain, blank: () => {} };
 
 // kind: 'art' 或遮罩名稱（title / moon / rings / logo / window）；group：品項分類（album / print / box），決定背面放什麼
-export function sampleCanvas(layout, side, kind, ppm, group = 'print') {
+// bare：印在牛皮、黑卡或銀箔上時，留白的底不印刷，露出紙的本色
+export function sampleCanvas(layout, side, kind, ppm, group = 'print', bare = false) {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(layout.W * ppm));
   c.height = Math.max(1, Math.round(layout.H * ppm));
@@ -254,8 +256,8 @@ export function sampleCanvas(layout, side, kind, ppm, group = 'print') {
     // part：這一片只是整張圖的一部分（開門折的兩扇門合成一張封面、十字折攤開的海報）；rot：折起來會倒過來的頁
     const part = side === 'out' ? p.part : p.inPart, n = side === 'out' ? p.n : p.inN;
     if (side === 'out' && p.rot) { ctx.translate(w, h); ctx.rotate(Math.PI); }
-    if (part) { ctx.translate(-part.x * ppm, -part.y * ppm); ROLE[role](ctx, part.w * ppm, part.h * ppm, kind, { group, solo, turn, n }); }
-    else ROLE[role](ctx, w, h, kind, { group, solo, turn, n });
+    if (part) { ctx.translate(-part.x * ppm, -part.y * ppm); ROLE[role](ctx, part.w * ppm, part.h * ppm, kind, { group, solo, turn, n, bare }); }
+    else ROLE[role](ctx, w, h, kind, { group, solo, turn, n, bare });
     ctx.restore();
   }
   return c;

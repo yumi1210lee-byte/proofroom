@@ -5,25 +5,36 @@ export const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 
 /* ---------- 紙材 ---------- */
 // rough: 表面粗糙度；detail: 紙紋種類；bulk: 每 gsm 的厚度 (µm)；inkDull: 油墨吸收造成的色彩變鈍程度
+// colorVar：紙色不均的程度（畫在紙紋貼圖的透明度裡，貼近看仍然細緻）；white：可以鋪白墨底的紙，值是預設的鋪法（見 WHITE_MODES）
+// foil：裱銀箔的卡紙。metal 不到 1，留一點漫射，反射到暗處時才不會整片變黑；紙紋另外疊一層大片的起伏
+// core：紙芯與未裱面的顏色（銀箔卡是白卡裱銀箔，切邊與背面是白的）
 export const PAPERS = [
-  { id: 'coated-gloss', name: '銅版紙', note: '亮面塗佈', color: '#fbfbf9', rough: 0.3, coat: 0.25, detail: 'smooth', detailStrength: 0.12, bulk: 0.9, inkDull: 0 },
-  { id: 'coated-matte', name: '雪銅紙', note: '霧面塗佈', color: '#f8f8f5', rough: 0.62, detail: 'coated', detailStrength: 0.07, bulk: 1.0, inkDull: 0.03 },
+  { id: 'coated-gloss', name: '銅版紙', note: '亮面塗佈', color: '#fbfbf9', rough: 0.24, coat: 0.45, detail: 'none', detailStrength: 0, bulk: 0.9, inkDull: 0 },
+  { id: 'coated-matte', name: '雪銅紙', note: '霧面塗佈', color: '#f8f8f5', rough: 0.62, detail: 'coated', detailStrength: 0.03, bulk: 1.0, inkDull: 0.03 },
   { id: 'uncoated', name: '模造紙', note: '道林・無塗佈', color: '#f6f4ec', rough: 0.88, detail: 'fiber', detailStrength: 0.5, bulk: 1.25, inkDull: 0.14 },
-  { id: 'kraft', name: '牛皮紙', note: '未漂白', color: '#b48a5f', rough: 0.9, detail: 'kraft', detailStrength: 0.75, bulk: 1.3, inkDull: 0.2, colorVar: 0.1 },
-  { id: 'black', name: '黑卡紙', note: '全透黑', color: '#1d1d1f', rough: 0.8, detail: 'fiber', detailStrength: 0.45, bulk: 1.2, inkDull: 0.1 },
-  { id: 'linen', name: '萊妮紋', note: '布紋美術紙', color: '#f3f0e7', rough: 0.86, detail: 'linen', detailStrength: 0.6, bulk: 1.3, inkDull: 0.12 },
+  { id: 'kraft', name: '牛皮紙', note: '未漂白', color: '#b18c68', rough: 0.9, detail: 'kraft', detailStrength: 0.4, bulk: 1.3, inkDull: 0.16, colorVar: 0.2, white: 'whites' },
+  { id: 'black', name: '黑卡紙', note: '全透黑', color: '#1d1d1f', rough: 0.8, detail: 'fiber', detailStrength: 0.45, bulk: 1.2, inkDull: 0.1, white: 'all' },
+  { id: 'linen', name: '萊妮紙', note: '細十字布紋', color: '#f5f2ea', rough: 0.86, detail: 'linen', detailStrength: 0.62, bulk: 1.3, inkDull: 0.12, colorVar: 0.09 },
   { id: 'felt', name: '蛋殼紋', note: '羊毛氈紋', color: '#f4f1e9', rough: 0.9, detail: 'felt', detailStrength: 1.0, bulk: 1.35, inkDull: 0.14 },
   { id: 'laid', name: '直紋紙', note: '簾紋美術紙', color: '#f1ede2', rough: 0.86, detail: 'laid', detailStrength: 0.9, bulk: 1.3, inkDull: 0.12 },
   { id: 'pearl', name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9 },
+  { id: 'silver', name: '銀箔卡', note: '白卡裱銀箔', color: '#bcbec1', rough: 0.17, detail: 'foil', detailStrength: 0.055, foil: true, bulk: 1.05, inkDull: 0, metal: 0.7, white: 'whites', core: '#f3f2ee' },
   { id: 'recycled', name: '再生紙', note: '含纖維雜點', color: '#e8e2d2', rough: 0.9, detail: 'speck', detailStrength: 0.55, bulk: 1.3, inkDull: 0.16, colorVar: 0.05 },
-  { id: 'tracing', name: '描圖紙', note: '半透明', color: '#f2f5f5', rough: 0.45, detail: 'smooth', detailStrength: 0.1, bulk: 0.9, inkDull: 0.04, opacity: 0.62 },
 ];
+
+// 白墨底：先印一層不透明的白，再印彩色。沒有鋪白的地方，油墨是半透明的，會透出牛皮、黑卡或銀箔的底
+export const WHITE_MODES = {
+  whites: '只印圖稿中的白色',
+  all: '圖稿有畫面的地方全部鋪底',
+  upload: '上傳白墨圖層',
+  none: '不印白墨',
+};
 
 export const LAMINATIONS = [
   { id: 'none', name: '無上膜' },
   { id: 'gloss', name: '亮膜', coat: 1, coatRough: 0.035, detailMul: 0.3 },
-  { id: 'matte', name: '霧膜', rough: 0.58, detailMul: 0.5, dull: 0.03 },
-  { id: 'soft', name: '觸感膜（絲絨膜）', rough: 0.8, detailMul: 0.45, sheen: 0.15, dull: 0.07 },
+  { id: 'matte', name: '霧膜', rough: 0.58, metalRough: 0.4, detailMul: 0.5, dull: 0.03 },
+  { id: 'soft', name: '觸感膜（絲絨膜）', rough: 0.8, metalRough: 0.48, detailMul: 0.45, sheen: 0.15, dull: 0.07 },
   { id: 'varnish', name: '上光油', coat: 0.45, coatRough: 0.14, detailMul: 0.9 },
 ];
 
@@ -52,7 +63,7 @@ export const FINISHES = {
   glitter: { name: '星鑽 / 亮粉 UV', tint: '#92ff5f', sample: 'rings' },
   emboss: { name: '壓凸', tint: '#cff1d2', sample: 'logo' },
   deboss: { name: '壓凹', tint: '#7fd48a', sample: 'logo' },
-  whiteink: { name: '白墨', tint: '#f7f9f7', sample: 'title' },
+  whiteink: { name: '上層白墨', tint: '#f7f9f7', sample: 'title' },
   diecut: { name: '鏤空 / 雷射切割', tint: '#5cc8c2', sample: 'window' },
 };
 
@@ -88,10 +99,11 @@ function fbm(u, v, P, oct, seed) {
 /* ---------- 紙紋細節貼圖（無縫、實體尺寸 TILE_MM） ---------- */
 
 export const TILE_MM = 24;
-const TILE = 512;
+const TILE = 512, FINE = 1024; // 牛皮紙的纖維與萊妮紙的布紋很細，用兩倍的解析度
 const detailCache = {};
 
-function fiberLayer(count, lenMin, lenMax, width, seed) {
+// flow：纖維順著抄紙方向的程度（0 = 任意方向）
+function fiberLayer(count, lenMin, lenMax, width, seed, TILE = 512, flow = 0) {
   const c = document.createElement('canvas');
   c.width = c.height = TILE;
   const ctx = c.getContext('2d');
@@ -100,7 +112,7 @@ function fiberLayer(count, lenMin, lenMax, width, seed) {
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   ctx.lineCap = 'round';
   for (let i = 0; i < count; i++) {
-    const x = rnd() * TILE, y = rnd() * TILE, a = rnd() * Math.PI;
+    const x = rnd() * TILE, y = rnd() * TILE, a = flow ? (rnd() + rnd() + rnd() - 1.5) * Math.PI * (1 - flow) : rnd() * Math.PI;
     const l = lenMin + rnd() * (lenMax - lenMin);
     const dx = Math.cos(a) * l, dy = Math.sin(a) * l;
     ctx.strokeStyle = `rgba(255,255,255,${0.15 + rnd() * 0.35})`;
@@ -119,10 +131,25 @@ function fiberLayer(count, lenMin, lenMax, width, seed) {
   return out;
 }
 
-function detailHeight(type) {
+// 萊妮紙（依台灣紙商的紙樣照片）：成紙後用鋼輥壓上細麻布的織紋。底是筆直、很細的十字網，
+// 其中有些紗線會有一段特別突起，形成長短不一的橫線與直線
+const THREADS = 48; // 每 24 mm 的紗線數（0.5 mm 一條）
+const ramp = (x, a, b) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+function linenHeight(u, v) {
+  const yarn = (across, along, seed) => {
+    const p = across * THREADS + (pnoise(along * 8, across * 8, 8, seed) - 0.5) * 0.22, k = Math.floor(p), f = p - k, id = (k + THREADS) % THREADS;
+    const proud = ramp(pnoise(along * 5, 0.5, 5, seed + 100 + id * 13), 0.52, 0.72) * (0.35 + 0.65 * hash2(id, 9, seed)); // 突起的一段
+    const slub = pnoise(along * 40, 0.5, 40, seed + 900 + id * 7);
+    return Math.pow(Math.sin(Math.PI * f), 0.8) * (0.2 + 0.16 * hash2(id, 3, seed) + 0.14 * slub + 0.6 * proud);
+  };
+  const w = yarn(u, v, 51), e = yarn(v, u, 61);
+  return Math.max(w, e) * 0.75 + (w + e) * 0.25;
+}
+
+function detailHeight(type, TILE) {
   const h = new Float32Array(TILE * TILE);
   const fib = type === 'fiber' || type === 'speck' ? fiberLayer(900, 8, 26, 0.8, 11)
-    : type === 'kraft' ? fiberLayer(1600, 14, 60, 1.1, 23) : null;
+    : type === 'kraft' ? fiberLayer(9000, 6, 28, 0.9, 23, TILE, 0.3) : null;
   for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
     const u = x / TILE, v = y / TILE, i = y * TILE + x;
     let val;
@@ -130,13 +157,15 @@ function detailHeight(type) {
       case 'fiber': case 'speck':
         val = fbm(u, v, 24, 4, 3) * 0.7 + fib[i] * 0.5 + fbm(u, v, 96, 2, 9) * 0.3; break;
       case 'kraft':
-        val = fbm(u, v, 16, 4, 5) * 0.6 + fib[i] * 0.7 + fbm(u, v, 96, 2, 8) * 0.3; break;
-      case 'linen': {
-        const n1 = fbm(u, v, 8, 3, 21) * 3, n2 = fbm(u, v, 8, 3, 31) * 3;
-        const a = Math.pow(Math.abs(Math.sin(Math.PI * 30 * u + n1)), 0.6);
-        const b = Math.pow(Math.abs(Math.sin(Math.PI * 30 * v + n2)), 0.6);
-        val = a * 0.55 + b * 0.55 + fbm(u, v, 64, 3, 4) * 0.25; break;
+        val = fib[i] * 0.4 + fbm(u, v, 160, 2, 8) * 0.5 + fbm(u, v, 40, 2, 9) * 0.35; break;
+      case 'linen':
+        val = linenHeight(u, v) + pnoise(u * 256, v * 256, 256, 4) * 0.08; break;
+      case 'foil': { // 裱在卡紙上的銀箔（依實拍）：近似鏡面，但底紙的纖維會透上來，形成 1 mm 以下的細皺與小凹凸，另有和緩的大片起伏
+        const crease = (n, seed) => 1 - Math.abs(pnoise(u * n + pnoise(u * 20, v * 20, 20, seed + 5) * 1.2, v * n, n, seed) * 2 - 1);
+        val = pnoise(u * 4, v * 4, 4, 15) * 1.3 + crease(34, 18) * 0.12 + crease(68, 19) * 0.1 + pnoise(u * 120, v * 120, 120, 20) * 0.06; break;
       }
+      case 'none':
+        val = 0; break;
       case 'felt':
         val = Math.pow(fbm(u, v, 24, 4, 12), 1.6) * 1.4 + fbm(u, v, 96, 2, 13) * 0.2; break;
       case 'laid': {
@@ -160,11 +189,34 @@ function detailHeight(type) {
   return h;
 }
 
+// 紙色深淺：牛皮紙是深淺交雜的細纖維，再生紙有雜點，萊妮紙凹處較暗。沒有時回傳 null
+function detailShade(type, h, TILE) {
+  if (type !== 'kraft' && type !== 'speck' && type !== 'linen') return null;
+  const out = new Float32Array(TILE * TILE);
+  if (type === 'linen') { for (let i = 0; i < out.length; i++) out[i] = (h[i] - 0.4) * 2; return out; }
+  const kraft = type === 'kraft';
+  const light = kraft && fiberLayer(9000, 6, 28, 0.9, 23, TILE, 0.3), dark = kraft && fiberLayer(7000, 5, 24, 0.9, 71, TILE, 0.3);
+  const fleck = kraft && fiberLayer(150, 5, 22, 1.5, 137, TILE, 0.3); // 少數深色的木質碎屑
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    const i = y * TILE + x, u = x / TILE, v = y / TILE;
+    out[i] = kraft ? (fbm(u, v, 24, 3, 41) - 0.5) * 0.6 + (fbm(u, v, 128, 2, 43) - 0.5) * 1.8 + light[i] * 1.5 - dark[i] * 1.9 - fleck[i] * 2.4
+      : (fbm(u, v, 6, 3, 41) - 0.5) * 1.2 + (h[i] - 0.5) * 0.4;
+  }
+  if (type === 'speck') { // 雜點稍微擴散
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+      if (hash2(x, y, 77) <= 0.9993) continue;
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) out[((y + oy + TILE) % TILE) * TILE + (x + ox + TILE) % TILE] -= 3.6;
+    }
+  }
+  return out;
+}
+
 export function getDetail(type) {
   if (detailCache[type]) return detailCache[type];
-  const h = detailHeight(type);
+  const TILE = type === 'kraft' || type === 'linen' || type === 'foil' ? FINE : 512;
+  const h = detailHeight(type, TILE), shade = detailShade(type, h, TILE);
   const data = new Uint8Array(TILE * TILE * 4);
-  const k = 7; // 高度轉法線的強度
+  const k = 7 * (TILE / 512); // 高度轉法線的強度
   for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
     const xl = (x + TILE - 1) % TILE, xr = (x + 1) % TILE, yu = (y + TILE - 1) % TILE, yd = (y + 1) % TILE;
     const dx = (h[y * TILE + xr] - h[y * TILE + xl]) * k;
@@ -174,7 +226,7 @@ export function getDetail(type) {
     data[i] = (-dx / l * 0.5 + 0.5) * 255;
     data[i + 1] = (dy / l * 0.5 + 0.5) * 255;
     data[i + 2] = (1 / l * 0.5 + 0.5) * 255;
-    data[i + 3] = 255;
+    data[i + 3] = shade ? clamp(0.5 + shade[y * TILE + x] / 8) * 255 : 127.5; // 紙色深淺（0.5 = 不變）
   }
   const tex = new THREE.DataTexture(data, TILE, TILE);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -183,26 +235,7 @@ export function getDetail(type) {
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 8;
   tex.needsUpdate = true;
-  // 紙色不均（牛皮紙、再生紙雜點）
-  let tint = null;
-  if (type === 'kraft' || type === 'speck') {
-    tint = new Float32Array(TILE * TILE);
-    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
-      const i = y * TILE + x, u = x / TILE, v = y / TILE;
-      let f = (fbm(u, v, 6, 3, 41) - 0.5) * 1.2 + (h[i] - 0.5) * 0.4;
-      if (type === 'speck' && hash2(x, y, 77) > 0.9993) f -= 6;
-      tint[i] = f;
-    }
-    if (type === 'speck') { // 雜點稍微擴散
-      const t2 = tint.slice();
-      for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
-        let m = 0;
-        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) m = Math.min(m, t2[((y + oy + TILE) % TILE) * TILE + (x + ox + TILE) % TILE]);
-        tint[y * TILE + x] = Math.min(tint[y * TILE + x], m * 0.6);
-      }
-    }
-  }
-  return (detailCache[type] = { tex, tint });
+  return (detailCache[type] = { tex });
 }
 
 /* ---------- 影像 → 陣列 ---------- */
@@ -314,7 +347,7 @@ function dataTexture(u8, w, h, srgb) {
 
 /**
  * 合成單一面（純運算，不碰 DOM／three.js，也在背景執行緒裡執行，見 createTextureWorker）
- * o: { w, h, ppm, paper, paperRGB, lam, art(RGBA Uint8ClampedArray|null), tint(紙色不均|null), layers:[{type,params,mask}], relief, through, cut }
+ * o: { w, h, ppm, paper, paperRGB, lam, art(RGBA Uint8ClampedArray|null), white(白墨底的範圍 0–1|null), layers:[{type,params,mask}], relief, through, cut }
  * 所有陣列皆為畫布順序（第 0 列在上）；回傳各貼圖的 RGBA 位元組（第 0 列在下）與預覽圖的像素
  */
 export function composeSideData(o) {
@@ -326,27 +359,28 @@ export function composeSideData(o) {
   const irid = new Float32Array(N), detail = new Float32Array(N);
   const holo = new Float32Array(N); // 雷射箔的比例（彩虹條紋只出現在雷射箔上）
   const height = new Float32Array(N);
-  const tint = o.tint;
+  const tone = new Float32Array(N).fill(1); // 紙色深淺透出來的比例（白墨與箔蓋住的地方看不到）
+  const W = o.white, foilBoard = paper.foil;
   const [pr, pg, pb] = o.paperRGB;
-  const dull = (paper.inkDull || 0) + (lam.dull || 0);
-  const baseRough = lam.rough ?? paper.rough;
+  const dull0 = (paper.inkDull || 0) + (lam.dull || 0);
+  const baseRough = foilBoard ? lam.metalRough ?? paper.rough : lam.rough ?? paper.rough; // 霧膜在金屬上仍有光澤
   const baseCoat = lam.coat ?? paper.coat ?? 0;
   const baseCoatR = lam.coatRough ?? 0.12;
   const detailBase = lam.detailMul ?? 1;
-  const cv = paper.colorVar || 0;
   const ad = o.art;
 
   for (let y = 0; y < h; y++) {
-    const ty = (Math.floor((y / ppm / TILE_MM) * TILE) % TILE) * TILE;
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
-      let f = 1;
-      if (tint) f = 1 + tint[ty + (Math.floor((x / ppm / TILE_MM) * TILE) % TILE)] * cv;
-      let r = pr * f, g = pg * f, b = pb * f;
+      // 白墨印在紙與彩色之間：蓋住紙色（或銀箔），彩色才不會被底色吃掉。白墨本身帶一點灰、不完全遮蓋
+      const k = W ? W[i] * 0.97 : 0;
+      let r = pr + (0.945 - pr) * k, g = pg + (0.945 - pg) * k, b = pb + (0.94 - pb) * k;
+      let me = (paper.metal || 0) * (1 - k);
       if (ad) {
         const a = ad[i * 4 + 3] / 255;
         if (a > 0) {
           let ar = ad[i * 4] / 255, ag = ad[i * 4 + 1] / 255, ab = ad[i * 4 + 2] / 255;
+          const dull = dull0 * (1 - 0.6 * k);
           if (dull > 0) { // 油墨滲入紙纖維：飽和度下降、暗部變淺
             const l = 0.2126 * ar + 0.7152 * ag + 0.0722 * ab;
             ar += (l - ar) * dull; ag += (l - ag) * dull; ab += (l - ab) * dull;
@@ -354,11 +388,12 @@ export function composeSideData(o) {
             ar = ar * (1 - lift) + lift * 0.12; ag = ag * (1 - lift) + lift * 0.12; ab = ab * (1 - lift) + lift * 0.12;
           }
           r *= 1 - a + a * ar; g *= 1 - a + a * ag; b *= 1 - a + a * ab;
+          if (foilBoard) me *= 1 - a * 0.6 * (1 - Math.max(ar, ag, ab)); // 濃重的深色會遮住金屬光
         }
       }
       col[i * 3] = r; col[i * 3 + 1] = g; col[i * 3 + 2] = b;
-      rough[i] = baseRough; metal[i] = paper.metal || 0; irid[i] = paper.irid || 0;
-      coat[i] = baseCoat; coatR[i] = baseCoatR; detail[i] = detailBase;
+      rough[i] = baseRough + (Math.max(baseRough, Math.min(baseRough + 0.3, 0.62)) - baseRough) * k; metal[i] = me; irid[i] = (paper.irid || 0) * (1 - k); tone[i] = 1 - k;
+      coat[i] = baseCoat; coatR[i] = baseCoatR; detail[i] = detailBase * (1 - 0.35 * k);
     }
   }
 
@@ -379,6 +414,7 @@ export function composeSideData(o) {
         irid[i] += ((F.irid || 0) - irid[i]) * a;
         holo[i] += ((F.irid ? 1 : 0) - holo[i]) * a;
         detail[i] *= 1 - 0.65 * a;
+        tone[i] *= 1 - a;
         height[i] -= imp[i] * 0.04;
       }
     } else if (L.type === 'spotuv' || L.type === 'glitter') {
@@ -409,6 +445,7 @@ export function composeSideData(o) {
         col[i * 3 + 1] += (0.95 - col[i * 3 + 1]) * a;
         col[i * 3 + 2] += (0.94 - col[i * 3 + 2]) * a;
         rough[i] += (0.72 - rough[i]) * a;
+        metal[i] *= 1 - a; tone[i] *= 1 - a;
       }
     }
   }
@@ -435,7 +472,7 @@ export function composeSideData(o) {
       cU[j] = r; cU[j + 1] = g; cU[j + 2] = b; cU[j + 3] = 255;
       P[i4] = r; P[i4 + 1] = g; P[i4 + 2] = b; P[i4 + 3] = 255;
       ormU[j] = 255; ormU[j + 1] = clamp(rough[i], 0.02, 1) * 255; ormU[j + 2] = clamp(metal[i]) * 255; ormU[j + 3] = 255;
-      coatU[j] = clamp(coat[i]) * 255; coatU[j + 1] = clamp(coatR[i]) * 255; coatU[j + 3] = 255;
+      coatU[j] = clamp(coat[i]) * 255; coatU[j + 1] = clamp(coatR[i]) * 255; coatU[j + 2] = clamp(tone[i]) * 255; coatU[j + 3] = 255;
       if (hasIrid) {
         iridU[j] = clamp(irid[i]) * 255;
         // 薄膜厚度：雷射箔用斜向條紋產生彩虹；珠光紙是均勻的雲母塗層，只有細微的顆粒變化（柔和的珠光，不會出現波浪紋）
@@ -480,17 +517,18 @@ export function surfaceFromData(d) {
 /* ---------- 背景執行緒 ---------- */
 
 // 兩面的起伏與貼圖合成：主執行緒（備援）與背景執行緒共用這一段
-// job: { w, h, ppm, paper, lam, paperRGB, tint, out: { art, layers }, in: { art, layers }, cut }
+// job: { w, h, ppm, lam, out: { art, layers, white, paper, paperRGB }, in: { … }, cut }
 export function composeBoth(job) {
   const { w, h, ppm } = job;
   const relief = { out: reliefHeight(job.out.layers, w, h, ppm), in: reliefHeight(job.in.layers, w, h, ppm) };
   // 另一面的壓凸在這一面透出反向的起伏
   const through = (E) => { if (!E) return null; const r = mirrorX(E, w, h); for (let i = 0; i < r.length; i++) r[i] *= -0.8; return r; };
-  const common = { w, h, ppm, paper: job.paper, lam: job.lam, paperRGB: job.paperRGB, tint: job.tint };
+  const common = { w, h, ppm, lam: job.lam };
+  const face = (f) => ({ art: f.art, layers: f.layers, white: f.white, paper: f.paper, paperRGB: f.paperRGB });
   const cut = job.cut;
   return {
-    out: composeSideData({ ...common, art: job.out.art, layers: job.out.layers, relief: relief.out, through: through(relief.in), cut }),
-    in: composeSideData({ ...common, art: job.in.art, layers: job.in.layers, relief: relief.in, through: through(relief.out), cut: cut && mirrorX(cut, w, h) }),
+    out: composeSideData({ ...common, ...face(job.out), relief: relief.out, through: through(relief.in), cut }),
+    in: composeSideData({ ...common, ...face(job.in), relief: relief.in, through: through(relief.out), cut: cut && mirrorX(cut, w, h) }),
   };
 }
 
@@ -501,7 +539,6 @@ export function createTextureWorker() {
     const fns = [hash2, boxPass, blur, mirrorX, reliefHeight, composeSideData, composeBoth];
     const src = [
       `const clamp = ${clamp.toString()};`,
-      `const TILE_MM = ${TILE_MM}, TILE = ${TILE};`,
       `const FOILS = ${JSON.stringify(FOILS)};`,
       ...fns.map((f) => f.toString()),
       `self.onmessage = (e) => {
@@ -530,8 +567,36 @@ const detailChunk = THREE.ShaderChunk.normal_fragment_maps.replace(
   `vec4 nmS = texture2D( normalMap, vNormalMapUv );
 	vec3 mapN = nmS.xyz * 2.0 - 1.0;
 	vec3 dN = texture2D( detailMap, vNormalMapUv * detailRepeat ).xyz * 2.0 - 1.0;
+	if ( detailWave > 0.0 ) dN.xy += mat2( 0.8, 0.6, -0.6, 0.8 ) * ( texture2D( detailMap, mat2( 0.8, 0.6, -0.6, 0.8 ) * vNormalMapUv * detailRepeat * 0.31 ).xy * 2.0 - 1.0 ) * 1.5; // 銀箔：疊一層更大的起伏，看不出重複
 	mapN.xy = mapN.xy * normalScale + dN.xy * detailStrength * nmS.a;`
 );
+
+// 紙色深淺：取自紙紋貼圖的透明度，另外用放大、模糊的一層打散重複感。白墨與箔蓋住的地方不顯示（光油貼圖的藍色通道）
+const toneChunk = `
+#ifdef USE_NORMALMAP
+{
+  vec2 tuv = vNormalMapUv * detailRepeat;
+  float tn = texture2D( detailMap, tuv ).a + ( texture2D( detailMap, mat2( 0.8, 0.6, -0.6, 0.8 ) * tuv * 0.37, 1.5 ).a - 0.5 ) * 0.5 - 0.5;
+  float show = 1.0;
+  #ifdef USE_CLEARCOATMAP
+    show = texture2D( clearcoatMap, vClearcoatMapUv ).b;
+  #endif
+  diffuseColor.rgb *= max( 0.0, 1.0 + tn * 8.0 * toneStrength * show );
+}
+#endif
+`;
+
+// 銀箔卡：反光由清楚的鏡面與一層寬而柔的散射組成，過亮的地方壓下來；
+// 這樣平放時不會整片爆白，直立面映到暗處時也看得出是銀色
+const foilChunk = `
+if ( detailWave > 0.0 ) {
+  #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+    vec3 broad = getIBLRadiance( geometryViewDir, geometryNormal, 0.85 );
+    vec3 both = mix( radiance, broad, 0.3 );
+    radiance = mix( radiance, both / ( 1.0 + 2.2 * both ) * 1.35, metalnessFactor );
+  #endif
+}
+`;
 
 // 雷射箔：銀色金屬底，彩虹只出現在反光強的地方（像真實的雷射箔：打到光、映出亮處的部分才有虹光，其餘是銀色）。
 // 光照算完後，依反射光（specular）的亮度決定彩虹的比例，色相隨觀看角度與位置大片、緩慢地變化。
@@ -562,17 +627,23 @@ export function createPaperMaterial() {
     detailMap: { value: null },
     detailRepeat: { value: new THREE.Vector2(1, 1) },
     detailStrength: { value: 0.5 },
+    toneStrength: { value: 0 },
+    detailWave: { value: 0 },
   };
   const m = new THREE.MeshPhysicalMaterial({ roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 1 });
   m.userData.u = u;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\nuniform sampler2D detailMap;\nuniform vec2 detailRepeat;\nuniform float detailStrength;')
+      .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\nuniform sampler2D detailMap;\nuniform vec2 detailRepeat;\nuniform float detailStrength;\nuniform float toneStrength;\nuniform float detailWave;')
+      .replace('#include <alphamap_fragment>', toneChunk + '\n#include <alphamap_fragment>')
       .replace('#include <normal_fragment_maps>', detailChunk)
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nif ( detailWave > 0.0 ) material.diffuseColor += diffuseColor.rgb * metalnessFactor * 0.4;')
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + foilChunk)
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nif ( detailWave > 0.0 ) reflectedLight.directSpecular /= 1.0 + 2.5 * metalnessFactor * reflectedLight.directSpecular;')
       .replace('#include <opaque_fragment>', holoChunk + '\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => 'paper-detail-holo';
+  m.customProgramCacheKey = () => 'paper-detail-tone-holo';
   return m;
 }
 
@@ -591,14 +662,13 @@ export function applySurface(mat, s, o) {
   mat.iridescenceIOR = 1.8; mat.iridescenceThicknessRange = [180, 820];
   mat.alphaMap = s.alpha;
   mat.alphaTest = s.alpha ? 0.5 : 0;
-  mat.transparent = o.opacity < 1;
-  mat.opacity = o.opacity;
-  mat.depthWrite = o.opacity >= 1;
   // 絨光（sheen）從 0 變成非 0 會讓材質重新編譯著色器（換上膜時卡一下），所以最小保留一個看不出來的值
   mat.sheen = Math.max(o.sheen, 1e-4); mat.sheenRoughness = 0.85; mat.sheenColor.set(0xffffff); // 觸感膜只要極淡的絨光，太強會像塑膠
   mat.userData.u.detailMap.value = o.detailTex;
   mat.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);
   mat.userData.u.detailStrength.value = o.detailStrength;
+  mat.userData.u.toneStrength.value = o.toneStrength || 0;
+  mat.userData.u.detailWave.value = o.foil ? 1 : 0;
   if (hadAlpha !== !!s.alpha || hadIrid !== !!s.irid) mat.needsUpdate = true;
   mat.needsUpdate = true;
 }
