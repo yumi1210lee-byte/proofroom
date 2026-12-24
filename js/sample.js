@@ -280,32 +280,38 @@ function coins(c, x0, y0, cols, rows, u) {
   for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) { if (i < cols) leaf(x0 + i * u, y0 + j * u, 1); if (j < rows) leaf(x0 + i * u, y0 + j * u, 0); }
 }
 // 紅包正面：滿版的錢紋，中間一個圓放「吉」字，字用方塊拼成
-function drawRedFront(ctx, w, h, kind) {
+function drawRedFront(ctx, w, h, kind, { bare }) {
   const m = Math.min(w, h), f = pen(ctx, kind), wide = w > h * 1.15;
-  if (kind === 'art') ground(ctx, CRIMSON, w, h);
+  if (kind === 'art' && !bare) ground(ctx, CRIMSON, w, h);
   const cols = wide ? Math.max(4, Math.round((w / h) * 4)) : 4, u = w / cols, r = wide ? h * 0.3 : m * 0.34;
   const y0 = wide ? 0 : h * 0.42, n = Math.ceil((h - y0) / u) + 1, x = w / 2, y = wide ? h / 2 : h * 0.42;
+  // 紅包專用紙本身有花紋，只燙一個主圖和一行小字，四邊留白（現成紅包袋燙金要離邊約 18 mm）
+  if (bare) { if (!wide && (kind === 'art' || kind === 'title')) { ctx.fillStyle = kind === 'art' ? GOLD : '#000'; text(ctx, 'Proofroom 打樣室', x, h * 0.83, m * 0.066, { align: 'center', weight: 600 }); } }
+  else {
   // 直式：錢紋只在下半；圓壓在交界，周圍空一圈
   ctx.save();
   ctx.beginPath(); ctx.rect(-2, -2, w + 4, h + 4); disc(ctx, x, y, r * 1.12); ctx.clip('evenodd');
   ctx.beginPath(); ctx.rect(-2, y0, w + 4, h - y0 + 2); ctx.clip();
   f(GOLD, (c) => coins(c, 0, wide ? (h - Math.floor(h / u) * u) / 2 - u : y0, cols, n + 1, u), 'title');
   ctx.restore();
+  }
   f(GOLD, (c) => { disc(c, x, y, r); disc(c, x, y, r * 0.95); }, 'title');
   // 吉：士＋口
   const q = r * 1.02, X = (a) => x + (a - 0.5) * q, Y = (b) => y + (b - 0.5) * q, bar = (c, a, b, ww, hh) => c.rect(X(a), Y(b), ww * q, hh * q), s = 0.085;
   f(GOLD, (c) => { bar(c, 0.04, 0.16, 0.92, s); bar(c, 0.5 - s / 2, 0, s, 0.16); bar(c, 0.5 - s / 2, 0.16 + s, s, 0.2); bar(c, 0.17, 0.445, 0.66, s); }, 'title');
   f(GOLD, (c) => { bar(c, 0.13, 0.65, 0.74, 0.35); bar(c, 0.13 + s, 0.65 + s, 0.74 - 2 * s, 0.35 - 2 * s); }, 'title');
 }
-function drawRedFill(ctx, w, h, kind) { if (kind === 'art') ground(ctx, CRIMSON, w, h); }
-function drawRedFlap(ctx, w, h, kind) {
-  drawRedFill(ctx, w, h, kind);
-  if (h < w * 0.3) return; // 短蓋只有底色
+// bare：紙本身就是紅的，不印底色
+function drawRedFill(ctx, w, h, kind, { bare }) { if (kind === 'art' && !bare) ground(ctx, CRIMSON, w, h); }
+function drawRedFlap(ctx, w, h, kind, o) {
+  drawRedFill(ctx, w, h, kind, o);
+  if (o.bare || h < w * 0.3) return; // 現成紅包只燙正面；短蓋只有底色
   const r = Math.min(h, w) * 0.13;
   pen(ctx, kind)(GOLD, (c) => { const y = h * 0.52; disc(c, w / 2, y, r); disc(c, w / 2, y, r * 0.86); c.rect(w / 2 - r * 0.32, y - r * 0.32, r * 0.64, r * 0.64); }, 'title');
 }
-function drawRedBack(ctx, w, h, kind) {
-  drawRedFill(ctx, w, h, kind);
+function drawRedBack(ctx, w, h, kind, o) {
+  drawRedFill(ctx, w, h, kind, o);
+  if (o.bare) return;
   const m = Math.min(w, h);
   if (kind === 'art') { ctx.fillStyle = GOLD; text(ctx, 'Proofroom 打樣室', w / 2, h - m * (w > h ? 0.13 : 0.3), m * 0.055, { align: 'center' }); }
 }

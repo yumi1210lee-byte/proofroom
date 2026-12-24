@@ -7,7 +7,7 @@ import { FOLDS } from './folds.js';
 import { ENVELOPES } from './envelopes.js';
 
 export const BLEED = 3;
-export const GSM_OPTIONS = [128, 157, 200, 250, 300, 350, 400, 450, 600];
+export const GSM_OPTIONS = [100, 128, 157, 200, 250, 300, 350, 400, 450, 600];
 
 const DEG = Math.PI / 180;
 

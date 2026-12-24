@@ -339,7 +339,7 @@ export const ENVELOPES = [
     ],
   }, 'mail', true),
   define({
-    id: 'redpacket', name: '紅包袋', sub: '方口・圓口・橫式', gsm: 128, open: 1,
+    id: 'redpacket', name: '紅包袋', sub: '方口・圓口・橫式', redPaper: true, gsm: 100, open: 1,
     dims: { w: 90, h: 180, style: 'side', pose: 'lie' },
     presets: RED_SIZES,
     options: [

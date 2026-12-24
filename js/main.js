@@ -12,6 +12,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves } from './products.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
 import { PAPERS, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
 import { CATEGORIES, getCategory, pageCategory, pageHref, HUB_HREF } from './catalog.js';
@@ -108,6 +109,8 @@ const PHOTO_BATCH = ['ig11', 'ig45', 'story', 'wide'];
 
 const product = () => getProduct(state.product);
 const paper = () => PAPERS.find((p) => p.id === state.paper);
+// 這個品項可以選的紙：紅包袋用紅包專用紙（紙的原色當底），另外留模造紙給紅色用印的；其他品項不列紅包紙
+const papersFor = (P) => (P.redPaper ? [...PAPERS.filter((p) => p.red), PAPERS.find((p) => p.id === 'uncoated')] : PAPERS.filter((p) => !p.red));
 const whiteMode = () => state.white[state.paper] || paper().white || 'none';
 // 切邊與沒有印刷的紙面：銀箔卡是白卡紙芯
 const coreColor = () => paper().core || state.paperColor || paper().color;
@@ -2109,7 +2112,7 @@ function prepareTextures() {
   };
   const imgId = (img) => (img._pid ||= ++imgSeq);
 
-  const artData = {}, bare = !!pap.white;
+  const artData = {}, bare = pap.red ? 'red' : !!pap.white;
   const groups = artGroups();
   for (const side of ['out', 'in']) {
     if (groups.length === 1) {
@@ -2129,7 +2132,7 @@ function prepareTextures() {
     });
   }
 
-  const sampleMask = (side, name) => cached(`sample-${side}-${name}`, () => coverage(readPixels(sampleCanvas(layout, side, name, ppm, product().group)), false));
+  const sampleMask = (side, name) => cached(`sample-${side}-${name}-${!!pap.red}`, () => coverage(readPixels(sampleCanvas(layout, side, name, ppm, product().group, pap.red ? 'red' : false)), false));
 
   const bySide = { out: [], in: [] };
   let cut = null;
@@ -2159,8 +2162,8 @@ function prepareTextures() {
     bySide[L.side].push({ type: L.type, params: L.params, mask: m, id: L.id });
   }
 
-  // 銀箔卡單面裱箔時，內側是白卡
-  const back = pap.core && state.foilSide === 'single' ? { ...pap, metal: 0, foil: false, rough: 0.72, color: pap.core, inkDull: 0.05 } : null;
+  // 銀箔卡單面裱箔時，內側是白卡；單面染紅的紅包紙，內側是白的
+  const back = pap.core && (pap.red || state.foilSide === 'single') ? { ...pap, metal: 0, foil: false, rough: 0.72, color: pap.core, inkDull: 0.05 } : null;
   const whiteOf = (k) => {
     const mode = whiteMode();
     if (mode === 'none' || !artData[k] || (k === 'in' && back)) return null;
@@ -2188,7 +2191,13 @@ function prepareTextures() {
     }
     return m && state.whiteK < 1 ? m.map((v) => v * state.whiteK) : m;
   };
-  const face = (k) => { const q = (k === 'in' && back) || pap; return { paper: q, paperRGB: hexToRgb(q === back ? back.color : state.paperColor || pap.color), white: whiteOf(k) }; };
+  const face = (k) => { const q = (k === 'in' && back) || pap; return { paper: q, paperRGB: hexToRgb(q === back ? back.color : state.paperColor || pap.color), white: whiteOf(k), print: printOf(k) }; };
+  // 紅包紙的花紋；內側看到的是左右相反的同一張紙
+  const printOf = (k) => {
+    const p = pap.print;
+    if (!p || (k === 'in' && !p.both)) return null;
+    return { mask: cached(`print-${p.kind}-${k}`, () => paperPattern(p.kind, layout.W, layout.H, w, h, k === 'in')), rgb: hexToRgb(p.color), metal: p.metal, rough: p.rough };
+  };
   const side = (k) => ({ ...face(k), art: artData[k] ? artData[k].data : null, layers: bySide[k].map((L) => ({ type: L.type, params: L.params, mask: L.mask })) });
   const job = { w, h, ppm, lam, out: side('out'), in: side('in'), cut };
   return { job, apply: (r) => applyTextures(r, bySide, w, h) };
@@ -2390,11 +2399,25 @@ function bindProductCat() {
   for (const b of $('#prod-cat').children) b.addEventListener('click', () => { productCat = b.dataset.g; renderProducts(); });
 }
 
+// 換到紅包袋（或換走）時，紙材與上膜各自記住：紅包袋預設鳳花紋、不上膜，回到其他品項時還原
+const paperMemo = {};
+function swapPaper(from, to) {
+  if (!!from.redPaper === !!to.redPaper) return;
+  const key = (P) => (P.redPaper ? 'red' : 'main');
+  paperMemo[key(from)] = { paper: state.paper, paperColor: state.paperColor, lam: state.lam };
+  Object.assign(state, paperMemo[key(to)] || (to.redPaper ? { paper: 'red-phoenix', paperColor: null, lam: 'none' } : { paper: 'uncoated', paperColor: null }));
+  $('#paper-color').value = state.paperColor || paper().color;
+  $('#lam').value = state.lam;
+  renderPapers();
+  renderWhite();
+}
 function selectProduct(id) {
   if (anim.active) stopAnim();
+  const before = product();
   state.product = id;
   const P = product(), wasWall = camera.up.z !== 0;
   state.gsm = P.gsm;
+  swapPaper(before, P);
   applyWallMode();
   if (wasWall !== onWall()) setRoll(0);
   state.open = P.open ?? 0;
@@ -2557,8 +2580,9 @@ function renderPapers() {
   const box = $('#papers');
   box.innerHTML = '';
   let group = '';
-  for (const p of PAPERS) {
-    const g = p.art ? '美術紙材' : '常用紙材';
+  $('#paper-color-row').hidden = !!paper().red; // 紅包紙以原色當底，不用選顏色
+  for (const p of papersFor(product())) {
+    const g = p.red ? '紅包專用紙' : product().redPaper ? '白紙（紅色用印的）' : p.art ? '美術紙材' : '常用紙材';
     if (g !== group) { group = g; box.append(el('div', { class: 'grp-label' }, g)); }
     const sw = p.id === 'pearl' ? `linear-gradient(135deg, #f4f1f7, #dfe6ee 45%, #f7eff0)`
       : p.foil ? 'linear-gradient(135deg, #f4f6f9, #a9aeb8 38%, #eef1f5 55%, #9aa0ab)' : p.color;
@@ -2593,13 +2617,13 @@ function renderWhite() {
     r.append(el('label', { for: id }, label), s);
     box.append(r);
   };
-  const mode = whiteMode(), names = sideNames(), single = pap.core && state.foilSide === 'single';
-  const under = pap.foil ? '銀箔' : pap.id === 'black' ? '黑卡' : '牛皮紙';
-  if (pap.core) pick('foil-side', '銀箔面', { single: `只有${names[0]}（${names[1]}為白卡）`, both: '雙面' }, state.foilSide, (v) => { state.foilSide = v; renderWhite(); scheduleTextures(); });
+  const mode = whiteMode(), names = sideNames(), single = pap.foil && state.foilSide === 'single';
+  const under = pap.red ? '紅紙' : pap.foil ? '銀箔' : pap.id === 'black' ? '黑卡' : '牛皮紙';
+  if (pap.foil) pick('foil-side', '銀箔面', { single: `只有${names[0]}（${names[1]}為白卡）`, both: '雙面' }, state.foilSide, (v) => { state.foilSide = v; renderWhite(); scheduleTextures(); });
   pick('white-mode', '白墨', WHITE_MODES, mode, (v) => { state.white[state.paper] = v; renderWhite(); scheduleTextures(); updateRail(); });
   if (mode !== 'none') box.append(row('白墨濃度', rangeCtl(0.1, 1, 0.05, state.whiteK, (v) => `${Math.round(v * 100)}%`, (v) => { state.whiteK = v; scheduleTextures(); })));
   const hint = {
-    none: `油墨是半透明的，直接印會透出${under}；圖稿裡的白色等於沒有印。`,
+    none: pap.red ? '圖稿直接印在紅紙上：深色印得出來，白色與淺色會透成紅色，所以白底的圖稿不必去背。要印白色或淺色，選有鋪白墨的方式。' : `油墨是半透明的，直接印會透出${under}；圖稿裡的白色等於沒有印。`,
     whites: `圖稿中的白色印成白墨，其他顏色直接印在${under}上${pap.foil ? '，帶有金屬光澤' : '，顏色較深'}。`,
     all: `圖稿有畫面的地方先鋪一層白墨，顏色最接近原稿；透明的地方露出${under}。`,
     upload: `和圖稿同尺寸的檔案，指定哪裡印白墨：白底黑圖時黑色＝白墨；去背 PNG 時有內容的地方＝白墨。沒上傳的面不印白墨，透出${under}。`,

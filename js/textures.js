@@ -9,6 +9,8 @@ export const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 // foil：裱銀箔的卡紙。metal 不到 1，留一點漫射，反射到暗處時才不會整片變黑；紙紋另外疊一層大片的起伏
 // core：紙芯與未裱面的顏色（銀箔卡是白卡裱銀箔，切邊與背面是白的）
 // 前五種是常用紙材，其餘（art）在介面上歸為美術紙材
+// red：紅包專用紙，只出現在紅包袋。紙本身就是紅的，圖案直接印或燙在上面；print 是印在正面的花紋（見 patterns.js）：油墨的顏色、金屬感與粗糙度，both 是兩面都有
+// 有 core 的是單面染紅、背面與切邊為白（依紅包紙商的規格表），其餘整張紙都是紅的
 export const PAPERS = [
   { id: 'coated-gloss', name: '銅版紙', note: '亮面塗佈', color: '#fbfbf9', rough: 0.24, coat: 0.45, detail: 'none', detailStrength: 0, bulk: 0.9, inkDull: 0 },
   { id: 'coated-matte', name: '雪銅紙', note: '霧面塗佈', color: '#f8f8f5', rough: 0.62, detail: 'coated', detailStrength: 0.03, bulk: 1.0, inkDull: 0.03 },
@@ -21,6 +23,12 @@ export const PAPERS = [
   { id: 'pearl', art: true, name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9 },
   { id: 'silver', art: true, name: '銀箔卡', note: '白卡裱銀箔', color: '#bcbec1', rough: 0.17, detail: 'foil', detailStrength: 0.055, foil: true, bulk: 1.05, inkDull: 0, metal: 0.7, white: 'whites', core: '#f3f2ee' },
   { id: 'recycled', art: true, name: '再生紙', note: '含纖維雜點', color: '#e8e2d2', rough: 0.9, detail: 'speck', detailStrength: 0.55, bulk: 1.3, inkDull: 0.16, colorVar: 0.05 },
+  { id: 'red-phoenix', red: true, name: '鳳花紋', note: '金羽紋・背白', color: '#d91c0a', rough: 0.6, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'phoenix', color: '#f08a4e', metal: 0.35, rough: 0.4 } },
+  { id: 'red-maple', red: true, name: '楓葉紋', note: '細線葉片・背白', color: '#d6261c', rough: 0.58, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'maple', color: '#f3957a', metal: 0.3, rough: 0.4 } },
+  { id: 'red-strand', red: true, name: '金絲紋', note: '棉絲紋・背白', color: '#cf1607', rough: 0.68, detail: 'coated', detailStrength: 0.12, bulk: 1.2, inkDull: 0.06, white: 'none', core: '#f3efec', print: { kind: 'strand', color: '#f2cd94', metal: 0.35, rough: 0.4 } },
+  { id: 'red-velvet', red: true, name: '絲絨紋', note: '素面細壓紋', color: '#c61518', rough: 0.74, detail: 'satin', detailStrength: 0.6, bulk: 1.3, inkDull: 0.08, white: 'none' },
+  { id: 'red-star', red: true, name: '滿天星', note: '銀色亮點', color: '#b8172f', rough: 0.68, detail: 'fiber', detailStrength: 0.22, bulk: 1.2, inkDull: 0.06, white: 'none', print: { kind: 'star', color: '#f4e4e2', metal: 0.75, rough: 0.25, both: true } },
+  { id: 'red-linen', red: true, name: '紅萊妮', note: '細十字布紋', color: '#b5142b', rough: 0.8, detail: 'linen', detailStrength: 0.55, bulk: 1.3, inkDull: 0.1, white: 'none', colorVar: 0.06 },
 ];
 
 // 白墨底：先印一層不透明的白，再印彩色。沒有鋪白的地方，油墨是半透明的，會透出牛皮、黑卡或銀箔的底
@@ -179,6 +187,10 @@ function detailHeight(type, TILE) {
         const rib = 0.5 + 0.5 * Math.sin(2 * Math.PI * 40 * (u + v) + n);
         const thread = 0.5 + 0.5 * Math.sin(2 * Math.PI * 80 * u + fbm(u, v, 12, 2, 43) * 2);
         val = rib * 0.75 + thread * rib * 0.15 + fbm(u, v, 64, 2, 44) * 0.12; break;
+      }
+      case 'satin': { // 絲絨紋（紅包紙）：很細、略斜的短橫紋，像緞面的織理
+        const s = v * 100 + u * 30 + (pnoise(u * 20, v * 20, 20, 81) - 0.5) * 1.6;
+        val = (0.5 + 0.5 * Math.sin(2 * Math.PI * s)) * (0.25 + 0.75 * pnoise(u * 60, v * 60, 60, 82)) * 0.55 + pnoise(u * 160, v * 160, 160, 83) * 0.25; break;
       }
       case 'coated': // 塗佈紙：只有極細的顆粒，沒有低頻的起伏
         val = fbm(u, v, 128, 2, 1) * 0.25; break;
@@ -348,7 +360,7 @@ function dataTexture(u8, w, h, srgb) {
 
 /**
  * 合成單一面（純運算，不碰 DOM／three.js，也在背景執行緒裡執行，見 createTextureWorker）
- * o: { w, h, ppm, paper, paperRGB, lam, art(RGBA Uint8ClampedArray|null), white(白墨底的範圍 0–1|null), layers:[{type,params,mask}], relief, through, cut }
+ * o: { w, h, ppm, paper, paperRGB, print(紙上印的花紋：{ mask: 0–255, rgb, metal, rough }|null), lam, art(RGBA Uint8ClampedArray|null), white(白墨底的範圍 0–1|null), layers:[{type,params,mask}], relief, through, cut }
  * 所有陣列皆為畫布順序（第 0 列在上）；回傳各貼圖的 RGBA 位元組（第 0 列在下）與預覽圖的像素
  */
 export function composeSideData(o) {
@@ -368,15 +380,17 @@ export function composeSideData(o) {
   const baseCoat = lam.coat ?? paper.coat ?? 0;
   const baseCoatR = lam.coatRough ?? 0.12;
   const detailBase = lam.detailMul ?? 1;
-  const ad = o.art;
+  const ad = o.art, pt = o.print;
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
       // 白墨印在紙與彩色之間：蓋住紙色（或銀箔），彩色才不會被底色吃掉。白墨本身帶一點灰、不完全遮蓋
       const k = W ? W[i] * 0.97 : 0;
-      let r = pr + (0.945 - pr) * k, g = pg + (0.945 - pg) * k, b = pb + (0.94 - pb) * k;
-      let me = (paper.metal || 0) * (1 - k);
+      const q = pt ? pt.mask[i] / 255 : 0; // 紅包紙的花紋：先印在紙上，圖稿再印上去
+      const qr = pr + ((pt ? pt.rgb[0] : 0) - pr) * q, qg = pg + ((pt ? pt.rgb[1] : 0) - pg) * q, qb = pb + ((pt ? pt.rgb[2] : 0) - pb) * q;
+      let r = qr + (0.945 - qr) * k, g = qg + (0.945 - qg) * k, b = qb + (0.94 - qb) * k;
+      let me = ((paper.metal || 0) + (pt ? pt.metal * q : 0)) * (1 - k);
       if (ad) {
         const a = ad[i * 4 + 3] / 255;
         if (a > 0) {
@@ -393,7 +407,8 @@ export function composeSideData(o) {
         }
       }
       col[i * 3] = r; col[i * 3 + 1] = g; col[i * 3 + 2] = b;
-      rough[i] = baseRough + (Math.max(baseRough, Math.min(baseRough + 0.3, 0.62)) - baseRough) * k; metal[i] = me; irid[i] = (paper.irid || 0) * (1 - k); tone[i] = 1 - k;
+      const ro = pt ? baseRough + (Math.min(pt.rough, baseRough) - baseRough) * q : baseRough;
+      rough[i] = ro + (Math.max(baseRough, Math.min(baseRough + 0.3, 0.62)) - ro) * k; metal[i] = me; irid[i] = (paper.irid || 0) * (1 - k); tone[i] = 1 - k;
       coat[i] = baseCoat; coatR[i] = baseCoatR; detail[i] = detailBase * (1 - 0.35 * k);
     }
   }
@@ -525,7 +540,7 @@ export function composeBoth(job) {
   // 另一面的壓凸在這一面透出反向的起伏
   const through = (E) => { if (!E) return null; const r = mirrorX(E, w, h); for (let i = 0; i < r.length; i++) r[i] *= -0.8; return r; };
   const common = { w, h, ppm, lam: job.lam };
-  const face = (f) => ({ art: f.art, layers: f.layers, white: f.white, paper: f.paper, paperRGB: f.paperRGB });
+  const face = (f) => ({ art: f.art, layers: f.layers, white: f.white, paper: f.paper, paperRGB: f.paperRGB, print: f.print });
   const cut = job.cut;
   return {
     out: composeSideData({ ...common, ...face(job.out), relief: relief.out, through: through(relief.in), cut }),

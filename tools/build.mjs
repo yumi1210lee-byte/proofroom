@@ -15,7 +15,7 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 // 類別清單直接從 catalog.js 讀，主頁連結與頁面標題都跟著它
 const { CATEGORIES } = await import(new URL('../js/catalog.js', import.meta.url));
 
-const ORDER = ['catalog', 'boxes', 'folds', 'envelopes', 'products', 'textures', 'sample', 'dieline', 'main'];
+const ORDER = ['catalog', 'boxes', 'folds', 'envelopes', 'products', 'textures', 'patterns', 'sample', 'dieline', 'main'];
 const externals = new Set();
 const chunks = [];
 
