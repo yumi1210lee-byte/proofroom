@@ -425,12 +425,12 @@ function cartonSheet(k, g) {
     const at = (l, q) => Math.abs(inside(l, q) - shift(l)) < 1e-6 && onLine(l, q);
     return flat(pts, f.at, f.o, { r: f.ex, u: neg3(f.ey), n: f.n }, { ...opts, fold: (a, b) => lines.some((l) => at(l, a) && at(l, b)) || !!opts.hide?.(a, b) });
   };
-  // 沿折線折 phi（正 = 往內側折）；from / to：折線兩側的半寬。回傳折過去那一面的座標系
+  // 沿折線折 phi（正 = 往內側折）；from / to：折線兩側的半寬（from 兩端不同時給 [起, 迄]）。回傳折過去那一面的座標系
   const crease = (f, l, phi, from, to, opts) => {
     const a2 = [-l.d[1], l.d[0]], D = vec(f, l.d), A = vec(f, a2), s0 = shift(l);
     const o = f.o.clone().add(vec(f, [l.p[0] - l.d[0] * s0 - f.at[0], l.p[1] - l.d[1] * s0 - f.at[1]]));
     const T = (s) => (s < 0.5 ? -s0 * (1 - 2 * s) : R * (2 * s - 1));
-    const h = bend(o, D, f.n, A, phi, [-from, from], [-to, to], (s, q) => [l.p[0] + a2[0] * q + l.d[0] * T(s), l.p[1] + a2[1] * q + l.d[1] * T(s)], { caps: k.flute ? mats.edge : mats.out, wave: Math.abs(l.d[0]) > 0.5, ...opts });
+    const h = bend(o, D, f.n, A, phi, Array.isArray(from) ? from : [-from, from], [-to, to], (s, q) => [l.p[0] + a2[0] * q + l.d[0] * T(s), l.p[1] + a2[1] * q + l.d[1] * T(s)], { caps: k.flute ? mats.edge : mats.out, wave: Math.abs(l.d[0]) > 0.5, ...opts });
     const ax = (i) => h.d.clone().multiplyScalar(l.d[i]).addScaledVector(A, a2[i]);
     return { at: [l.p[0] + l.d[0] * R, l.p[1] + l.d[1] * R], o: h.o, ex: ax(0), ey: ax(1), n: h.n };
   };
@@ -749,12 +749,14 @@ function trayPieces(L, W, H, ox, oy, { pre = '', group, double, rim, th = 0.8, r
   for (const [id, name, yf, e] of [['wallF', names[1], oy, -1], ['wallB', names[2], y1, 1]]) {
     const Y = (v) => yf + e * v, box = (a, b) => [Math.min(Y(a), Y(b)), b - a];
     const row = (rid, rname, a, b, inset, poly, role = rWall) => { const [y, h] = box(a, b); piece(id + rid, role, rname, ox + inset, y, L - 2 * inset, h, poly?.map(([q, v]) => [ox + q, Y(v)])); };
-    row('', name, 0, H, 0);
+    // 飛機盒：上蓋壓過正面牆，正面牆矮一個紙厚；角片要收在側牆框邊下面，也矮一個紙厚
+    const cut = double ? 1 : th + 0.3, Hw = !double && e < 0 ? H - cut : H;
+    row('', name, 0, Hw, 0);
     line(ox, yf, x1, yf);
     // 角片：上下各縮一點，折進左右雙層牆的中間
     const flaps = (rid, a, b, inset) => {
       for (const [sd, xf, dx] of [['L', ox + inset, -1], ['R', x1 - inset, 1]]) {
-        const pts = [[0, a + 1], [FL * 0.94, a + 2], [FL, a + 2 + FL * 0.05], [FL, b - 3], [FL * 0.94, b - 1.6], [0, b - 1]], [y, h] = box(a, b);
+        const pts = [[0, a + 1], [FL * 0.94, a + 2], [FL, a + 2 + FL * 0.05], [FL, b - cut - 2], [FL * 0.94, b - cut - 0.6], [0, b - cut]], [y, h] = box(a, b);
         piece(id + rid + sd, rSide, rid ? '內角片' : '角片', Math.min(xf, xf + dx * FL), y, FL, h, pts.map(([q, v]) => [xf + dx * q, Y(v)]));
         line(xf, Y(a), xf, Y(b));
       }
@@ -793,29 +795,32 @@ function trayPieces(L, W, H, ox, oy, { pre = '', group, double, rim, th = 0.8, r
 function buildTray(k, g, { pre = '', double, rim, hinge }) {
   const { t, mats } = k, sheet = cartonSheet(k, g), { panel, crease, R } = sheet;
   const P = (id) => k.piece(pre + id), Q = Math.PI / 2, low = t + 0.06, cut = { caps: mats.edge };
-  const b = P('base'), L = b.w, W = b.h, H = P('wallF').h, cx = b.x + L / 2, cy = b.y + W / 2;
+  const b = P('base'), L = b.w, W = b.h, H = P('wallB').h, cx = b.x + L / 2, cy = b.y + W / 2;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const root = { at: [cx, cy], o: V(0, 0, 0), ex: V(1, 0, 0), ey: V(0, 1, 0), n: V(0, 0, -1) };
   const box = (p) => p.poly || [[p.x, p.y], [p.x + p.w, p.y], [p.x + p.w, p.y + p.h], [p.x, p.y + p.h]];
   const back = (l) => ({ ...l, d: [-l.d[0], -l.d[1]], dn: 0 }); // 同一條折線，從折過去的那一片看
   const N = { p: [cx, b.y], d: [0, -1] }, S = { p: [cx, b.y + W], d: [0, 1] }, E = { p: [b.x + L, cy], d: [1, 0] }, O = { p: [b.x, cy], d: [-1, 0] };
-  panel(box(b), root, [N, S, E, O], { slots: b.slots });
+  // 飛機盒的正面牆比底板窄（兩側是耳片插入的縫），底板的前角照樣做滿、露出切面
+  const dF = double ? low : 2 * low + 0.1, hF = L / 2 - dF - R;
+  if (double) panel(box(b), root, [N, S, E, O], { slots: b.slots });
+  else panel([[b.x, b.y], [cx - hF - 0.03, b.y], [cx - hF, b.y], [cx + hF, b.y], [cx + hF + 0.03, b.y], [b.x + L, b.y], [b.x + L, b.y + W], [b.x, b.y + W]], root, [{ ...N, half: hF }, S, E, O], { slots: b.slots });
   let top = null;
   for (const [id, line, e] of [['wallF', N, -1], ['wallB', S, 1]]) {
     const p = P(id), lim = { x0: p.x, x1: p.x + p.w }, y0 = line.p[1], yT = y0 + e * H;
-    const f = crease(root, line, Q, L / 2 - R, L / 2 - low - R, { lim });
-    // 兩端接角片：折線比外牆低一層，角片才會貼在左右外牆的內側
+    // 兩端接角片：折線比外牆低一層，角片才會貼在左右外牆的內側；飛機盒的正面再低一層，留出耳片插入的縫
+    const dc = e < 0 ? dF : low, f = crease(root, line, Q, !double && e < 0 ? hF : L / 2 - R, L / 2 - dc - R, { lim });
     const ends = (frame, ids, ya, yb, half, dn, phi) => ids.map((q, i) => {
       const s = i ? 1 : -1, l = { p: [cx + s * half, (ya + yb) / 2], d: [s, 0], dn };
       const h = Math.abs(yb - ya) / 2;
       if (double) { panel(P(q).poly, crease(frame, l, phi, h - R, h - 2.2, cut), [back(l)]); return l; }
-      // 飛機盒：頂端與牆的裁切邊齊高（低 1 mm），底端做到底板的折角裡，盒角才不會留洞
-      const v0 = 0.35 * t, v1 = 2 * h - 1, m = { ...l, p: [l.p[0], ya + (e * (v0 + v1)) / 2] }, f2 = crease(frame, m, phi, (v1 - v0) / 2, (v1 - v0) / 2, cut);
+      // 飛機盒：頂端收在側牆的框邊下面，底端做到底板的折角裡，盒角才不會留洞
+      const v0 = 0.35 * t, v1 = 2 * h - t - 0.3, m = { ...l, p: [l.p[0], ya + (e * (v0 + v1)) / 2] }, f2 = crease(frame, m, phi, (v1 - v0) / 2, (v1 - v0) / 2, cut);
       const root0 = P(q).poly, inY = ([x, y]) => [x, ya + e * clamp(e * (y - ya), R, v1)];
       panel(root0.map(inY), f2, [back(m)]);
       return l;
     });
-    const el = ends(f, [id + 'L', id + 'R'], y0, yT, L / 2, low, Q);
+    const el = ends(f, [id + 'L', id + 'R'], y0, yT, L / 2, dc, Q);
     const lines = [back(line), ...el];
     if (double) {
       const l2 = { p: [cx, yT], d: [0, e] }, l3 = { p: [cx, yT + e * rim], d: [0, e] }, l4 = { p: [cx, yT + e * (rim + H)], d: [0, e], dn: low };
@@ -831,16 +836,16 @@ function buildTray(k, g, { pre = '', double, rim, hinge }) {
       continue;
     }
     // 頂端是裁切邊；飛機盒的背面牆中段接上蓋
-    const yc = yT - e * 1, leaf = hinge && e > 0 ? { p: [cx, yT], d: [0, e], half: hinge } : null, a = cx - hinge, c = cx + hinge;
+    const yc = yT - e * (e < 0 ? t + 0.3 : 1), leaf = hinge && e > 0 ? { p: [cx, yT], d: [0, e], half: hinge } : null, a = cx - hinge, c = cx + hinge;
     panel([[p.x, y0], [p.x, yc], ...(leaf ? [[a, yc], [a, yT], [c, yT], [c, yc]] : []), [p.x + L, yc], [p.x + L, y0]], f, leaf ? [...lines, leaf] : lines, { lim: e > 0 ? { y1: yT } : { y0: yT } });
     if (leaf) top = { f, leaf };
   }
   for (const [sd, line] of [['L', O], ['R', E]]) {
     const dx = line.d[0], w = P('side' + sd), rm = P('rim' + sd), q = P('in' + sd), hr = (Math.max(...rm.poly.map(([, y]) => y)) - Math.min(...rm.poly.map(([, y]) => y))) / 2;
     const at = (v) => ({ p: [line.p[0] + dx * v, cy], d: [dx, 0] }), l2 = { ...at(H), half: hr }, l3 = at(H + rim), l4 = { ...at(2 * H + rim), dn: 2 * low };
-    const f = crease(root, line, Q, W / 2 - R, W / 2 - 0.05, {});
-    // 外牆頂端：框邊以外的兩小段是裁切邊
-    // 浪板：這兩小段直接做到框邊的高度，盒角才不會缺一塊
+    // 後端讓出背面牆的折角；飛機盒的前端沒有折角要讓，做滿到底板邊
+    const hb = W / 2 - R, hf = double ? hb : W / 2 - 0.05, f = crease(root, line, Q, dx > 0 ? [-hf, hb] : [-hb, hf], W / 2 - 0.05, {});
+    // 外牆頂端：框邊以外的兩小段是裁切邊；浪板直接做到框邊的高度，盒角才不會缺一塊
     const xt = l2.p[0], x0 = line.p[0], xe = xt - dx * (double ? R : 0.4), y0 = w.y + 0.05, y1 = w.y + W - 0.05, hs = double ? hr : hr + 0.03;
     panel([[x0, y0], [xe, y0], [xe, cy - hs], [xt, cy - hr], [xt, cy + hr], [xe, cy + hs], [xe, y1], [x0, y1]], f, [back(line), l2]);
     const f2 = crease(f, l2, Q, hr, hr, cut);
@@ -855,29 +860,30 @@ function buildTray(k, g, { pre = '', double, rim, hinge }) {
   return { ...sheet, L, W, H, cx, hinge: top, back, cut, low };
 }
 
-// 飛機盒：盤的背面牆接上蓋。上蓋兩側是整面的側翼，前緣有插舌；插舌兩端的耳片折向盒內，夾在側翼與內牆之間
+// 飛機盒：盤的背面牆接上蓋。上蓋兩側是整面的側翼，收進盒內；前緣的插舌蓋在正面牆外側，兩端的耳片往後折，插進前角外牆與角片之間的縫
 function mailerLayout(d) {
-  const L = d.w, W = d.d, H = d.h, th = boardT(d), rim = Math.max(3, th * 3.3);
-  const tk = rim + 0.35, leaf = tk + th + 0.25; // 插舌、上蓋的兩側各縮多少
+  const L = d.w, W = d.d, H = d.h, th = boardT(d), rim = Math.max(3, th * 4 + 0.5), fr = foldR(d.flute, th);
+  // 左右牆的夾層由外到內：外牆、插舌的耳片、角片、內牆，所以框邊至少四層紙寬
+  const tk = th + 0.1, leaf = rim + 0.35; // 插舌（折線貼著外牆內側）、上蓋（卡在左右框邊之間）的兩側各縮多少
   const FL = Math.min(H * 1.05, W * 0.42), ox = Math.max(2 * H + rim, FL), oy = H;
   const { pieces, folds } = trayPieces(L, W, H, ox, oy, { rim, th, roles: ['back', 'fill', 'side'], names: ['底板', '正面牆', '背面牆', '左牆', '右牆'] });
   const add = (id, role, name, x, y, w, h, poly) => pieces.push({ id, role, name, inName: `${name}（內側）`, inRole: 'blank', x, y, w, h, ...(poly ? { poly } : {}) });
-  const room = H - 2 * th - 0.8, Lw = L - 2 * leaf, x0 = ox + leaf, Lt = L - 2 * tk, xt = ox + tk, yL = oy + W + H; // room：盒內可用的高度
-  const TH = Math.max(room * 0.94, H * 0.5), wd = Math.min(room * 0.96, Lw * 0.46), EL = Math.min(W * 0.42, H * 0.85, Lw * 0.4);
-  add('lid', 'front', '上蓋', x0, yL, Lw, W);
-  add('lidTuck', 'fill', '前插舌', xt, yL + W, Lt, TH);
-  folds.push({ x1: x0, y1: yL, x2: x0 + Lw, y2: yL }, { x1: x0, y1: yL + W, x2: x0 + Lw, y2: yL + W });
+  const room = H - 2 * th - 0.8, Lw = L - 2 * leaf, x0 = ox + leaf, Lt = L - 2 * tk, xt = ox + tk, yL = oy + W + H, Wl = W + th + 0.1; // room：盒內可用的高度；Wl：上蓋多出一個紙厚，插舌才會落在正面牆外側
+  // 耳片以插舌的折線為圓心、轉出來時不能碰到底板，所以下緣是半徑 reach 的圓弧
+  const reach = H - fr - 0.4, ea = fr + 0.05, e0 = Math.min(3, reach * 0.12), EL = Math.min(W * 0.42, Math.sqrt(Math.max(0.01, reach ** 2 - (ea + e0 * 2) ** 2)) * 0.94), er = Math.min(e0, EL * 0.3);
+  const TH = Math.max(reach + 0.1, H - Math.min(0.8, H * 0.05)), wd = Math.min(room * 0.96, Lw * 0.46);
+  add('lid', 'front', '上蓋', x0, yL, Lw, Wl);
+  add('lidTuck', 'fill', '前插舌', xt, yL + Wl, Lt, TH, [[0, 0], [Lt, 0], [Lt, reach], [Lt - fr * 1.5, TH], [fr * 1.5, TH], [0, reach]].map(([q, v]) => [xt + q, yL + Wl + v]));
+  folds.push({ x1: x0, y1: yL, x2: x0 + Lw, y2: yL }, { x1: x0, y1: yL + Wl, x2: x0 + Lw, y2: yL + Wl });
   for (const [sd, dx] of [['L', -1], ['R', 1]]) {
     const xf = dx < 0 ? x0 : x0 + Lw, xe = dx < 0 ? xt : xt + Lt, left = (x, w) => Math.min(x, x + dx * w), rad = Math.min(wd * 0.25, 9);
-    const w0 = foldR(d.flute, th), w1 = W - w0 - th - 0.15; // 兩端做到折角旁邊，盒角不留縫
+    const w0 = fr, w1 = W - th - 0.3; // 後端做到折角旁邊，前端停在正面牆內側
     add('wing' + sd, 'side', '側翼', left(xf, wd), yL + w0, wd, w1 - w0, rounded([[0, w0], [wd, W * 0.13], [wd, W * 0.75], [0, w1]], [0, rad, rad, 0]).map(([q, v]) => [xf + dx * q, yL + v]));
-    // 耳片：靠上蓋那側是小圓角，外側是大圓弧
-    const a = W + Math.min(1.2, TH * 0.1), b = W + TH, ry = (b - a) * 0.7, r = Math.min(3, EL * 0.2, (b - a) * 0.2);
-    const arc = Array.from({ length: 17 }, (_, i) => { const q = (Math.PI / 2) * (i / 16); return [EL * 0.1 + EL * 0.9 * Math.cos(q), b - ry + ry * Math.sin(q)]; });
-    add('ear' + sd, 'fill', '耳片', left(xe, EL), yL + W, EL, TH, [[0, a], [EL - r, a], [EL - r * 0.3, a + r * 0.3], [EL, a + r], ...arc, [0, b]].map(([q, v]) => [xe + dx * q, yL + v]));
-    folds.push({ x1: xf, y1: yL + w0, x2: xf, y2: yL + w1 }, { x1: xe, y1: yL + a, x2: xe, y2: yL + b });
+    const a0 = Math.asin(EL / reach), arc = Array.from({ length: 17 }, (_, i) => { const q = a0 * (1 - i / 16); return [reach * Math.sin(q), reach * Math.cos(q)]; });
+    add('ear' + sd, 'fill', '耳片', left(xe, EL), yL + Wl + ea, EL, reach - ea, [[0, ea], [EL - er, ea], [EL - er * 0.3, ea + er * 0.3], [EL, ea + er], ...arc].map(([q, v]) => [xe + dx * q, yL + Wl + v]));
+    folds.push({ x1: xf, y1: yL + w0, x2: xf, y2: yL + w1 }, { x1: xe, y1: yL + Wl + ea, x2: xe, y2: yL + Wl + reach });
   }
-  return { W: 2 * ox + L, H: yL + W + TH, pieces, folds, tray: { rim } };
+  return { W: 2 * ox + L, H: yL + Wl + TH, pieces, folds, tray: { rim, reach } };
 }
 
 const ease = (v, a, b) => { const u = clamp((v - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
@@ -885,36 +891,36 @@ const ease = (v, a, b) => { const u = clamp((v - a) / (b - a), 0, 1); return u *
 function buildMailer(k) {
   const g = new THREE.Group(), { t } = k, Q = Math.PI / 2, P = (id) => k.piece(id);
   const lid = P('lid'), tk = P('lidTuck'), Lw = lid.w, Lt = tk.w, TH = tk.h;
-  const { W, hinge, panel, crease, ball, back, R, cut } = buildTray(k, g, { rim: k.layout.tray.rim, hinge: Lw / 2 });
+  const { hinge, panel, crease, ball, back, R, cut } = buildTray(k, g, { rim: k.layout.tray.rim, hinge: Lw / 2 });
   const cx = lid.x + Lw / 2;
-  // 上蓋往後掀，最開約 110°。插舌離開盒口前保持垂直，之後放鬆；側翼與耳片都和轉動方向平行，掀開後才稍微張開
-  const theta = k.open * 1.92, clear = Math.asin(Math.min(1, TH / (W - 2 * R))), e1 = ease(theta, clear, clear + 0.4), e2 = ease(theta, 1.15, 1.8);
+  const WL = lid.h, reach = k.layout.tray.reach;
+  // 打開的順序和實物一樣：先把前插舌往外翻平，兩側耳片以折線為圓心從前角的縫轉出來，再掀上蓋（最開約 110°）。
+  // 耳片高過盒口之後插舌與耳片才放鬆；側翼和轉動方向平行，掀開後才稍微張開
+  const pull = Q * ease(k.open, 0, 0.27), theta = 1.92 * Math.max(0, (k.open - 0.25) / 0.75) ** 1.15;
+  const clear = Math.asin(Math.min(1, reach / WL)), e1 = ease(theta, clear, clear + 0.4), e2 = ease(theta, 1.15, 1.8);
   const mix = (a, b, e) => a + (b - a) * e;
   const f = crease(hinge.f, hinge.leaf, Q - theta, Lw / 2, Lw / 2, cut);
-  const front = { p: [cx, lid.y + W], d: [0, 1], dn: t + 0.1, half: Lw / 2 };
+  const front = { p: [cx, lid.y + WL], d: [0, 1], half: Lw / 2 };
   const side = (id, half) => ['L', 'R'].map((sd) => { const p = P(id + sd), dx = sd === 'L' ? -1 : 1, ys = p.poly.filter(([x]) => Math.abs(x - cx - dx * half) < 0.01).map(([, y]) => y), y0 = Math.min(...ys), y1 = Math.max(...ys); return { p, y0, y1, l: { p: [cx + dx * half, (y0 + y1) / 2], d: [dx, 0], half: (y1 - y0) / 2 } }; });
   const wings = side('wing', Lw / 2), ears = side('ear', Lt / 2), x0 = cx - Lw / 2, x1 = cx + Lw / 2, xa = cx - Lt / 2, xb = cx + Lt / 2;
-  // 最靠近前緣的那一小段折線要讓出插舌的折角
-  const yTop = lid.y + W - R - front.dn - 0.05;
-  for (const w of wings) { w.y1 = Math.min(w.y1, yTop); w.l = { ...w.l, p: [w.l.p[0], (w.y0 + w.y1) / 2], half: (w.y1 - w.y0) / 2 }; }
   const y0 = lid.y, [wl, wr] = wings;
-  panel([[x0, y0], [x1, y0], [x1, wr.y0], [x1, wr.y1], [x1, lid.y + W], [x0, lid.y + W], [x0, wl.y1], [x0, wl.y0]], f, [back(hinge.leaf), front, ...wings.map((w) => w.l)]);
+  panel([[x0, y0], [x1, y0], [x1, wr.y0], [x1, wr.y1], [x1, lid.y + WL], [x0, lid.y + WL], [x0, wl.y1], [x0, wl.y0]], f, [back(hinge.leaf), front, ...wings.map((w) => w.l)]);
   for (const { p, l, y1 } of wings) {
     const f2 = crease(f, l, mix(Q, 1.15, e2), l.half, l.half, cut);
     panel(p.poly.map(([x, y]) => [x, Math.min(y, y1)]), f2, [back(l)]);
   }
-  // 上蓋的四個盒角：三片折角之間補成圓角。上蓋往後掀平時，後面兩角跟著縮掉
-  for (const [y, r] of [[lid.y + W - R - front.dn, R], [lid.y + R, R * clamp((Q - theta) / Q, 0, 1)]]) for (const e of [-1, 1]) {
-    if (r < 0.05) continue;
-    const p = [cx + e * (Lw / 2 - R), y];
+  // 上蓋後面兩個盒角：折角之間補成圓角，往後掀平時跟著縮掉
+  const r = R * clamp((Q - theta) / Q, 0, 1);
+  if (r > 0.05) for (const e of [-1, 1]) {
+    const p = [cx + e * (Lw / 2 - R), lid.y + R];
     ball(f.o.clone().addScaledVector(f.ex, p[0] - f.at[0]).addScaledVector(f.ey, p[1] - f.at[1]).addScaledVector(f.n, -r), r * 0.99, p[0], p[1]);
   }
-  const f3 = crease(f, front, mix(Q + Math.min(theta, clear), 1.05, e1), Lw / 2, Lw / 2, cut);
+  const f3 = crease(f, front, mix(Q - pull, 1.05, e1), Lw / 2, Lw / 2, cut);
   // 插舌比上蓋寬：折線兩端外側多出的部分是裁切邊
   const ys = tk.y + R + 0.05, yb = tk.y + TH;
   for (const e of ears) { e.y0 = Math.max(e.y0, ys); e.l = { ...e.l, p: [e.l.p[0], (e.y0 + e.y1) / 2], half: (e.y1 - e.y0) / 2 }; }
   const [el, er] = ears;
-  panel([[x0, tk.y], [x1, tk.y], [x1, ys], [xb, ys], [xb, er.y0], [xb, yb], [xa, yb], [xa, el.y0], [xa, ys], [x0, ys]], f3, [back(front), ...ears.map((e) => e.l)]);
+  panel([[x0, tk.y], [x1, tk.y], [x1, ys], [xb, ys], [xb, er.y0], [xb, er.y1], [xb - R * 1.5, yb], [xa + R * 1.5, yb], [xa, el.y1], [xa, el.y0], [xa, ys], [x0, ys]], f3, [back(front), ...ears.map((e) => e.l)]);
   for (const { p, l, y0: ye } of ears) {
     const f4 = crease(f3, l, mix(Q, 1.05, e1), l.half, l.half, cut);
     panel(p.poly.map(([x, y]) => [x, Math.max(y, ye)]), f4, [back(l)]);
