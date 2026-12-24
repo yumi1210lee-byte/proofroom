@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { pushBack, BOXES } from './boxes.js';
+import { FOLDS } from './folds.js';
 
 export const BLEED = 3;
 export const GSM_OPTIONS = [128, 157, 200, 250, 300, 350, 400, 450, 600];
@@ -1668,7 +1669,7 @@ export function digipakNeeds(d) {
 
 export const PRODUCTS = [
   {
-    id: 'flat', group: 'print', name: '平面印刷品', sub: '名片・明信片・海報',
+    id: 'flat', group: 'print', kind: 'sheet', name: '平面印刷品', sub: '名片・明信片・海報',
     dims: { w: 148, h: 100, r: 0 }, fields: ['w', 'h', 'r'], gsm: 350,
     sides: ['正面', '背面'],
     presets: [
@@ -1687,7 +1688,7 @@ export const PRODUCTS = [
     },
   },
   {
-    id: 'fold', group: 'print', name: '對折卡', sub: '賀卡・邀請卡',
+    id: 'fold', group: 'print', kind: 'fold', name: '對折卡', sub: '賀卡・邀請卡',
     dims: { w: 105, h: 148 }, fields: ['w', 'h'], gsm: 300, open: 0.18,
     presets: [['A6 對折 105 × 148', 105, 148], ['方形對折 140 × 140', 140, 140], ['DL 對折 99 × 210', 99, 210]],
     layout: (d) => spineLayout(d.w, d.h, 0, { back: '封底', front: '封面' }),
@@ -1702,6 +1703,7 @@ export const PRODUCTS = [
       return g;
     },
   },
+  ...FOLDS,
   {
     id: 'lp12', group: 'album', name: '黑膠 12" 單封套', sub: '314 × 314 mm',
     dims: { w: 314, h: 314, vinyl: 'black', inner: 'none', innerWear: 'used' }, fields: ['w', 'h'], gsm: 350, disc: 0.35, discLabel: '黑膠圓標', discMM: 100,

@@ -109,9 +109,10 @@ const paper = () => PAPERS.find((p) => p.id === state.paper);
 const lamination = () => LAMINATIONS.find((l) => l.id === state.lam);
 const dims = () => (state.dimsBy[state.product] ||= { ...product().dims });
 const thickness = () => product().thick?.(dims()) ?? (state.gsm * paper().bulk) / 1000; // 浪板依楞型，其他依磅數
-// 盒子立在桌上，不能掛在牆上：牆面場景只對其他類別有效（偏好設定保留）
-const onWall = () => state.wall && product().group !== 'box';
-const hasBackWall = () => state.backWall && product().group === 'box';
+// 盒子與站立的折頁立在桌上，不能掛在牆上：牆面場景只對平放的品項有效（偏好設定保留）
+const stands = () => product().group === 'box' || !!product().upright?.(dims());
+const onWall = () => state.wall && !stands();
+const hasBackWall = () => state.backWall && stands();
 const sideNames = () => product().sides || ['外側', '內側'];
 
 /* ================= 3D 場景 ================= */
@@ -360,7 +361,8 @@ function updateFillRim(sweep = 0) {
 }
 
 // 桌面
-const table = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0xd8d8d6, roughness: 0.95 }));
+// 桌面稍微往後推，接觸陰影才不會閃爍；不能反過來把陰影往前拉，會蓋到貼著桌面的薄紙
+const table = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0xd8d8d6, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 0.5, polygonOffsetUnits: 1 }));
 // 紙面的深淺斑駁在著色器裡以桌面座標計算（扭曲的多層 simplex noise），整張桌面都不會重複，也沒有格狀的規律
 const MOTTLE_GLSL = `
 uniform float uMottle;
@@ -425,7 +427,7 @@ function updateBackWall() {
   if (bounds.isEmpty()) return;
   // 距離以盒子的大小為單位，換尺寸時比例不變
   const d = dims();
-  backWall.position.z = bounds.min.z - 0.01 - (state.wallGap * Math.max(d.w, d.h, d.d)) / 100;
+  backWall.position.z = bounds.min.z - 0.01 - (state.wallGap * Math.max(d.w, d.h, d.d || 0)) / 100;
 }
 // 光源的方位角：背後有牆時光不能從牆後面來，自動換到同一側的前方
 function lightAz(sweep = 0) {
@@ -450,7 +452,7 @@ const contact = (() => {
   const group = new THREE.Group();
   group.position.y = 0.0002;
   const planeGeo = new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2);
-  const plane = new THREE.Mesh(planeGeo, new THREE.MeshBasicMaterial({ map: target.texture, transparent: true, depthWrite: false, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -0.5, polygonOffsetUnits: -1 }));
+  const plane = new THREE.Mesh(planeGeo, new THREE.MeshBasicMaterial({ map: target.texture, transparent: true, depthWrite: false, opacity: 0.55 }));
   plane.renderOrder = 1;
   plane.scale.y = -1;
   group.add(plane);
@@ -765,6 +767,13 @@ function supportPoints(root, proj) {
   let wx = 0, wy = 0, ws = 0;
   const walk = (o) => {
     if (o.userData.noBounds || !o.visible) return; // 抽出的唱片／光碟等不計（與取景範圍一致）
+    if (o.userData.support) { // 折頁是一整張網格，改用各頁的四角
+      for (const { pts: q, w } of o.userData.support) {
+        for (const p of q) { const r = proj(v.set(...p).applyMatrix4(o.matrixWorld)); pts.push(r); wx += (r[0] * w) / q.length; wy += (r[1] * w) / q.length; }
+        ws += w;
+      }
+      return;
+    }
     if (o.isMesh && o.material !== undefined) {
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       const b = o.geometry.boundingBox;
@@ -841,13 +850,14 @@ function compositionsFor(P, d) {
 }
 function allCompositions(P, d) {
   const list = [['single', '單品（依目前的開合與視角）'], ['pair', '正反面並排'], ['diag', '對角雙件']];
-  if (P.open !== undefined) list.push(['openClosed', '闔上＋打開（對角）']);
+  if (P.open !== undefined) list.push(['openClosed', P.group === 'print' && P.upright?.(d) ? '闔上＋打開（並排）' : '闔上＋打開（對角）']);
   if (P.disc !== undefined) list.push(['reveal', '唱片／光碟抽出一半'], ['revealPair', '一件收好＋一件抽出（並排）']);
   if (P.id === 'digipak' && d.booklet !== 'none') list.push(['spread', '歌本攤開（黏貼式，參考圖）']);
   const up = P.upright?.(d); // 立著的盒子不疊起來，改成在桌面上排開
   list.push(['fan', up ? '多件弧形排列' : '多件扇形堆疊'], ['stagger', up ? '前後錯開排列' : '錯位排列'], ['tile', '多張平鋪（排滿畫面）']);
-  if (P.group === 'print') list.push(['stack', '一疊＋一張展示']);
-  list.push(['float', '懸浮'], ['podium', '放在台座上']);
+  if (P.group === 'print' && !up) list.push(['stack', '一疊＋一張展示']);
+  if (P.group !== 'print' || !up) list.push(['float', '懸浮']); // 站立的折頁前後很深，懸浮時會互相穿過
+  list.push(['podium', '放在台座上']);
   return list;
 }
 
@@ -1051,6 +1061,13 @@ function arrange(root, instance, comp) {
     case 'openClosed': {
       // 依闔上與全開各自的佔地錯開，上下間距至少兩者半高相加再留一點空，打開的蓋子不會壓到另一件
       const closed = measure({ open: 0 }), opened = measure({ open: 1 });
+      if (up && product().group === 'print') {
+        // 站立的折頁打開後很寬，會擋住後面那件：左右並排，打開的那件用目前的開合（完全攤平站不住）
+        const o = { open: Math.max(0.25, fz ? fz.states[0].open : state.open) }, w = measure(o).w, g = closed.w * 0.25;
+        put({ open: 0 }, -(w + g) / 2, 0);
+        put(o, (closed.w + g) / 2, 0);
+        break;
+      }
       const dy = (closed.h + opened.h) / 2 + Math.max(closed.h, opened.h) * 0.08;
       put({ open: 0 }, -opened.w * 0.18, dy / 2);
       put({ open: 1 }, closed.w * 0.18, -dy / 2);
@@ -1763,6 +1780,8 @@ function mountOnWall(obj) {
 
 // 切換桌面／牆面：鏡頭 up、旋轉限制、視角按鈕名稱
 function applyWallMode() {
+  // 站立的折頁很薄，光從後方來時正面全暗；還沒自己調過光線方向時，改由左前方打光
+  if (!state.azSet) { state.az = product().group === 'print' && stands() ? -43 : -137; $('#az').value = state.az; }
   camera.up.set(0, onWall() ? 0 : 1, onWall() ? -1 : 0);
   controls._quat.setFromUnitVectors(camera.up, new THREE.Vector3(0, 1, 0));
   controls._quatInverse.copy(controls._quat).invert();
@@ -1771,11 +1790,11 @@ function applyWallMode() {
   if (lab) lab.textContent = onWall() ? '牆面顏色' : '桌面顏色';
   const tl = document.querySelector('label[for="table-tex"]');
   if (tl) tl.textContent = onWall() ? '牆面材質' : '桌面材質';
-  const box = product().group === 'box';
+  const box = stands();
   $('#wall-row').hidden = box;
   $('#backwall-row').hidden = !box;
   $('#backwall-opts').hidden = !hasBackWall();
-  $('#comp-lead').textContent = box ? '選擇盒子的擺放方式，也可以在商品背後加一面牆。換構圖時視角不會變，下一步可以邊看邊調整光線。' : '先選放在桌面或掛在牆上，再選擺放方式。換構圖時視角不會變，下一步可以邊看邊調整光線。';
+  $('#comp-lead').textContent = box ? '選擇擺放方式，也可以在商品背後加一面牆。換構圖時視角不會變，下一步可以邊看邊調整光線。' : '先選放在桌面或掛在牆上，再選擺放方式。換構圖時視角不會變，下一步可以邊看邊調整光線。';
   $('#wall-opts').hidden = !onWall();
   $('#frame-tone-row').hidden = !state.mount.startsWith('frame');
   $('#hang-gap-row').hidden = state.mount !== 'clips';
@@ -2294,7 +2313,7 @@ function renderProducts() {
     box.innerHTML = '';
     let kind = null;
     for (const P of PRODUCTS.filter((p) => p.group === g)) {
-      if (P.kind && P.kind !== kind) { kind = P.kind; box.append(el('div', { class: 'chip-kind' }, BOX_KINDS[kind])); } // 盒型依主要材質分組
+      if (P.kind && P.kind !== kind) { kind = P.kind; box.append(el('div', { class: 'chip-kind' }, { ...BOX_KINDS, sheet: '單張', fold: '折頁' }[kind])); } // 盒型依主要材質分組
       box.append(el('button', { class: 'chip', 'aria-pressed': String(P.id === state.product), onclick: () => selectProduct(P.id) }, `<b>${P.name}</b><small>${P.sub}</small>`));
     }
   }
@@ -2405,9 +2424,12 @@ function renderOptions() {
   if (!P.options) return;
   const apply = (o) => {
     // reframe：換擺放方式（平放／站立）時外形差很多，重新取景
-    if (o.geometryOnly) { updateSheetInfo(); rebuildGeometry(o.reframe ? 'keep' : false, true); if (P.options.some((x) => x.when)) renderOptions(); return; }
+    if (o.geometryOnly) {
+      // 折頁在平放與站立之間切換：場景（牆面／桌面）與可用的構圖跟著變
+      if (o.key === 'pose' && P.group === 'print') { const was = camera.up.z !== 0; applyWallMode(); if (was !== onWall()) setRoll(0); syncCompList(); }
+      updateSheetInfo(); rebuildGeometry(o.reframe ? 'keep' : false, true); if (P.options.some((x) => x.when)) renderOptions(); return; }
     renderOptions();
-    rebuildLayout(false);
+    rebuildLayout(o.refit ? 'keep' : false);
   };
   let group = null;
   for (const o of P.options) {
@@ -2858,7 +2880,7 @@ function bindScene() {
     invalidate();
   });
   $('#az').value = state.az;
-  $('#az').addEventListener('input', (e) => { state.az = +e.target.value; updateLight(); });
+  $('#az').addEventListener('input', (e) => { state.az = +e.target.value; state.azSet = true; updateLight(); });
   // 場景：桌面／牆面。切換後重新組裝（掛法道具）並回到正面（俯視）取景
   $('#wall').value = onWall() ? 'wall' : 'table';
   $('#wall').addEventListener('change', (e) => { state.wall = e.target.value === 'wall'; applyWallMode(); setRoll(0); syncCompList(); rebuildGeometry('top', true); });
@@ -3042,9 +3064,9 @@ function renderPhotoComps() {
   const up = product().upright?.(dims());
   const notes = {
     spread: '已自動切換為「不附托盤、歌本可翻開、靠近書背」，外盒與歌本攤平。要展示的跨頁在「品項與尺寸」的「攤開頁面」選，各跨頁圖稿在「圖稿」上傳。',
-    openClosed: '左上為闔上、右下為完全打開。',
-    fan: up ? '多件盒子圍成弧形、朝向中央；太近時會自動往外移，不會重疊。' : '多件相同的品項，適合展示整套或限定版。',
-    stagger: up ? '多件盒子一前一後斜向排開；太近時會自動往外移，不會重疊。' : '多件斜向錯開排成一列，預設正反交錯，一次看到兩面。',
+    openClosed: product().group === 'print' && up ? '左邊闔上、右邊打開；打開多少用畫面下方的「開合」調整。' : '左上為闔上、右下為完全打開。',
+    fan: up ? '多件圍成弧形、朝向中央；太近時會自動往外移，不會重疊。' : '多件相同的品項，適合展示整套或限定版。',
+    stagger: up ? '多件一前一後斜向排開；太近時會自動往外移，不會重疊。' : '多件斜向錯開排成一列，預設正反交錯，一次看到兩面。',
     stack: '一疊卡片加一張展示卡，常用於名片。疊在下面的都是正面朝上、闔上的狀態。',
     tile: '同一件斜排成滿版，四周延伸到畫面外；滾輪拉近拉遠可以改變畫面中的件數。桌面換成品牌色，效果最明顯。',
     float: '各件懸浮在桌面上方；離桌高度從每件最低點算起，影子落在桌面上。',
@@ -3447,7 +3469,7 @@ const ANIMS = {
   sweep: { name: '燙金掃光（光源左右掃過）', ok: () => true },
 };
 // 打開到多少比較好看（未列出 = 完全打開）
-const ANIM_OPEN = { fold: 0.8, jewel: 0.72 };
+const ANIM_OPEN = { fold: 0.8, jewel: 0.72, zigzag: 0.72, gate: 0.8, roll: 0.9, window: 0.9, twice: 0.88 };
 const ANIM_DISC = 1; // 唱片／光碟抽出的位置（滑桿最右：抽出大半、露出圓標）
 
 function buildAnim(id) {
