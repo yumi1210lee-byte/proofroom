@@ -98,6 +98,7 @@ window.proofroomBoot = (() => {
         </div>
       </details>
       <input type="file" id="proj-file" accept=".proofroom,application/json" hidden aria-label="開啟專案檔">
+      <button id="btn-spec" class="btn ghost" aria-haspopup="dialog">規格與檢查</button>
       <div class="dl-wrap" data-download>
         <button id="btn-svg" class="btn ghost" aria-haspopup="true">下載刀模 SVG</button>
         <div class="dl-pop svg-pop" id="svg-pop" hidden></div>
@@ -115,8 +116,9 @@ window.proofroomBoot = (() => {
         </div>
         <label class="check"><input type="checkbox" id="die-art" checked> 圖稿</label>
         <label class="check"><input type="checkbox" id="die-finish" checked> 後加工範圍</label>
+        <label class="check" title="裁切線往內 3 mm，重要的文字和圖不要放進來"><input type="checkbox" id="die-safe" checked> 安全範圍</label>
         <div class="legend">
-          <span><i style="--c:#e6007e"></i>裁切</span><span><i class="dash" style="--c:#0093d0"></i>折線</span><span><i class="dot" style="--c:#e5484d"></i>出血 3 mm</span>
+          <span><i style="--c:#e6007e"></i>裁切</span><span><i class="dash" style="--c:#0093d0"></i>折線</span><span><i class="dot" style="--c:#e5484d"></i>出血 3 mm</span><span><i class="band" style="--c:#2fa36b"></i>安全範圍 3 mm</span>
         </div>
         <div class="legend fin" id="die-fin-legend" aria-label="後加工範圍"></div>
       </div>
@@ -303,9 +305,10 @@ window.proofroomBoot = (() => {
         <div class="row" id="hang-gap-row"><label for="hang-gap">離牆距離</label><input type="range" id="hang-gap" min="0.03" max="0.8" step="0.01"></div>
         <div class="row" id="frame-tone-row"><label for="frame-tone">畫框顏色</label><select id="frame-tone"></select></div>
       </div>
-      <div class="row">
-        <label for="ph-comp">構圖</label>
-        <select id="ph-comp"></select>
+      <div class="comp-pick">
+        <div class="grp-label" id="comp-label">擺放方式</div>
+        <div class="comp-tiles" id="comp-tiles" role="group" aria-labelledby="comp-label"></div>
+        <select id="ph-comp" class="sr" tabindex="-1" aria-hidden="true"></select>
       </div>
       <div class="comp-opts" id="ph-comp-opts" hidden></div>
       <p class="hint" id="ph-note"></p>
@@ -314,6 +317,9 @@ window.proofroomBoot = (() => {
     <section class="sec" id="sec-scene">
       <h2><span class="n">06 / SCENE</span>光線與場景</h2>
       <p class="lead">調整光線角度與桌面（牆面），讓紙紋、燙金反光更明顯，畫面維持上一步選的構圖；下方的視角按鈕與滑桿可以轉動與開合。</p>
+      <div class="grp-label" id="scenes-label">快速場景</div>
+      <div class="scenes" id="scenes" role="group" aria-labelledby="scenes-label"></div>
+      <div class="grp-label">細部調整</div>
       <div class="row">
         <label for="light">光線</label>
         <select id="light"></select>
@@ -394,6 +400,35 @@ window.proofroomBoot = (() => {
     <p class="foot">3D 畫面為示意，實際色彩與效果請以實體打樣為準。</p>
   </aside>
 </div>
+<dialog id="spec" class="sheet-dlg" aria-labelledby="spec-title">
+  <div class="spec-in">
+    <header>
+      <h2 id="spec-title">規格與送印前檢查</h2>
+      <button class="tool" id="spec-close" aria-label="關閉"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+    </header>
+    <div class="spec-cols">
+      <div>
+        <img id="spec-img" alt="目前的打樣畫面">
+        <section class="spec-check">
+          <p id="spec-state"></p>
+          <ul id="spec-checks"></ul>
+        </section>
+      </div>
+      <div>
+        <dl id="spec-rows"></dl>
+        <div class="spec-form">
+          <label for="spec-print">印刷</label><select id="spec-print"></select>
+          <label for="spec-qty">數量</label><input type="number" id="spec-qty" min="0" step="100" placeholder="例如 500">
+          <label for="spec-note">備註</label><textarea id="spec-note" rows="2" maxlength="500" placeholder="交期、包裝、特別色號等"></textarea>
+        </div>
+      </div>
+    </div>
+    <footer>
+      <button class="btn ghost" id="spec-pdf" type="button">列印／存成 PDF</button>
+      <button class="btn" id="spec-copy" type="button">複製文字</button>
+    </footer>
+  </div>
+</dialog>
 <!--/APP-->
 <script type="module" src="js/main.js"></script>
 </body>

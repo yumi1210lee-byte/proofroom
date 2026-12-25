@@ -95,8 +95,9 @@ const state = {
     newLayer('emboss', { params: { depth: 0.35, soft: 0.6 } }),
   ],
   light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, backWall: false, wallGap: 0.6, wallColor: null, mount: 'clips', hangGap: 0.18, frameTone: 'black',
+  spec: { qty: 0, print: null, note: '' }, // 規格單上自己填的欄位
   spreadSaved: null, // 「歌本攤開」構圖暫時改掉的設定，換回其他構圖時還原
-  view: '3d', dieSide: 'out', dieArt: true, dieFinish: true,
+  view: '3d', dieSide: 'out', dieArt: true, dieFinish: true, dieSafe: true,
   bkOpen: 1, // 可翻開的歌本翻開多少（0 = 闔上，1 = 攤平在「攤開頁面」）
   bkFan: 0.6, // 翻開途中其他頁面跟著散開的程度
   // 影片：動畫、鏡頭運動、速度、影格率、首尾相接、自動取景
@@ -867,7 +868,7 @@ function compositionsFor(P, d) {
 }
 function allCompositions(P, d) {
   const list = [['single', '單品（依目前的開合與視角）'], ['pair', '正反面並排'], ['diag', '對角雙件']];
-  if (P.open !== undefined) list.push(['openClosed', P.group === 'print' && P.upright?.(d) ? '闔上＋打開（並排）' : '闔上＋打開（對角）']);
+  if (P.open !== undefined) list.push(['openClosed', P.upright?.(d) ? '闔上＋打開（並排）' : '闔上＋打開（對角）']);
   if (P.disc !== undefined) list.push(['reveal', '唱片／光碟抽出一半'], ['revealPair', '一件收好＋一件抽出（並排）']);
   if (P.id === 'digipak' && d.booklet !== 'none') list.push(['spread', '歌本攤開（黏貼式，參考圖）']);
   const up = P.upright?.(d); // 立著的盒子不疊起來，改成在桌面上排開
@@ -1078,9 +1079,9 @@ function arrange(root, instance, comp) {
     case 'openClosed': {
       // 依闔上與全開各自的佔地錯開，上下間距至少兩者半高相加再留一點空，打開的蓋子不會壓到另一件
       const closed = measure({ open: 0 }), opened = measure({ open: 1 });
-      if (up && product().group === 'print') {
-        // 站立的折頁打開後很寬，會擋住後面那件：左右並排，打開的那件用目前的開合（完全攤平站不住）
-        const o = { open: Math.max(0.25, fz ? fz.states[0].open : state.open) }, w = measure(o).w, g = closed.w * 0.25;
+      if (up) {
+        // 站立的盒子與折頁前後擺會擋住後面那件：左右並排。折頁打開的那件用目前的開合（完全攤平站不住）
+        const o = { open: product().group === 'print' ? Math.max(0.25, fz ? fz.states[0].open : state.open) : 1 }, w = measure(o).w, g = closed.w * (product().group === 'print' ? 0.25 : 0.45);
         put({ open: 0 }, -(w + g) / 2, 0);
         put(o, (closed.w + g) / 2, 0);
         break;
@@ -2334,7 +2335,7 @@ function drawDie() {
     layout, side,
     preview: previewCache[side],
     overlays: overlayFor(side),
-    showArt: state.dieArt, showFinish: state.dieFinish,
+    showArt: state.dieArt, showFinish: state.dieFinish, showSafe: state.dieSafe,
     ink: cs.getPropertyValue('--ink').trim(), muted: cs.getPropertyValue('--muted').trim(), bg: cs.getPropertyValue('--stage').trim(),
   });
   // 後加工色塊的圖例：列出目前這一面的每一層加工
@@ -3178,7 +3179,30 @@ function saveScenePrefs() {
   } catch { /* 無法儲存時忽略 */ }
 }
 
+// 一鍵場景：光線、桌面與投影配好的組合，選了之後每一項都還能再調
+const SCENE_DEF = { light: 'natural', az: -137, soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, tableTex: 'paper', bg: '#333333', wallColor: null };
+const SCENES = {
+  studio: { name: '深灰棚拍', sw: 'linear-gradient(135deg, #4a4a4a, #2a2a2a)' },
+  white: { name: '淺色棚拍', sw: 'linear-gradient(135deg, #f4f3ef, #cfcdc7)', set: { bg: '#dedcd6', tableTex: 'artpaper', soft: 0.6, fill: 0.35 } },
+  sun: { name: '午後窗影', sw: 'linear-gradient(115deg, #ecdcc2 0 30%, #b9a487 30% 38%, #ecdcc2 38% 62%, #b9a487 62% 70%, #ecdcc2 70%)', set: { bg: '#d8c8ae', tableTex: 'artpaper', light: 'daylight', gobo: 'window', tint: 'warm', soft: 0.2 } },
+  leaf: { name: '樹影', sw: 'radial-gradient(circle at 30% 30%, #8d9683 0 22%, transparent 23%), radial-gradient(circle at 70% 62%, #8d9683 0 26%, transparent 27%), #c9cdc0', set: { bg: '#c2c7b8', tableTex: 'artpaper', light: 'daylight', gobo: 'leaves', soft: 0.25 } },
+  slate: { name: '板岩', sw: 'linear-gradient(160deg, #6b7075, #34383c 55%, #4d5257)', set: { bg: '#4d5358', tableTex: 'slate', light: 'natural', tint: 'cool', soft: 0.25 } },
+  dark: { name: '暗調燙金', sw: 'linear-gradient(120deg, #17171a 45%, #c9a45a 50%, #17171a 55%)', set: { bg: '#17171a', tableTex: 'artpaper', light: 'dramatic', rim: 0.4 } },
+};
+function sceneNow() {
+  return Object.entries(SCENES).find(([, s]) => Object.entries({ ...SCENE_DEF, ...s.set }).every(([k, v]) => state[k] === v))?.[0];
+}
+function renderScenes() {
+  const now = sceneNow();
+  $('#scenes').replaceChildren(...Object.entries(SCENES).map(([id, s]) => el('button', { class: 'scene', type: 'button', 'aria-pressed': String(id === now), onclick: () => {
+    Object.assign(state, SCENE_DEF, s.set);
+    syncControls(); applyScene(); saveScenePrefs(); renderScenes(); invalidate(800);
+    $('#scenes [aria-pressed="true"]')?.focus();
+  } }, `<i style="background:${s.sw}"></i><span>${s.name}</span>`)));
+}
 function bindScene() {
+  renderScenes();
+  $('#sec-scene').addEventListener('change', () => { const now = sceneNow(); [...$('#scenes').children].forEach((b, i) => b.setAttribute('aria-pressed', String(Object.keys(SCENES)[i] === now))); });
   $('#side').addEventListener('change', (e) => { if (e.target.closest('#sec-comp, #sec-scene')) saveScenePrefs(); });
   const ls = $('#light');
   ls.innerHTML = Object.entries(LIGHTS).map(([k, l]) => `<option value="${k}">${l.name}</option>`).join('');
@@ -3371,9 +3395,12 @@ function renderPhotoComps() {
   if (!list.some(([k]) => k === state.photo.comp)) state.photo.comp = 'single';
   sel.innerHTML = list.map(([k, n]) => `<option value="${k}" ${k === state.photo.comp ? 'selected' : ''}>${n}</option>`).join('');
   const up = product().upright?.(dims());
+  // 看得到樣子的選擇（下拉選單留給螢幕報讀與程式用）
+  $('#comp-tiles').replaceChildren(...list.map(([k, n]) => el('button', { class: 'comp-tile', type: 'button', 'aria-pressed': String(k === state.photo.comp), title: n, onclick: () => { if (k !== state.photo.comp) { sel.value = k; sel.dispatchEvent(new Event('change', { bubbles: true })); $(`#comp-tiles [aria-pressed="true"]`)?.focus(); } } },
+    `${compIcon(k, up)}<span>${n.split('（')[0]}</span>`)));
   const notes = {
     spread: '已自動切換為「不附托盤、歌本可翻開、靠近書背」，外盒與歌本攤平。要展示的跨頁在「品項與尺寸」的「攤開頁面」選，各跨頁圖稿在「圖稿」上傳。',
-    openClosed: product().group === 'print' && up ? '左邊闔上、右邊打開；打開多少用畫面下方的「開合」調整。' : '左上為闔上、右下為完全打開。',
+    openClosed: up ? `左邊闔上、右邊打開${product().group === 'print' ? '；打開多少用畫面下方的「開合」調整' : ''}。` : '左上為闔上、右下為完全打開。',
     fan: up ? '多件圍成弧形、朝向中央；太近時會自動往外移，不會重疊。' : '多件相同的品項，適合展示整套或限定版。',
     stagger: up ? '多件一前一後斜向排開；太近時會自動往外移，不會重疊。' : '多件斜向錯開排成一列，預設正反交錯，一次看到兩面。',
     stack: '一疊卡片加一張展示卡，常用於名片。疊在下面的都是正面朝上、闔上的狀態。',
@@ -3384,6 +3411,32 @@ function renderPhotoComps() {
   $('#ph-note').textContent = [notes[state.photo.comp], onWall() && '牆面只列出適合掛著的構圖，其他擺法請切回「桌面」。'].filter(Boolean).join('');
   renderCompOpts();
   renderVideoAnims();
+}
+
+// 構圖的小圖示：示意擺法，不是實際算圖。每一件是 [x, y, 寬, 高, 角度, 深淺]
+const COMP_ICONS = {
+  single: [[24, 16, 22, 15, 0, 1]],
+  pair: [[14, 16, 17, 12, 0, 1], [34, 16, 17, 12, 0, 0]],
+  diag: [[17, 10, 17, 12, 0, 0], [31, 22, 17, 12, 0, 1]],
+  openClosed: [[13, 16, 12, 15, 0, 1], [32, 16, 11, 15, 0, 0], [40, 16, 5, 15, 0, 1]],
+  reveal: [[31, 16, 15, 15, 0, 'o'], [20, 16, 17, 17, 0, 1]],
+  revealPair: [[11, 16, 13, 13, 0, 1], [38, 16, 12, 12, 0, 'o'], [30, 16, 13, 13, 0, 1]],
+  spread: [[14, 16, 13, 15, 0, 1], [27, 16, 13, 15, 0, 0], [39, 16, 9, 12, 0, 1]],
+  fan: [[17, 16, 19, 13, -22, 0], [24, 16, 19, 13, -4, 0], [30, 17, 19, 13, 14, 1]],
+  stagger: [[14, 9, 17, 11, -14, 1], [21, 14, 17, 11, -14, 0], [28, 19, 17, 11, -14, 1], [35, 24, 17, 11, -14, 0]],
+  tile: [[4, 6, 14, 9, -30, 0], [18, -1, 14, 9, -30, 1], [10, 18, 14, 9, -30, 1], [24, 11, 14, 9, -30, 0], [38, 4, 14, 9, -30, 1], [16, 30, 14, 9, -30, 0], [30, 23, 14, 9, -30, 1], [44, 16, 14, 9, -30, 0], [38, 34, 14, 9, -30, 1]],
+  stack: [[22, 21, 21, 12, 3, 0], [22, 19, 21, 12, -2, 0], [22, 17, 21, 12, 1, 0], [28, 12, 21, 12, -10, 1]],
+  float: [[18, 13, 17, 12, -12, 1], [32, 17, 17, 12, 8, 0], [25, 28, 24, 2, 0, 's']],
+  podium: [[24, 25, 28, 8, 0, 's'], [24, 13, 17, 12, -6, 1]],
+};
+const COMP_ICONS_UP = {
+  fan: [[11, 16, 9, 16, -8, 0], [24, 13, 9, 16, 0, 1], [37, 16, 9, 16, 8, 0]],
+  stagger: [[14, 12, 9, 14, 0, 0], [23, 16, 10, 16, 0, 0], [33, 20, 11, 18, 0, 1]],
+  podium: [[24, 27, 28, 7, 0, 's'], [24, 14, 11, 18, 0, 1]],
+};
+function compIcon(k, up) {
+  const items = (up && COMP_ICONS_UP[k]) || COMP_ICONS[k] || COMP_ICONS.single;
+  return `<svg viewBox="0 0 48 32" aria-hidden="true">${items.map(([x, y, w, h, r, c]) => (c === 'o' ? `<circle class="c0" cx="${x}" cy="${y}" r="${w / 2}"/>` : `<rect class="c${c}" x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="1" transform="rotate(${r} ${x} ${y})"/>`)).join('')}</svg>`;
 }
 
 // 構圖的調整滑桿：拖動時即時重排（合併到下一個畫格），鏡頭不動
@@ -3627,6 +3680,7 @@ function bindTop() {
     drawDie();
   });
   $('#die-art').addEventListener('change', (e) => { state.dieArt = e.target.checked; drawDie(); });
+  $('#die-safe').addEventListener('change', (e) => { state.dieSafe = e.target.checked; drawDie(); });
   $('#die-finish').addEventListener('change', (e) => { state.dieFinish = e.target.checked; drawDie(); });
 }
 
@@ -3644,7 +3698,7 @@ function toast(msg, action, ms = action ? 8000 : 3600) {
 }
 
 // 會記錄的設定。場景偏好（SCENE_KEYS）三個類別共用、另外保存在 localStorage，自動保存時不重複還原
-const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep'];
+const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep', 'spec'];
 const assets = new Map(); // 圖稿代號 → 圖稿；復原時不必重新讀檔
 const assetId = (a) => {
   a._id ||= `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -3678,7 +3732,7 @@ function adopt(doc, { scene = true } = {}) {
   const merge = (def, v) => (v && typeof v === 'object' ? { ...def, ...Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k in def) || def[k] === null || x === null || same(def[k], x))) } : def);
   for (const k of [...DOC_KEYS, ...(scene ? SCENE_KEYS : [])]) {
     const v = doc[k];
-    if (v === undefined || ['product', 'dimsBy', 'photo', 'video'].includes(k)) continue;
+    if (v === undefined || ['product', 'dimsBy', 'photo', 'video', 'spec'].includes(k)) continue;
     if (state[k] == null || v === null || same(state[k], v)) state[k] = v;
   }
   state.product = P.id;
@@ -3687,6 +3741,8 @@ function adopt(doc, { scene = true } = {}) {
   state.photo = merge(state.photo, doc.photo);
   state.photo.cp = merge({}, doc.photo?.cp);
   state.video = merge(state.video, doc.video);
+  state.spec = merge(state.spec, doc.spec);
+  if (!PRINT_WAYS[state.spec.print]) state.spec.print = null;
   if (!PHOTO_SIZES[state.photo.size]) state.photo.size = 'ig45';
   if (!papersFor(P).some((p) => p.id === state.paper)) { state.paper = papersFor(P)[0].id; state.paperColor = null; }
   if (!LAMINATIONS.some((l) => l.id === state.lam)) state.lam = 'none';
@@ -3722,6 +3778,7 @@ function syncControls() {
 }
 // 場景（光線、桌面、反射環境、焦距）依 state 重新套用
 function applyScene() {
+  renderScenes();
   setTableTexture(); setBackground(); applyTint(); applyEnv();
   if (camera.fov !== fovFor(state.focal)) { camera.fov = fovFor(state.focal); camera.updateProjectionMatrix(); fitKeep(); }
   updateBackWall(); updateLight(); updateContactShadow();
@@ -3729,7 +3786,7 @@ function applyScene() {
 }
 
 // 換成另一份記錄並更新畫面；只重算有變的部分
-const STEP_OF = { product: '品項與尺寸', dimsBy: '品項與尺寸', gsm: '紙材', paper: '紙材', paperColor: '紙材', lam: '紙材', white: '紙材', whiteK: '紙材', whiteArt: '紙材', foilSide: '紙材', edgeOn: '紙材', edgeColor: '紙材', art: '圖稿', spreads: '圖稿', bleed: '圖稿', discBase: '圖稿', layers: '後加工', photo: '構圖與輸出', video: '影片設定', open: '開合', disc: '取出光碟', flip: '翻面' };
+const STEP_OF = { product: '品項與尺寸', dimsBy: '品項與尺寸', gsm: '紙材', paper: '紙材', paperColor: '紙材', lam: '紙材', white: '紙材', whiteK: '紙材', whiteArt: '紙材', foilSide: '紙材', edgeOn: '紙材', edgeColor: '紙材', art: '圖稿', spreads: '圖稿', bleed: '圖稿', discBase: '圖稿', layers: '後加工', photo: '構圖與輸出', video: '影片設定', open: '開合', disc: '取出光碟', flip: '翻面', spec: '規格單' };
 function applySnap(next, prev) {
   if (anim.active) stopAnim();
   const a = JSON.parse(prev), b = JSON.parse(next);
@@ -3936,6 +3993,130 @@ async function restoreLocal() {
     await addFiles(rec.doc, rec.files);
     return adopt(rec.doc, { scene: false });
   } catch (e) { console.warn('無法讀取上次的內容', e); return false; }
+}
+
+/* ---------- 規格單與送印前檢查 ---------- */
+
+const PRINT_WAYS = { '4-4': '雙面彩色（4/4）', '4-0': '單面彩色（4/0）', '4-1': '正面彩色、背面單色（4/1）', '1-1': '雙面單色（1/1）', '1-0': '單面單色（1/0）' };
+// 還沒選過時：盒子內側通常不印，其他品項雙面印
+const printWay = () => state.spec.print || (product().group === 'box' || product().redPaper ? '4-0' : '4-4');
+function specRows() {
+  const P = product(), d = dims(), board = !!P.thick?.(d), rows = [];
+  const size = d.shape === 'circle' ? `圓形 ⌀${fmt(d.w)} mm` : d.w && d.h ? `${d.shape === 'ellipse' ? '橢圓形 ' : ''}${[d.w, d.h, d.d].filter((v) => v).map(fmt).join(' × ')} mm（寬 × 高${d.d ? ' × 深' : ''}）` : '';
+  rows.push(['品項', P.name]);
+  if (size) rows.push(['完成尺寸', size]);
+  for (const g of artGroups()) {
+    if (artGroups().length === 1 && fmt(g.rect.w) === fmt(d.w || 0) && fmt(g.rect.h) === fmt(d.h || 0)) rows.push(['含出血尺寸', `${fmt(g.rect.w + 2 * BLEED)} × ${fmt(g.rect.h + 2 * BLEED)} mm`]);
+    else rows.push([`${artGroups().length > 1 ? g.name : ''}展開尺寸`, `${fmt(g.rect.w)} × ${fmt(g.rect.h)} mm（含出血 ${fmt(g.rect.w + 2 * BLEED)} × ${fmt(g.rect.h + 2 * BLEED)}）`]);
+  }
+  // 結構選項：直接沿用「品項與尺寸」裡看得到的欄位
+  for (const o of P.options || []) {
+    if (!o.choices || (o.when && !o.when(d)) || ['pose', 'shape', 'bkView', 'bkAt', 'bkAlign'].includes(o.key)) continue;
+    const list = typeof o.choices === 'function' ? o.choices(d) : o.choices, hit = list.find(([v]) => String(v) === String(d[o.key]));
+    if (hit) rows.push([o.label, hit[1]]);
+  }
+  rows.push(['紙材', `${paper().name}${board ? '' : ` ${state.gsm} g/m²`}${state.paperColor ? `（紙色 ${state.paperColor}）` : ''}，厚約 ${thickness().toFixed(2)} mm`]);
+  rows.push(['印刷', PRINT_WAYS[printWay()]]);
+  if (paper().white && whiteMode() !== 'none') rows.push(['白墨', `${WHITE_MODES[whiteMode()]}${state.whiteK < 1 ? `，濃度 ${Math.round(state.whiteK * 100)}%` : ''}`]);
+  rows.push(['表面處理', lamination().name]);
+  if (state.edgeOn) rows.push(['刷邊', state.edgeColor]);
+  const fin = state.layers.filter((L) => L.visible && !(TRIMS.includes(L.type) && trimOff(L)));
+  rows.push(['後加工', fin.length ? fin.map((L) => (TRIMS.includes(L.type) ? `${finishShort(L)}（${layerSub(L)}${L.type === 'punch' && L.params.pos !== 'c' ? `，離邊 ${fmt(L.params.edge)} mm` : ''}）` : `${layerTitle(L)}（${sideNames()[L.side === 'out' ? 0 : 1]}）`)).join('\n') : '無']);
+  if (state.spec.qty) rows.push(['數量', String(state.spec.qty)]);
+  if (state.spec.note) rows.push(['備註', state.spec.note]);
+  return rows;
+}
+
+// 加工範圍佔展開圖的比例、有沒有壓在折線上（用已經算好的遮罩，不重新計算）
+function maskFacts(L) {
+  const m = lastMasks[L.side]?.find((q) => q.id === L.id)?.mask, { w, h } = surfaces;
+  if (!m || m.length !== w * h) return { area: 0, onFold: false };
+  let n = 0, k = 0;
+  for (let i = 0; i < m.length; i += 7) { k++; if (m[i] > 0.5) n++; }
+  const at = (x, y) => m[Math.min(h - 1, Math.max(0, Math.round((y / layout.H) * h))) * w + Math.min(w - 1, Math.max(0, Math.round((x / layout.W) * w)))] > 0.5;
+  const onFold = layout.folds.some((f) => {
+    const x = (v) => (L.side === 'in' ? layout.W - v : v);
+    for (let t = 0.01; t < 1; t += 0.02) if (at(x(f.x1 + (f.x2 - f.x1) * t), f.y1 + (f.y2 - f.y1) * t)) return true;
+    return false;
+  });
+  return { area: n / k, onFold };
+}
+// 每一項：[程度, 說明, 前往的步驟]；warn＝印之前要處理，note＝提醒
+function specChecks() {
+  const out = [], names = sideNames(), oneSide = printWay().endsWith('0');
+  for (const g of artGroups()) for (const side of g.outOnly || oneSide ? ['out'] : ['out', 'in']) {
+    const a = state.art[artKey(side, g.id)], t = `${g.name}${g.outOnly ? '' : names[side === 'out' ? 0 : 1]}`;
+    if (!a) { out.push(['note', `${t}還沒有上傳圖稿，畫面上是範例`, 'sec-art']); continue; }
+    const c = checkSlot(a, g);
+    for (const m of c.msgs) out.push([c.level, `${t}：${m}`, 'sec-art']);
+  }
+  if (!state.bleed && Object.values(state.art).some((a) => a?.img)) out.push(['warn', '圖稿設定為不含出血；滿版的顏色要往外多做 3 mm，裁切才不會露白', 'sec-art']);
+  const on = state.layers.filter((L) => L.visible && !TRIMS.includes(L.type));
+  for (const L of on) {
+    if (L.src === 'sample') out.push(['warn', `${layerTitle(L)}還在用範例遮罩，請換成自己的遮罩檔`, 'sec-finish']);
+    else if (L.src === 'upload' && !L.img) out.push(['warn', `${layerTitle(L)}還沒有選擇遮罩檔`, 'sec-finish']);
+    if (L.src === 'sample' || !FOIL_TYPES.includes(L.type)) continue;
+    const f = maskFacts(L);
+    if (f.area > 0.5) out.push(['warn', `${layerTitle(L)}的面積約佔 ${Math.round(f.area * 100)}%，大面積燙箔容易起泡，建議控制在一半以內`, 'sec-finish']);
+    if (f.onFold) out.push(['note', `${layerTitle(L)}壓在折線上，折的時候可能裂開`, 'sec-finish']);
+  }
+  if (on.some((L) => L.type === 'spotuv') && ['none', 'gloss', 'varnish'].includes(state.lam)) out.push(['note', '局部光通常搭配霧膜或觸感膜，亮面和底的對比才明顯', 'sec-paper']);
+  if (layout.folds.length && !product().thick?.(dims()) && state.gsm >= 200 && product().group !== 'album') out.push(['note', `${state.gsm} g 的紙要折，請印刷廠先壓線，折線才不會裂開`, 'sec-paper']);
+  if (paper().white && whiteMode() === 'none') out.push(['note', `${paper().name}沒有鋪白墨，圖稿的淺色會透出紙的顏色`, 'sec-paper']);
+  if (state.product === 'digipak' && dims().s < digipakNeeds(dims())) out.push(['warn', `書背太窄，托盤加歌本需要 ${digipakNeeds(dims())} mm`, 'sec-product']);
+  if (on.some((L) => FOIL_TYPES.includes(L.type))) out.push(['tip', '燙箔的線條建議 0.2 mm 以上、文字 8 pt 以上；遮罩要是純黑，不能有漸層。各廠標準不同，送印前請確認']);
+  return out.sort((a, b) => ['warn', 'note', 'tip'].indexOf(a[0]) - ['warn', 'note', 'tip'].indexOf(b[0]));
+}
+function renderSpec() {
+  $('#spec-rows').innerHTML = specRows().filter(([k]) => !['數量', '備註', '印刷'].includes(k)).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v).replace(/\n/g, '<br>')}</dd></div>`).join('');
+  const list = specChecks(), n = list.filter((c) => c[0] === 'warn').length, box = $('#spec-checks');
+  $('#spec-state').textContent = n ? `${n} 項需要處理` : list.some((c) => c[0] === 'note') ? '沒有必須修正的問題，以下供參考' : '檢查完成，沒有發現問題';
+  $('#spec-state').className = `chk ${n ? 'warn' : list.some((c) => c[0] === 'note') ? 'note' : 'ok'}`;
+  $('#spec-state').prepend(el('i', { 'aria-hidden': 'true' }));
+  box.replaceChildren(...list.map(([lv, t, to]) => {
+    const li = el('li', { class: `chk ${lv}` }, `<i aria-hidden="true"></i><span>${esc(t)}</span>`);
+    if (to) li.lastChild.append(' ', el('button', { class: 'link', type: 'button', onclick: () => { $('#spec').close(); document.querySelector(`.rail [data-step="${to}"]`).click(); } }, '前往'));
+    return li;
+  }));
+}
+const specText = () => [`【印刷規格】${new Date().toLocaleDateString('zh-TW')}`, ...specRows().map(([k, v]) => `${k}：${v.replace(/\n/g, '、')}`), `出血：四邊各 ${BLEED} mm`].join('\n');
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch { /* 沒有權限時改用選取複製 */ }
+  const a = el('textarea', { style: 'position:fixed;opacity:0' });
+  a.value = t; $('#spec').append(a); a.select();
+  const ok = document.execCommand('copy');
+  a.remove();
+  return ok;
+}
+function bindSpec() {
+  const dlg = $('#spec'), qty = $('#spec-qty'), way = $('#spec-print'), note = $('#spec-note');
+  way.innerHTML = Object.entries(PRINT_WAYS).map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
+  $('#btn-spec').addEventListener('click', () => {
+    qty.value = state.spec.qty || ''; way.value = printWay(); note.value = state.spec.note;
+    renderSpec();
+    // 規格單上的小圖：直接用目前畫面，不另外算圖
+    renderFrame();
+    const src = renderer.domElement, c = blankCanvas(720, Math.round((720 * src.height) / src.width));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    $('#spec-img').src = c.toDataURL('image/jpeg', 0.86);
+    dlg.showModal();
+  });
+  qty.addEventListener('input', () => { state.spec.qty = clamp(Math.round(+qty.value || 0), 0, 1e7); });
+  way.addEventListener('change', () => { state.spec.print = way.value; renderSpec(); });
+  note.addEventListener('input', () => { state.spec.note = note.value.slice(0, 500); });
+  $('#spec-close').addEventListener('click', () => dlg.close());
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // 點視窗外面關閉
+  $('#spec-copy').addEventListener('click', async (e) => {
+    const b = e.currentTarget, ok = await copyText(specText());
+    b.textContent = ok ? '已複製' : '無法複製，請改用列印';
+    setTimeout(() => { b.textContent = '複製文字'; }, 1800);
+  });
+  $('#spec-pdf').addEventListener('click', () => {
+    note.style.height = `${note.scrollHeight}px`; // 列印時備註完整顯示
+    const t = document.title; document.title = `印刷規格-${product().name}`; // 存成 PDF 時的預設檔名
+    print();
+    document.title = t; note.style.height = '';
+  });
 }
 
 /* ---------- 環境光遮蔽（縫隙與接觸處的自然暗部） ---------- */
@@ -4693,7 +4874,9 @@ function resize() {
   const cs = renderer.domElement.style;
   cs.width = '100%'; cs.height = '100%';
   renderer.setSize(w, h, false);
-  sizeComposer(w, h, renderer.getPixelRatio());
+  pace.k = 1;
+  if (renderer.getPixelRatio() !== PR) { renderer.setPixelRatio(PR); renderer.setSize(w, h, false); }
+  sizeComposer(w, h, PR);
   // 輸出畫面（像 Blender 的相機視窗）和 3D 預覽用完全相同的投影，切換時畫面不會跳動；
   // 取景框是畫面中央的一塊（上下左右對稱留白），輸出時只算框內（見 exportImage）
   camera.clearViewOffset();
@@ -4723,6 +4906,26 @@ function resize() {
 // 只在畫面需要更新時才重畫：閒置時不耗 GPU（手機、筆電不會一直發熱、掉格）。
 // 轉動鏡頭或視角動畫時用快速算圖（不做縫隙陰影），停下來後再補一張完整品質的畫面
 let renderUntil = 0, hqPending = false;
+// 裝置跟不上時（轉動畫面連續低於約 28 fps），只在轉動期間降低解析度，停下來立刻恢復；跑得動的裝置不受影響
+const PR = renderer.getPixelRatio();
+const pace = { last: 0, slow: 0, fast: 0, k: 1 };
+function setPace(k) {
+  const pr = PR * k, r = host.getBoundingClientRect();
+  if (Math.abs(renderer.getPixelRatio() - pr) < 0.01) return;
+  renderer.setPixelRatio(pr);
+  renderer.setSize(Math.max(1, r.width), Math.max(1, r.height), false);
+  sizeComposer(Math.max(1, r.width), Math.max(1, r.height), pr);
+}
+function pacing(now) {
+  const dt = now - pace.last;
+  pace.last = now;
+  if (!hqPending || dt > 3000) return; // 剛開始動，或分頁剛切回來
+  if (dt > 36) { pace.fast = 0; pace.slow += dt > 150 ? 3 : 1; if (pace.slow >= 5 && pace.k > 0.5) { pace.k = dt > 150 ? 0.5 : pace.k - 0.25; pace.slow = 0; } }
+  else { pace.slow = 0; if (dt < 20 && ++pace.fast >= 90 && pace.k < 1) { pace.k = Math.min(1, pace.k + 0.25); pace.fast = 0; } }
+  setPace(pace.k);
+  // 每張要算很久時，放開後的慣性會拖好幾秒：直接停住，馬上補上清楚的畫面
+  if (dt > 120 && controls.state === -1 && !tween) { controls._sphericalDelta.set(0, 0, 0); controls._panOffset.set(0, 0, 0); }
+}
 const lastCam = new THREE.Matrix4();
 function invalidate(ms = 300) { renderUntil = Math.max(renderUntil, performance.now() + ms); }
 function loop(now) {
@@ -4748,7 +4951,8 @@ function loop(now) {
   updateGlint(sw);
   updateFillRim(sw);
   // 轉動鏡頭或播放動畫時略過縫隙陰影，保持流暢；停下來後補一張完整品質
-  if (motion || anim.playing) { renderFrame(false, true); hqPending = true; return; }
+  if (motion || anim.playing) { pacing(now); renderFrame(false, true); hqPending = true; return; }
+  setPace(1);
   renderFrame();
   hqPending = false;
 }
@@ -4777,7 +4981,7 @@ async function init() {
   refreshSampleFonts();
   setBackground();
   setupPageCategory();
-  bindProductCat(); bindDims(); bindPaper(); bindLayers(); bindScene(); bindTop(); bindPhoto(); bindVideo(); bindProject(); bindSteps();
+  bindProductCat(); bindDims(); bindPaper(); bindLayers(); bindScene(); bindTop(); bindPhoto(); bindVideo(); bindProject(); bindSpec(); bindSteps();
   renderPapers();
   composeDisc();
   new ResizeObserver(resize).observe($('#stage'));

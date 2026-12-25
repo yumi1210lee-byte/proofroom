@@ -63,7 +63,8 @@ function safe(v, depth = 0) {
   if (typeof v !== 'object' || depth > 8) return false;
   return Object.entries(v).every(([k, x]) => k !== '__proto__' && /^[\w:.+-]{1,48}$/.test(k) && safe(x, depth + 1));
 }
-export const safeDoc = (doc) => !!doc && typeof doc === 'object' && safe(doc);
+// 備註是自由文字，另外檢查（顯示時會跳脫）
+export const safeDoc = (doc) => !!doc && typeof doc === 'object' && safe({ ...doc, spec: { ...doc.spec, note: '' } }) && String(doc.spec?.note ?? '').length <= 500;
 
 export async function unpackProject(file) {
   const bad = new Error('這不是 Proofroom 的專案檔，或檔案已經損壞。');

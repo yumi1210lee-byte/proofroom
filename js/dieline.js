@@ -83,7 +83,7 @@ function mirrorFolds(layout, side) {
 }
 
 export function drawDieline(canvas, o) {
-  const { layout, side, preview, overlays, showArt, showFinish, ink, muted, bg } = o;
+  const { layout, side, preview, overlays, showArt, showFinish, showSafe, ink, muted, bg } = o;
   const dpr = window.devicePixelRatio || 1;
   const cw = canvas.clientWidth, ch = canvas.clientHeight;
   if (!cw || !ch) return;
@@ -143,6 +143,13 @@ export function drawDieline(canvas, o) {
     if (showArt) ctx.drawImage(preview, X(0), Y(0), layout.W * s, layout.H * s);
     else { ctx.fillStyle = '#fff'; ctx.fillRect(X(0), Y(0), layout.W * s, layout.H * s); }
     if (showFinish) for (const ov of overlays) ctx.drawImage(ov, X(0), Y(0), layout.W * s, layout.H * s);
+    // 安全範圍：裁切線往內 3 mm 的一條帶，重要的字和圖不要放進來（折線不算裁切）
+    if (showSafe) {
+      ctx.strokeStyle = 'rgba(47,163,107,0.26)'; ctx.lineWidth = 6 * s; ctx.lineCap = 'butt';
+      ctx.beginPath(); for (const [a, b, c, d] of cuts) { ctx.moveTo(X(a), Y(b)); ctx.lineTo(X(c), Y(d)); } ctx.stroke();
+      for (const p of ovals) { ellipse(p, 0); ctx.stroke(); }
+      for (const p of pieces) for (const q of arcsOf(p)) { ctx.beginPath(); ctx.arc(X(q.cx), Y(q.cy), q.r * s, q.a, q.a + Math.PI / 2); ctx.stroke(); }
+    }
     // 挖孔的地方不印刷
     ctx.fillStyle = bg;
     for (const p of pieces) if (p.hole) { ctx.beginPath(); ctx.arc(X(p.x + p.w / 2), Y(p.y + p.h / 2), p.hole.r * s, 0, Math.PI * 2); ctx.fill(); }
