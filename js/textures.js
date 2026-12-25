@@ -68,17 +68,19 @@ export const FOILS = {
 export const COLD_FOILS = ['silver', 'gold', 'holo'];
 // 冷燙上面疊印的顏色
 export const COLD_OVER = { art: '疊印圖稿的彩色', grad: '疊印漸層', solid: '疊印單色', none: '不疊印（原箔色）' };
-// 立體燙金的作法。打凸、打凹用公母模壓紙，背面會出現相反的起伏；立體浮金是一層厚的透明膜，背面平整
+// 立體燙金的作法：用公母模壓紙，背面會出現相反的起伏
 export const FOIL3D_WAYS = {
   up: { name: '打凸燙金', depth: 0.35 },
   down: { name: '打凹燙金', depth: 0.3 },
-  raise: { name: '立體浮金（厚膜）', depth: 0.12 },
 };
+// 立體浮金：箔鋪在一層厚膜上，沒有壓到紙，背面平整；只有金、銀兩種
+export const RAISE_FOILS = ['gold', 'silver'];
 
 // sample: 對應範例圖稿中的哪一個遮罩
 // tint：介面上代表這種加工的顏色（圖層色條、展開圖上的範圍標示）
 export const FINISHES = {
   foil: { name: '燙金 / 燙箔', tint: '#ff7036', sample: 'title' },
+  raisefoil: { name: '立體浮金 / 浮銀', tint: '#ffd76a', sample: 'title' },
   foil3d: { name: '立體燙金 / 燙銀', tint: '#ffb02e', sample: 'title' },
   coldfoil: { name: '冷燙', tint: '#b7a6ff', sample: 'moon' },
   spotuv: { name: '局部光（UV）', tint: '#bff2f0', sample: 'moon' },
@@ -86,6 +88,8 @@ export const FINISHES = {
   emboss: { name: '壓凸', tint: '#cff1d2', sample: 'logo' },
   deboss: { name: '壓凹', tint: '#7fd48a', sample: 'logo' },
   whiteink: { name: '上層白墨', tint: '#f7f9f7', sample: 'title' },
+  punch: { name: '打洞', tint: '#e6007e' },
+  round: { name: '圓角', tint: '#e6007e' },
   diecut: { name: '鏤空 / 雷射切割', tint: '#5cc8c2', sample: 'window' },
 };
 
@@ -356,9 +360,9 @@ function edgeDistance(m, w, h, max) {
 
 // 立體燙金的起伏（mm）。flat：平台，只有邊緣是斜的；round：由邊緣往中間隆起的圓弧
 function foilRelief(L, w, h, ppm) {
-  const p = L.params, way = p.way || 'up', d = (p.depth ?? 0.35) * (way === 'down' ? -1 : 1);
-  if (way !== 'raise' && p.shape !== 'round') { const b = blur(L.mask, w, h, 0.22 * ppm); for (let i = 0; i < b.length; i++) b[i] *= d; return b; }
-  const R = (way === 'raise' ? 0.7 : 1.8) * ppm, D = edgeDistance(L.mask, w, h, R);
+  const p = L.params, raise = L.type === 'raisefoil', d = (p.depth ?? 0.35) * (!raise && p.way === 'down' ? -1 : 1);
+  if (!raise && p.shape !== 'round') { const b = blur(L.mask, w, h, 0.22 * ppm); for (let i = 0; i < b.length; i++) b[i] *= d; return b; }
+  const R = (raise ? 0.7 : 1.8) * ppm, D = edgeDistance(L.mask, w, h, R);
   for (let i = 0; i < D.length; i++) { const t = 1 - Math.min(1, D[i] / R); D[i] = d * (1 - t * t); }
   return blur(D, w, h, 0.15 * ppm);
 }
@@ -369,7 +373,7 @@ function foilRelief(L, w, h, ppm) {
 export function reliefHeight(layers, w, h, ppm) {
   let H = null;
   for (const L of layers) {
-    const f3 = L.type === 'foil3d' && L.params.way !== 'raise'; // 立體浮金沒有壓到紙，背面看不出來
+    const f3 = L.type === 'foil3d'; // 立體浮金沒有壓到紙，背面看不出來，不算在這裡
     if (!f3 && L.type !== 'emboss' && L.type !== 'deboss') continue;
     const b = f3 ? foilRelief(L, w, h, ppm) : blur(L.mask, w, h, (L.params.soft ?? 0.5) * ppm / 2);
     const d = f3 ? 1 : (L.params.depth ?? 0.35) * (L.type === 'emboss' ? 1 : -1);
@@ -404,6 +408,7 @@ export function composeSideData(o) {
   const irid = new Float32Array(N), detail = new Float32Array(N);
   const holo = new Float32Array(N); // 雷射箔的比例（彩虹條紋只出現在雷射箔上）
   const height = new Float32Array(N);
+  const mirror = new Float32Array(N); // 冷燙箔的比例（著色器裡加上棚燈的光帶）
   const tone = new Float32Array(N).fill(1); // 紙色深淺透出來的比例（白墨與箔蓋住的地方看不到）
   const W = o.white, foilBoard = paper.foil;
   const [pr, pg, pb] = o.paperRGB;
@@ -455,7 +460,7 @@ export function composeSideData(o) {
       let x0 = w, x1 = 0, y0 = h, y1 = 0;
       if (over === 'grad') for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y * w + x] > 0.5) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
       const gx = p.dir === 'v' ? 0 : 1 / Math.max(1, x1 - x0), gy = p.dir === 'h' ? 0 : 1 / Math.max(1, y1 - y0), gk = gx && gy ? 0.5 : 1;
-      const Fr = Math.max(F.rough + 0.06, lam.metalRough || 0);
+      const Fr = Math.max(F.rough - 0.02, (lam.metalRough || 0) * 0.8);
       for (let i = 0; i < N; i++) {
         const a = m[i]; if (a <= 0.002) continue;
         let r = 1, g = 1, b = 1;
@@ -473,10 +478,11 @@ export function composeSideData(o) {
         irid[i] += ((F.irid || 0) - irid[i]) * a;
         holo[i] += ((F.irid ? 1 : 0) - holo[i]) * a;
         tone[i] *= 1 - a;
+        detail[i] *= 1 - 0.55 * a; mirror[i] += (1 - mirror[i]) * a;
       }
-    } else if (L.type === 'foil' || L.type === 'foil3d') {
+    } else if (L.type === 'foil' || L.type === 'foil3d' || L.type === 'raisefoil') {
       const F = FOILS[p.foil] || FOILS.gold;
-      const flat = L.type === 'foil', raise = !flat && p.way === 'raise';
+      const flat = L.type === 'foil', raise = L.type === 'raisefoil';
       const imp = flat ? blur(m, w, h, 0.12 * ppm) : raise ? foilRelief(L, w, h, ppm) : null; // 打凸、打凹的起伏在 reliefHeight
       for (let i = 0; i < N; i++) {
         const a = m[i]; if (a <= 0.002) continue;
@@ -485,7 +491,7 @@ export function composeSideData(o) {
         col[i * 3 + 2] += (F.color[2] - col[i * 3 + 2]) * a;
         metal[i] += (F.metal - metal[i]) * a;
         rough[i] += (F.rough - rough[i]) * a;
-        coat[i] *= 1 - a;
+        coat[i] *= 1 - a; mirror[i] *= 1 - a;
         irid[i] += ((F.irid || 0) - irid[i]) * a;
         holo[i] += ((F.irid ? 1 : 0) - holo[i]) * a;
         detail[i] *= 1 - (raise ? 0.95 : flat ? 0.65 : 0.8) * a; // 厚膜會把紙紋填平
@@ -520,7 +526,7 @@ export function composeSideData(o) {
         col[i * 3 + 1] += (0.95 - col[i * 3 + 1]) * a;
         col[i * 3 + 2] += (0.94 - col[i * 3 + 2]) * a;
         rough[i] += (0.72 - rough[i]) * a;
-        metal[i] *= 1 - a; tone[i] *= 1 - a;
+        metal[i] *= 1 - a; tone[i] *= 1 - a; mirror[i] *= 1 - a;
       }
     }
   }
@@ -528,7 +534,7 @@ export function composeSideData(o) {
   if (o.relief) for (let i = 0; i < N; i++) height[i] += o.relief[i];
   if (o.through) for (let i = 0; i < N; i++) height[i] += o.through[i];
   // 立體燙金轉折很急的邊緣：反光散開一點，斜看時才不會變成一排閃爍的小點
-  for (const L of layers) if (L.type === 'foil3d') for (let i = w; i < N - w; i++) {
+  for (const L of layers) if (L.type === 'foil3d' || L.type === 'raisefoil') for (let i = w; i < N - w; i++) {
     if (L.mask[i] <= 0.02) continue;
     const bend = Math.abs(height[i - 1] + height[i + 1] + height[i - w] + height[i + w] - 4 * height[i]) * ppm * 2.2;
     rough[i] = Math.max(rough[i], Math.min(0.5, Math.sqrt(rough[i] * rough[i] + bend * bend * 0.5)));
@@ -553,7 +559,7 @@ export function composeSideData(o) {
       cU[j] = r; cU[j + 1] = g; cU[j + 2] = b; cU[j + 3] = 255;
       P[i4] = r; P[i4 + 1] = g; P[i4 + 2] = b; P[i4 + 3] = 255;
       ormU[j] = 255; ormU[j + 1] = clamp(rough[i], 0.02, 1) * 255; ormU[j + 2] = clamp(metal[i]) * 255; ormU[j + 3] = 255;
-      coatU[j] = clamp(coat[i]) * 255; coatU[j + 1] = clamp(coatR[i]) * 255; coatU[j + 2] = clamp(tone[i]) * 255; coatU[j + 3] = 255;
+      coatU[j] = clamp(coat[i]) * 255; coatU[j + 1] = clamp(coatR[i]) * 255; coatU[j + 2] = clamp(tone[i]) * 255; coatU[j + 3] = 255 - clamp(mirror[i]) * 255;
       if (hasIrid) {
         iridU[j] = clamp(irid[i]) * 255;
         // 薄膜厚度：雷射箔用斜向條紋產生彩虹；珠光紙是均勻的雲母塗層，只有細微的顆粒變化（柔和的珠光，不會出現波浪紋）
@@ -703,6 +709,34 @@ const holoChunk = `
 #endif
 `;
 
+// 冷燙：平放的箔面在正上方看時，整片反射到同樣的亮度，會像一塊平的灰色。
+// 實際拍攝時燈就在旁邊，箔面上會有一道道亮暗的光帶；這裡依位置與反射方向算出光帶，隨視角移動。
+// 上了霧膜、觸感膜會變柔、變弱。範圍存在光油貼圖的透明度（1 = 沒有冷燙）
+const mirrorChunk = `
+#ifdef USE_CLEARCOATMAP
+{
+  float fm = 1.0 - texture2D( clearcoatMap, vClearcoatMapUv ).a;
+  if ( fm > 0.004 ) {
+    vec3 spec = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
+    mat3 toWorld = transpose( mat3( viewMatrix ) );
+    vec3 wp = cameraPosition - toWorld * vViewPosition;
+    vec3 rd = toWorld * reflect( -normalize( vViewPosition ), normalize( normal ) );
+    // 光帶稍微彎曲、寬窄不一：箔面不是完全平的，燈也不只一盞
+    vec3 q = wp * 3.1;
+    float wave = 0.10 * sin( q.x * 1.3 - q.z * 0.9 + q.y ) + 0.05 * sin( q.x * 0.7 + q.z * 2.3 + 1.1 );
+    float s = dot( wp, vec3( 0.80, 0.75, 0.62 ) ) / foilSpan + dot( rd, vec3( 0.95, 0.35, 0.80 ) ) * 1.15 + wave;
+    float soft = smoothstep( 0.08, 0.6, material.roughness );
+    float a = 0.5 + 0.5 * sin( s * 6.28318 ), b = 0.5 + 0.5 * sin( s * 14.6 + 1.7 );
+    float band = mix( 0.5 + 1.5 * pow( a, 2.6 ) + 0.35 * pow( b, 5.0 ), 0.85 + 0.6 * a, soft );
+    vec3 tone = diffuseColor.rgb;
+    vec3 hot = mix( tone, vec3( max( tone.r, max( tone.g, tone.b ) ) ), 0.5 ); // 最亮的地方偏白，看得出是金屬
+    vec3 lit = ( spec * 0.85 + tone * 0.16 ) * band + hot * 0.42 * pow( a, 6.0 ) * ( 1.0 - soft );
+    outgoingLight += ( lit - spec ) * fm;
+  }
+}
+#endif
+`;
+
 export function createPaperMaterial() {
   const u = {
     detailMap: { value: null },
@@ -710,21 +744,22 @@ export function createPaperMaterial() {
     detailStrength: { value: 0.5 },
     toneStrength: { value: 0 },
     detailWave: { value: 0 },
+    foilSpan: { value: 1 }, // 冷燙光帶的間距（場景單位，1 = 100 mm）
   };
   const m = new THREE.MeshPhysicalMaterial({ roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 1 });
   m.userData.u = u;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\nuniform sampler2D detailMap;\nuniform vec2 detailRepeat;\nuniform float detailStrength;\nuniform float toneStrength;\nuniform float detailWave;')
+      .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\nuniform sampler2D detailMap;\nuniform vec2 detailRepeat;\nuniform float detailStrength;\nuniform float toneStrength;\nuniform float detailWave;\nuniform float foilSpan;')
       .replace('#include <alphamap_fragment>', toneChunk + '\n#include <alphamap_fragment>')
       .replace('#include <normal_fragment_maps>', detailChunk)
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nif ( detailWave > 0.0 ) material.diffuseColor += diffuseColor.rgb * metalnessFactor * 0.4;')
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + foilChunk)
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nif ( detailWave > 0.0 ) reflectedLight.directSpecular /= 1.0 + 2.5 * metalnessFactor * reflectedLight.directSpecular;')
-      .replace('#include <opaque_fragment>', holoChunk + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', holoChunk + mirrorChunk + '\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => 'paper-detail-tone-holo';
+  m.customProgramCacheKey = () => 'paper-detail-tone-holo-mirror';
   return m;
 }
 
@@ -750,6 +785,7 @@ export function applySurface(mat, s, o) {
   mat.userData.u.detailStrength.value = o.detailStrength;
   mat.userData.u.toneStrength.value = o.toneStrength || 0;
   mat.userData.u.detailWave.value = o.foil ? 1 : 0;
+  mat.userData.u.foilSpan.value = Math.min(1.8, Math.max(0.5, o.span || 1));
   if (hadAlpha !== !!s.alpha || hadIrid !== !!s.irid) mat.needsUpdate = true;
   mat.needsUpdate = true;
 }

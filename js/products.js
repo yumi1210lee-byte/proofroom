@@ -1,6 +1,7 @@
 // 品項定義：每個品項 = 一張「展開圖」(layout) + 一個 3D 組裝函式 (build)
 // 單位皆為 mm。展開圖座標以「外側、從外面看」為準，原點在左上角。
 import * as THREE from 'three';
+import { pieceOutline } from './trim.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { pushBack, BOXES } from './boxes.js';
 import { FOLDS } from './folds.js';
@@ -75,9 +76,16 @@ export function makePanel(piece, layout, t, mats, radius = 0, opts = {}) {
   const { y, h } = piece;
   // 所有切邊稍微倒圓角（紙越薄倒角越小）
   const bs = Math.max(0, Math.min(0.35, t * 0.4, w / 4, h / 4));
-  const shape = opts.poly ? polyShape(opts.poly, 1) : roundedRectShape(w, h, radius);
+  // 圓形、橢圓形、圓角與打洞（js/trim.js）
+  const ring = pieceOutline(piece), mx = piece.x + piece.w / 2, my = y + h / 2;
+  const poly = opts.poly || ring?.map(([a, b]) => [a - mx, my - b]);
+  const shape = poly ? polyShape(poly, 1) : roundedRectShape(w, h, radius);
   // 外側面翻轉 180° 後才朝外，所以不規則外形的內側面與紙邊要用左右鏡像的外形，三者才會重合
-  const shapeIn = opts.poly ? polyShape(opts.poly, -1) : shape;
+  const punched = piece.holes?.length;
+  const shapeIn = poly ? polyShape(poly, -1) : punched ? roundedRectShape(w, h, radius) : shape;
+  for (const q of piece.holes || []) for (const [s, sx] of [[shape, 1], [shapeIn, -1]]) {
+    s.holes.push(new THREE.Path(Array.from({ length: 48 }, (_, i) => { const a = (-i / 48) * Math.PI * 2; return new THREE.Vector2(sx * (q.x - mx) + q.r * Math.cos(a), my - q.y + q.r * Math.sin(a)); })));
+  }
   // 印刷面保持完整尺寸蓋住倒角，倒角只出現在紙板側邊，不會在印刷面周圍露出白邊
   const vOut = { u0: x / W, uw: w / W, v0: 1 - (y + h) / H, vh: h / H };
   const vIn = { u0: (W - x - w) / W, uw: w / W, v0: vOut.v0, vh: vOut.vh };
@@ -1671,16 +1679,29 @@ export function digipakNeeds(d) {
 export const PRODUCTS = [
   {
     id: 'flat', group: 'print', kind: 'sheet', name: '平面印刷品', sub: '名片・明信片・海報',
-    dims: { w: 148, h: 100, r: 0 }, fields: ['w', 'h', 'r'], gsm: 350,
+    dims: { shape: 'rect', w: 148, h: 100 }, fields: (d) => (d.shape === 'circle' ? ['w'] : ['w', 'h']), gsm: 350,
     sides: ['正面', '背面'],
+    presetGroups: ['shape', { rect: '方形', circle: '圓形', ellipse: '橢圓形' }],
     presets: [
-      ['名片 90 × 54', 90, 54], ['名片 91 × 55', 91, 55], ['明信片 148 × 100', 148, 100],
-      ['方形卡 120 × 120', 120, 120], ['A6 105 × 148', 105, 148], ['A5 148 × 210', 148, 210],
-      ['A4 210 × 297', 210, 297], ['A3 297 × 420', 297, 420], ['B2 海報 515 × 728', 515, 728],
+      ...[['名片 90 × 54', 90, 54], ['名片 91 × 55', 91, 55], ['明信片 148 × 100', 148, 100],
+        ['方形卡 120 × 120', 120, 120], ['A6 105 × 148', 105, 148], ['A5 148 × 210', 148, 210],
+        ['A4 210 × 297', 210, 297], ['A3 297 × 420', 297, 420], ['B2 海報 515 × 728', 515, 728]].map((p) => [...p, undefined, { shape: 'rect' }]),
+      ...[['圓形名片・吊牌 54', 54], ['圓形 70', 70], ['圓形卡 90', 90], ['圓形卡 120', 120], ['圓形 150', 150]].map(([n, v]) => [`${n} mm`, v, v, undefined, { shape: 'circle' }]),
+      ...[['橢圓形名片 90 × 54', 90, 54], ['橢圓形卡 120 × 85', 120, 85], ['橢圓形卡 148 × 100', 148, 100], ['直式橢圓 85 × 120', 85, 120]].map((p) => [...p, undefined, { shape: 'ellipse' }]),
     ],
+    options: [{
+      key: 'shape', label: '形狀', refit: true, choices: [['rect', '方形'], ['circle', '圓形'], ['ellipse', '橢圓形']],
+      set(d, was) {
+        if (was === 'rect') d.rectSize = [d.w, d.h]; // 換回方形時還原原本的尺寸
+        if (d.shape === 'rect' && d.rectSize) [d.w, d.h] = d.rectSize;
+        else if (d.shape === 'circle') d.w = d.h = Math.min(d.w, d.h);
+        else if (d.shape === 'ellipse' && was === 'circle') [d.w, d.h] = d.rectSize && d.rectSize[0] !== d.rectSize[1] ? d.rectSize : [d.w, Math.max(20, Math.round(d.w * 0.7))];
+      },
+    }],
+    trim: [{ id: 'main', corners: [1, 1, 1, 1] }],
     layout: (d) => ({
       W: d.w, H: d.h, folds: [],
-      pieces: [{ id: 'main', role: 'front', inRole: 'back', name: '正面', inName: '背面', x: 0, y: 0, w: d.w, h: d.h, r: d.r }],
+      pieces: [{ id: 'main', role: 'front', inRole: 'back', name: '正面', inName: '背面', x: 0, y: 0, w: d.w, h: d.h, ...(d.shape === 'rect' ? {} : { oval: true }) }],
     }),
     build(k) {
       const p = k.mk('main');
@@ -1693,6 +1714,7 @@ export const PRODUCTS = [
     dims: { w: 105, h: 148 }, fields: ['w', 'h'], gsm: 300, open: 0.18,
     presets: [['A6 對折 105 × 148', 105, 148], ['方形對折 140 × 140', 140, 140], ['DL 對折 99 × 210', 99, 210]],
     layout: (d) => spineLayout(d.w, d.h, 0, { back: '封底', front: '封面' }),
+    trim: [{ id: 'front', corners: [0, 1, 1, 0] }, { id: 'back', corners: [1, 0, 0, 1], mirror: true }], // 折線那一側不倒圓；洞穿過兩片
     build(k) {
       // 以內側表面為轉軸（闔上時兩片內側貼合），外側折角用半徑 = 紙厚的圓弧補上，印刷在折線處連續
       const t = k.t, ang = 180 * (1 - k.open);

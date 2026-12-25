@@ -1,5 +1,6 @@
 // 展開圖：2D 檢視（圖稿 + 後加工範圍 + 裁切/折線/出血）與 1:1 SVG 刀模輸出
 import { BLEED } from './products.js';
+import { pieceOutline } from './trim.js';
 
 // 刀模線條沿用印刷業習慣的顏色：洋紅＝裁切、青＝折線、紅＝出血（畫面與下載的 SVG 相同）
 const C = { cut: '#e6007e', fold: '#0093d0', bleed: '#e5484d', safe: '#2fa36b' };
@@ -11,6 +12,8 @@ function mirrorPieces(layout, side) {
     poly: p.poly && side !== 'out' ? p.poly.map(([x, y]) => [layout.W - x, y]).reverse() : p.poly,
     dim: p.dim && side !== 'out' ? { x: layout.W - p.dim.x - p.dim.w, w: p.dim.w } : p.dim,
     slots: p.slots && side !== 'out' ? p.slots.map((q) => q.map(([x, y]) => [layout.W - x, y])) : p.slots,
+    corners: p.corners && side !== 'out' ? [1, 0, 3, 2].map((i) => p.corners[i]) : p.corners,
+    holes: p.holes && side !== 'out' ? p.holes.map((q) => ({ ...q, x: layout.W - q.x })) : p.holes,
     label: side === 'out' ? p.name : p.inName || p.name,
   }));
 }
@@ -55,10 +58,25 @@ function offFold(folds, [a, b, c, d]) {
   return whole ? [[a, b, c, d]] : left.map(([u, v]) => (vert ? [a, u, c, v] : [u, b, v, d]));
 }
 // 一片的裁切線段：有 poly（不規則外形，例如紙盒的插舌、防塵翼）就用多邊形，否則是矩形；slots 是片中的開孔
+// 圓形與圓角另外畫成真正的曲線（arcsOf），這裡只有直線的部分
 function pieceEdges(p) {
+  if (p.oval) return [];
+  if (p.corners) {
+    const [tl, tr, br, bl] = p.corners, { x, y, w, h } = p;
+    return [[x + tl, y, x + w - tr, y], [x + w, y + tr, x + w, y + h - br], [x + w - br, y + h, x + bl, y + h], [x, y + h - bl, x, y + tl]];
+  }
   const pts = p.poly || [[p.x, p.y], [p.x + p.w, p.y], [p.x + p.w, p.y + p.h], [p.x, p.y + p.h]];
   return [pts, ...(p.slots || [])].flatMap((ring) => ring.map((q, i) => { const r = ring[(i + 1) % ring.length]; return [q[0], q[1], r[0], r[1]]; }));
 }
+
+// 圓角的四段圓弧：{ cx, cy, r, a: 起始角 }，各掃 90°
+function arcsOf(p) {
+  if (!p.corners) return [];
+  const [tl, tr, br, bl] = p.corners, { x, y, w, h } = p, q = Math.PI / 2;
+  return [[x + tl, y + tl, tl, 2 * q], [x + w - tr, y + tr, tr, -q], [x + w - br, y + h - br, br, 0], [x + bl, y + h - bl, bl, q]].filter((v) => v[2] > 0).map(([cx, cy, r, a]) => ({ cx, cy, r, a }));
+}
+const ovalOf = (p, grow = 0) => ({ cx: p.x + p.w / 2, cy: p.y + p.h / 2, rx: p.w / 2 + grow, ry: p.h / 2 + grow });
+const CROSS = 1.5; // 洞的圓心標記：十字的半長（mm）
 
 function mirrorFolds(layout, side) {
   return layout.folds.map((f) => side === 'out' ? f : { x1: layout.W - f.x1, y1: f.y1, x2: layout.W - f.x2, y2: f.y2 });
@@ -97,10 +115,12 @@ export function drawDieline(canvas, o) {
 
   // 出血範圍（每片各自外擴 3mm）。不規則外形（紙盒）改成沿裁切線外擴的一條帶，矩形會互相重疊
   const irregular = pieces.some((p) => p.poly);
-  const bleeds = irregular ? [] : bleedRects(pieces);
+  const ovals = pieces.filter((p) => p.oval), ellipse = (p, grow) => { const o = ovalOf(p, grow); ctx.beginPath(); ctx.ellipse(X(o.cx), Y(o.cy), o.rx * s, o.ry * s, 0, 0, Math.PI * 2); };
+  const bleeds = irregular ? [] : bleedRects(pieces.filter((p) => !p.oval));
   const cuts = cutSegments(pieces, mirrorFolds(layout, side));
   ctx.fillStyle = 'rgba(229,72,77,0.08)';
   for (const b of bleeds) ctx.fillRect(X(b.x), Y(b.y), b.w * s, b.h * s);
+  for (const p of ovals) { ellipse(p, BLEED); ctx.fill(); }
   if (irregular) {
     ctx.save();
     ctx.strokeStyle = 'rgba(229,72,77,0.16)'; ctx.lineWidth = 2 * BLEED * s; ctx.lineCap = ctx.lineJoin = 'round';
@@ -113,8 +133,9 @@ export function drawDieline(canvas, o) {
     ctx.save();
     ctx.beginPath();
     for (const p of pieces) {
-      if (!p.poly) { ctx.rect(X(p.x), Y(p.y), p.w * s, p.h * s); continue; }
-      p.poly.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
+      const ring = p.poly || pieceOutline(p);
+      if (!ring) { ctx.rect(X(p.x), Y(p.y), p.w * s, p.h * s); continue; }
+      ring.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
       ctx.closePath();
     }
     ctx.clip();
@@ -125,6 +146,7 @@ export function drawDieline(canvas, o) {
     // 挖孔的地方不印刷
     ctx.fillStyle = bg;
     for (const p of pieces) if (p.hole) { ctx.beginPath(); ctx.arc(X(p.x + p.w / 2), Y(p.y + p.h / 2), p.hole.r * s, 0, Math.PI * 2); ctx.fill(); }
+    for (const p of pieces) for (const q of p.holes || []) { ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), q.r * s, 0, Math.PI * 2); ctx.fill(); }
     for (const p of pieces) for (const q of p.slots || []) { ctx.beginPath(); q.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)))); ctx.closePath(); ctx.fill(); }
     ctx.restore();
   }
@@ -133,6 +155,7 @@ export function drawDieline(canvas, o) {
   // 出血線
   ctx.setLineDash([2, 3]); ctx.strokeStyle = C.bleed;
   for (const b of bleeds) ctx.strokeRect(X(b.x) + 0.5, Y(b.y) + 0.5, b.w * s, b.h * s);
+  for (const p of ovals) { ellipse(p, BLEED); ctx.stroke(); }
   // 裁切線（外框）
   ctx.setLineDash([]); ctx.strokeStyle = C.cut; ctx.lineWidth = 1.25;
   outline(ctx, pieces, layout, side, X, Y);
@@ -177,7 +200,7 @@ export function drawDieline(canvas, o) {
   ctx.font = '600 12px "Noto Sans TC", system-ui, sans-serif';
   for (const p of pieces) {
     if (p.w * s < 60 || p.h * s < 15) continue; // 太小的部件不標，名稱才不會互相疊住
-    const tx = X(p.x + p.w / 2), ty = p.h * s < 40 ? Y(p.y + p.h / 2) : Y(p.y + p.h) - 16;
+    const tx = X(p.x + p.w / 2), ty = p.h * s < 40 ? Y(p.y + p.h / 2) : Y(p.y + p.h) - (p.oval ? Math.max(16, p.h * s * 0.07) : 16);
     const tw = ctx.measureText(p.label).width + 14;
     if (tw > p.w * s + 24) continue;
     ctx.fillStyle = 'rgba(20,22,26,0.72)';
@@ -193,6 +216,14 @@ function outline(ctx, pieces, layout, side, X, Y) {
   for (const p of pieces) {
     for (const [a, b, c, d] of cutSegments([p], folds)) {
       ctx.beginPath(); ctx.moveTo(X(a), Y(b)); ctx.lineTo(X(c), Y(d)); ctx.stroke();
+    }
+    const sc = X(1) - X(0), stroke = () => ctx.stroke();
+    if (p.oval) { const o = ovalOf(p); ctx.beginPath(); ctx.ellipse(X(o.cx), Y(o.cy), o.rx * sc, o.ry * sc, 0, 0, Math.PI * 2); stroke(); }
+    for (const q of arcsOf(p)) { ctx.beginPath(); ctx.arc(X(q.cx), Y(q.cy), q.r * sc, q.a, q.a + Math.PI / 2); stroke(); }
+    // 打洞：圓加上圓心的十字
+    for (const q of p.holes || []) {
+      ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), q.r * sc, 0, Math.PI * 2); stroke();
+      const c = CROSS * sc; ctx.beginPath(); ctx.moveTo(X(q.x) - c, Y(q.y)); ctx.lineTo(X(q.x) + c, Y(q.y)); ctx.moveTo(X(q.x), Y(q.y) - c); ctx.lineTo(X(q.x), Y(q.y) + c); stroke();
     }
     // 中央圓孔（內袋）
     if (p.hole) { ctx.beginPath(); ctx.arc(X(p.x + p.w / 2), Y(p.y + p.h / 2), p.hole.r * (X(1) - X(0)), 0, Math.PI * 2); ctx.stroke(); }
@@ -215,6 +246,9 @@ function roundRect(ctx, x, y, w, h, r) {
 
 const fmt = (v) => (Math.round(v * 10) / 10).toString();
 
+const num = (v) => +v.toFixed(3);
+const svgOval = (p, grow, off) => { const q = ovalOf(p, grow); return `<ellipse cx="${num(off + q.cx)}" cy="${num(off + q.cy)}" rx="${num(q.rx)}" ry="${num(q.ry)}"/>`; };
+
 // 1:1 mm 的 SVG 刀模範本，可直接在 Illustrator 開啟當作完稿底圖
 export function dielineSVG(layout, title, side = 'out') {
   const m = 20;
@@ -232,19 +266,29 @@ export function dielineSVG(layout, title, side = 'out') {
     r.push(`<g stroke="${C.bleed}" stroke-opacity="0.25" stroke-width="${2 * BLEED}" stroke-linecap="round" stroke-dasharray="none">`);
     for (const [a, b, c, d] of cutSegments(pieces, folds)) r.push(`<line x1="${o + a}" y1="${o + b}" x2="${o + c}" y2="${o + d}"/>`);
     r.push('</g>');
-  } else for (const b of bleedRects(pieces)) r.push(`<rect x="${o + b.x}" y="${o + b.y}" width="${b.w}" height="${b.h}"/>`);
+  } else for (const p of pieces.filter((q) => q.oval)) r.push(svgOval(p, BLEED, o));
+  if (!pieces.some((p) => p.poly)) for (const b of bleedRects(pieces.filter((p) => !p.oval))) r.push(`<rect x="${o + b.x}" y="${o + b.y}" width="${b.w}" height="${b.h}"/>`);
   r.push('</g>');
   r.push(`<g id="safe" fill="none" stroke="${C.safe}" stroke-width="0.15" stroke-dasharray="0.6 0.8">`);
-  for (const p of pieces) if (p.w > 12 && !p.poly && p.role !== 'fill') r.push(`<rect x="${o + p.x + 3}" y="${o + p.y + 3}" width="${p.w - 6}" height="${p.h - 6}"/>`);
+  for (const p of pieces) if (p.oval && Math.min(p.w, p.h) > 12) r.push(svgOval(p, -3, o));
+  else if (p.w > 12 && !p.poly && p.role !== 'fill') r.push(`<rect x="${o + p.x + 3}" y="${o + p.y + 3}" width="${p.w - 6}" height="${p.h - 6}"/>`);
   r.push('</g>');
   r.push(`<g id="cut" fill="none" stroke="${C.cut}" stroke-width="0.25">`);
   for (const p of pieces) {
     for (const [a, b, c, d] of cutSegments([p], folds)) {
       r.push(`<line x1="${o + a}" y1="${o + b}" x2="${o + c}" y2="${o + d}"/>`);
     }
+    if (p.oval) r.push(svgOval(p, 0, o));
+    for (const q of arcsOf(p)) r.push(`<path d="M ${num(o + q.cx + q.r * Math.cos(q.a))} ${num(o + q.cy + q.r * Math.sin(q.a))} A ${q.r} ${q.r} 0 0 1 ${num(o + q.cx + q.r * Math.cos(q.a + Math.PI / 2))} ${num(o + q.cy + q.r * Math.sin(q.a + Math.PI / 2))}"/>`);
+    for (const q of p.holes || []) r.push(`<circle cx="${num(o + q.x)}" cy="${num(o + q.y)}" r="${q.r}"/>`);
     if (p.hole) r.push(`<circle cx="${o + p.x + p.w / 2}" cy="${o + p.y + p.h / 2}" r="${p.hole.r}"/>`);
   }
   r.push('</g>');
+  if (pieces.some((p) => p.holes)) {
+    r.push(`<g id="hole-center" fill="none" stroke="${C.cut}" stroke-width="0.1">`);
+    for (const p of pieces) for (const q of p.holes || []) r.push(`<path d="M ${num(o + q.x - CROSS)} ${num(o + q.y)} h ${2 * CROSS} M ${num(o + q.x)} ${num(o + q.y - CROSS)} v ${2 * CROSS}"/>`);
+    r.push('</g>');
+  }
   r.push(`<g id="fold" fill="none" stroke="${C.fold}" stroke-width="0.25" stroke-dasharray="3 2">`);
   for (const f of folds) r.push(`<line x1="${o + f.x1}" y1="${o + f.y1}" x2="${o + f.x2}" y2="${o + f.y2}"/>`);
   r.push('</g>');

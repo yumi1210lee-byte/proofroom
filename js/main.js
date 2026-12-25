@@ -11,7 +11,8 @@ import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves } from './products.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
-import { PAPERS, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { PUNCH_DIAS, PUNCH_POS, OVAL_POS, ROUND_R, ROUND_MIN, applyTrim, holeSpots, gapRange, fitRadius } from './trim.js';
+import { PAPERS, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
@@ -50,7 +51,8 @@ const SOFTBOX_AZ = -37;
 const HDRI_GAIN = 1.2;
 const HDRI_KEY_AZ = 0;
 
-const FOIL_TYPES = ['foil', 'foil3d', 'coldfoil']; // 可以互換的燙箔工法
+const FOIL_TYPES = ['foil', 'raisefoil', 'foil3d', 'coldfoil']; // 可以互換的燙箔工法
+const TRIMS = ['punch', 'round']; // 裁切類：不用遮罩，直接改外形（js/trim.js）
 const SRC_LABEL = { sample: '範例遮罩', upload: '上傳遮罩檔', dark: '擷取圖稿深色處', light: '擷取圖稿淺色處' };
 
 let uid = 1;
@@ -58,7 +60,10 @@ function defaultsFor(type) {
   switch (type) {
     case 'foil': return { foil: 'gold' };
     case 'foil3d': return { foil: 'gold', way: 'up', shape: 'flat', depth: FOIL3D_WAYS.up.depth };
+    case 'raisefoil': return { foil: 'gold', depth: 0.12 };
     case 'coldfoil': return { foil: 'silver', over: 'art', c1: '#00a0e0', c2: '#e5308a', dir: 'd' };
+    case 'punch': return { dia: 5, pos: 'tc', edge: 5, gap: null };
+    case 'round': return { r: 5 };
     case 'spotuv': return { raised: 0.3 };
     case 'glitter': return { density: 0.5 };
     case 'emboss': case 'deboss': return { depth: 0.35, soft: 0.6 };
@@ -1743,8 +1748,10 @@ function mountOnWall(obj) {
   switch (state.mount) {
     case 'clips': {
       // 上緣左右各一個長尾夾；離牆的距離在 rebuildGeometry 整組抬高（hangLift），鋼索由 updateHangLines 產生
-      for (const sx of [-1, 1]) {
-        const x = cx + sx * (W / 2 - Math.max(CLIP_W * 0.8, W * 0.075));
+      // 圓形、橢圓形只夾最高點；圓角很大時夾子往內移，才夾得到紙
+      const main = layout.pieces[0], rr = main.corners ? Math.max(...main.corners) : 0;
+      for (const sx of main.oval ? [0] : [-1, 1]) {
+        const x = cx + sx * (W / 2 - Math.max(CLIP_W * 0.8, W * 0.075, rr ? rr + CLIP_W * 0.4 : 0));
         const at = T > 2 ? gripAt(g, x, top) : null;
         // 盒裝或很厚的品項夾不進最小的夾子，依厚度換大一點的
         const cw = Math.max(CLIP_W, (at ? at.t : T) * 1.5);
@@ -1775,9 +1782,10 @@ function mountOnWall(obj) {
         const o = new THREE.Shape(), lap = Math.min(3, m * 0.02);
         o.moveTo(-iw / 2, -ih / 2); o.lineTo(iw / 2, -ih / 2); o.lineTo(iw / 2, ih / 2); o.lineTo(-iw / 2, ih / 2); o.closePath();
         const hole = new THREE.Path();
-        hole.moveTo(-W / 2 + lap, -H / 2 + lap); hole.lineTo(-W / 2 + lap, H / 2 - lap); hole.lineTo(W / 2 - lap, H / 2 - lap); hole.lineTo(W / 2 - lap, -H / 2 + lap); hole.closePath();
+        if (layout.pieces[0].oval) hole.absellipse(0, 0, W / 2 - lap, H / 2 - lap, 0, Math.PI * 2, true);
+        else { hole.moveTo(-W / 2 + lap, -H / 2 + lap); hole.lineTo(-W / 2 + lap, H / 2 - lap); hole.lineTo(W / 2 - lap, H / 2 - lap); hole.lineTo(W / 2 - lap, -H / 2 + lap); hole.closePath(); }
         o.holes.push(hole);
-        const matBoard = add(new THREE.Mesh(new THREE.ExtrudeGeometry(o, { depth: 1.5, bevelEnabled: true, bevelThickness: 0.3, bevelSize: 0.3, bevelSegments: 1 }), mountMat('mat')));
+        const matBoard = add(new THREE.Mesh(new THREE.ExtrudeGeometry(o, { depth: 1.5, curveSegments: 90, bevelEnabled: true, bevelThickness: 0.3, bevelSize: 0.3, bevelSegments: 1 }), mountMat('mat')));
         matBoard.position.set(cx, cy, back + T + 0.05);
       }
       const glass = add(new THREE.Mesh(new THREE.PlaneGeometry(iw, ih), mountMat('glass')));
@@ -1982,7 +1990,7 @@ function groupLayout(g) {
   const { x, y, w, h } = g.rect, e = 0.01, move = (q) => q.map(([a, b]) => [a - x, b - y]);
   return {
     W: w, H: h,
-    pieces: g.pieces.map((p) => ({ ...p, x: p.x - x, y: p.y - y, ...(p.poly ? { poly: move(p.poly) } : {}), ...(p.dim ? { dim: { ...p.dim, x: p.dim.x - x } } : {}), ...(p.slots ? { slots: p.slots.map(move) } : {}) })),
+    pieces: g.pieces.map((p) => ({ ...p, x: p.x - x, y: p.y - y, ...(p.poly ? { poly: move(p.poly) } : {}), ...(p.dim ? { dim: { ...p.dim, x: p.dim.x - x } } : {}), ...(p.slots ? { slots: p.slots.map(move) } : {}), ...(p.holes ? { holes: p.holes.map((q) => ({ ...q, x: q.x - x, y: q.y - y })) } : {}) })),
     folds: layout.folds
       .filter((f) => f.x1 >= x - e && f.x1 <= x + w + e && Math.min(f.y1, f.y2) >= y - e && Math.max(f.y1, f.y2) <= y + h + e)
       .map((f) => ({ x1: f.x1 - x, y1: f.y1 - y, x2: f.x2 - x, y2: f.y2 - y })),
@@ -2107,7 +2115,7 @@ function prepareTextures() {
   const bleed = state.bleed ? { x: BLEED / (layout.W + 2 * BLEED), y: BLEED / (layout.H + 2 * BLEED) } : null;
 
   // 點陣化結果依「版面 + 解析度 + 出血 + 檔案」快取，只改紙材或加工參數時不必重算
-  const ckey = `${JSON.stringify(layout.pieces)}|${w}x${h}|${state.bleed}|${product().group}`;
+  const ckey = `${JSON.stringify(layout.pieces, (key, v) => (key === 'holes' || key === 'corners' ? undefined : v))}|${w}x${h}|${state.bleed}|${product().group}`;
   if (rasterCache.key !== ckey) { rasterCache.key = ckey; rasterCache.map = new Map(); }
   const cached = (k, fn) => {
     if (!rasterCache.map.has(k)) rasterCache.map.set(k, fn());
@@ -2140,7 +2148,7 @@ function prepareTextures() {
   const bySide = { out: [], in: [] };
   let cut = null;
   for (const L of state.layers) {
-    if (!L.visible) continue;
+    if (!L.visible || TRIMS.includes(L.type)) continue;
     let m = null;
     if (L.src === 'sample') {
       m = sampleMask(L.side, L.sample || FINISHES[L.type].sample);
@@ -2219,6 +2227,7 @@ function applyTextures(r, bySide, w, h) {
     detailTex: det.tex,
     repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM,
     detailStrength: pap.detailStrength,
+    span: (Math.max(layout.pieces[0].w, layout.pieces[0].h) * 0.0055),
   };
   applySurface(mats.out, sOut, o);
   applySurface(mats.in, sIn, o);
@@ -2256,9 +2265,19 @@ function scheduleTextures(delay = 40) {
   texTimer = setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => texturesUI())), delay);
 }
 
+// 展開圖加上圓角與打洞（後加工圖層）
+const makeLayout = () => applyTrim(product().layout(dims()), product().trim, state.layers);
+// 改圓角或打洞：只有外形變，圖稿與材質不必重算
+function retrim() {
+  if (anim.active && !anim.exporting) stopAnim();
+  layout = makeLayout();
+  rebuildGeometry(false);
+  if (state.view === 'die') drawDie();
+}
+
 function rebuildLayout(frame) {
   if (anim.active && !anim.exporting) stopAnim(); // 改版面時先結束動畫，還原開合
-  layout = product().layout(dims());
+  layout = makeLayout();
   updateSheetInfo();
   renderUploads(); // 上傳欄位、建議尺寸與遮罩的部件選項都依版面而定
   renderPhotoComps();
@@ -2434,18 +2453,20 @@ function selectProduct(id) {
 
 const presetIndex = (P, d) => P.presets.findIndex((p) => p[1] === d.w && p[2] === d.h && (p[3] === undefined || p[3] === d.d) && (!p[4] || Object.entries(p[4]).every(([k, v]) => d[k] === v)));
 function syncProductUI() {
-  const P = product(), d = dims();
-  for (const f of ['w', 'h', 'd', 's', 'r']) {
+  const P = product(), d = dims(), fields = typeof P.fields === 'function' ? P.fields(d) : P.fields;
+  for (const f of ['w', 'h', 'd', 's']) {
     const lab = $(`.num[data-f="${f}"]`);
-    lab.hidden = !P.fields.includes(f);
+    lab.hidden = !fields.includes(f);
+    if (f === 'w') lab.firstElementChild.textContent = d.shape === 'circle' ? '直徑' : '寬';
     $(`#dim-${f}`).value = d[f] ?? '';
   }
-  $('#dims').hidden = P.fields.length === 0;
+  $('#dims').hidden = fields.length === 0;
   renderOptions();
   const pre = $('#preset');
   $('#preset-row').hidden = !P.presets;
   if (P.presets) {
-    pre.innerHTML = '<option value="">自訂尺寸</option>' + P.presets.map((p, i) => `<option value="${i}">${p[0]}</option>`).join('');
+    const opt = (p) => `<option value="${P.presets.indexOf(p)}">${p[0]}</option>`, [key, names] = P.presetGroups || [];
+    pre.innerHTML = '<option value="">自訂尺寸</option>' + (key ? Object.entries(names).map(([v, n]) => `<optgroup label="${n}">${P.presets.filter((p) => p[4][key] === v).map(opt).join('')}</optgroup>`).join('') : P.presets.map(opt).join(''));
     const i = presetIndex(P, d);
     pre.value = i >= 0 ? String(i) : '';
   }
@@ -2547,12 +2568,13 @@ const homeView = () => (product().upright?.(dims()) ? 'three' : 'top');
 
 let dimTimer = 0;
 function bindDims() {
-  for (const f of ['w', 'h', 'd', 's', 'r']) {
+  for (const f of ['w', 'h', 'd', 's']) {
     $(`#dim-${f}`).addEventListener('input', (e) => {
       const v = parseFloat(e.target.value);
       if (!Number.isFinite(v)) return;
-      const lim = { w: [20, 1200], h: [20, 1200], d: [5, 600], s: [0, 30], r: [0, 40] }[f];
+      const lim = { w: [20, 1200], h: [20, 1200], d: [5, 600], s: [0, 30] }[f];
       dims()[f] = clamp(v, lim[0], lim[1]);
+      if (dims().shape === 'circle') dims().h = dims().w;
       clearTimeout(dimTimer);
       dimTimer = setTimeout(() => { syncPresetOnly(); rebuildLayout('keep'); }, 350);
     });
@@ -2847,15 +2869,20 @@ function alertInline(msg) {
 // 摘要用的短名稱
 function finishShort(L) {
   if (L.type === 'foil3d') return /silver/.test(L.params.foil) ? '立體燙銀' : '立體燙金';
+  if (L.type === 'raisefoil') return L.params.foil === 'silver' ? '立體浮銀' : '立體浮金';
+  if (L.type === 'punch') return `打洞 ⌀${L.params.dia}`;
+  if (L.type === 'round') return `圓角 ${L.params.r}R`;
   return (FINISHES[L.type]?.name || L.type).split(/[ （/]/)[0];
 }
 function layerTitle(L) {
   const f = FINISHES[L.type].name;
+  if (L.type === 'raisefoil' || TRIMS.includes(L.type)) return finishShort(L);
   if (L.type === 'foil3d') return `${finishShort(L)}・${FOILS[L.params.foil].name}`;
   if (L.type === 'coldfoil') return `${f}・${FOILS[L.params.foil].name}${{ art: '疊彩', grad: '疊漸層', solid: '疊單色', none: '' }[L.params.over]}`;
   return L.type === 'foil' ? `${f}・${FOILS[L.params.foil].name}` : f;
 }
 function layerSub(L) {
+  if (TRIMS.includes(L.type)) return trimOff(L) || (L.type === 'punch' ? PUNCH_POS[L.params.pos] : product().id === 'fold' ? '折線以外的四個角' : '四個角');
   const side = sideNames()[L.side === 'out' ? 0 : 1];
   const src = L.src === 'upload' ? (L.imgName || '尚未選擇檔案') : SRC_LABEL[L.src];
   return `${side}・${src}${L.invert ? '・反轉' : ''}`;
@@ -2866,9 +2893,58 @@ function renderLayers() {
   box.innerHTML = '';
   if (!state.layers.length) box.append(el('p', { class: 'hint' }, '尚未加入後加工。從下方選擇種類後按「新增後加工」。'));
   state.layers.forEach((L) => box.append(layerCard(L)));
+  for (const k of TRIMS) { const o = $(`#add-type option[value="${k}"]`); if (o) o.disabled = !product().trim; }
+}
+
+// 這個品項不能做的裁切加工：回傳原因
+function trimOff(L) {
+  if (!product().trim) return '這個品項不適用';
+  return L.type === 'round' && layout?.pieces[0].oval ? '圓形、橢圓形沒有角，不需要' : '';
+}
+// 圓角、打洞的設定
+function trimBody(L) {
+  const body = el('div', { class: 'lb' }), p = L.params, off = trimOff(L), hint = el('p', { class: 'hint' });
+  if (!product().trim) { body.append(el('p', { class: 'hint' }, '打洞與圓角目前可用在「平面印刷品」與「對折卡」。這一層會保留，換回這些品項時自動套用。')); return body; }
+  if (off) { body.append(el('p', { class: 'hint' }, `${off}。這一層會保留，換回方形時自動套用。`)); return body; }
+  const base = () => layout.pieces.find((q) => q.id === product().trim[0].id);
+  let timer = 0;
+  const sub = () => body.parentNode?.querySelector('.ttl')?.replaceChildren(el('b', {}, layerTitle(L)), el('small', {}, layerSub(L)));
+  const note = () => {
+    const { w, h, oval } = base(), side = Math.min(w, h);
+    if (L.type === 'round') {
+      const r = fitRadius(w, h, p.r);
+      hint.innerHTML = `四個角同一個尺寸；圖稿照原本的直角做，不用自己畫圓角。${r < p.r ? `<br><span class="warn">短邊只有 ${fmt(side)} mm，圓角最大到 ${fmt(Math.floor(r * 2) / 2)}R</span>` : ''}${side < ROUND_MIN ? `<br><span class="warn">短邊小於 ${ROUND_MIN} mm，多數印刷廠要另外開刀模</span>` : ''}`;
+      return;
+    }
+    const spots = holeSpots(w, h, { oval, r: base().corners ? Math.max(...base().corners) : 0 }, p);
+    hint.innerHTML = `會穿過整張紙${product().id === 'fold' ? '（對折的兩片一起打）' : ''}。完稿時在洞的圓心標十字，刀模 SVG 已經幫你標好。${p.pos !== 'c' && p.edge < p.dia ? `<br><span class="warn">洞離紙邊太近：⌀${p.dia} mm 的洞，離邊至少 ${p.dia} mm 才不容易破</span>` : ''}${spots.some((q) => q.moved) ? `<br><span class="warn">位置會碰到${oval ? '圓形的邊' : '紙邊或圓角'}，已自動往內移</span>` : ''}`;
+  };
+  const live = () => { note(); sub(); clearTimeout(timer); timer = setTimeout(() => { retrim(); note(); }, 60); };
+  const redo = () => { retrim(); renderLayers(); };
+  const pick = (label, opts, val, set) => {
+    const s = el('select', { 'aria-label': label, onchange: (e) => { set(e.target.value); redo(); } });
+    s.innerHTML = opts.map(([k, n]) => `<option value="${k}" ${String(k) === String(val) ? 'selected' : ''}>${n}</option>`).join('');
+    body.append(row(label, s));
+  };
+  const mm = (v) => `${fmt(v)} mm`, { w, h, oval } = base();
+  if (L.type === 'round') {
+    const custom = p.custom || !ROUND_R.some(([r]) => r === p.r);
+    pick('半徑', [...ROUND_R, ['custom', '自訂']], custom ? 'custom' : p.r, (v) => { p.custom = v === 'custom'; if (!p.custom) p.r = +v; });
+    if (custom) body.append(row('自訂半徑', rangeCtl(1, Math.max(20, Math.floor(Math.min(w, h) / 2)), 0.5, p.r, mm, (v) => { p.r = v; live(); })));
+  } else {
+    if (oval && !OVAL_POS.includes(p.pos)) p.pos = 'tc';
+    pick('洞徑', PUNCH_DIAS.map((v) => [v, `${v} mm`]), p.dia, (v) => { const follow = p.edge === p.dia; p.dia = +v; if (follow) p.edge = p.dia; });
+    pick('位置', Object.entries(PUNCH_POS).filter(([k]) => !oval || OVAL_POS.includes(k)), p.pos, (v) => { p.pos = v; p.gap = null; });
+    if (p.pos !== 'c') body.append(row('離紙邊', rangeCtl(2, 30, 0.5, p.edge, mm, (v) => { p.edge = v; live(); })));
+    if (p.pos === 'two' || p.pos === 'side') { const g = gapRange(w, h, p); body.append(row('兩孔間距', rangeCtl(g.lo, g.hi, 1, clamp(p.gap ?? g.def, g.lo, g.hi), mm, (v) => { p.gap = v; live(); }))); }
+  }
+  note();
+  body.append(hint);
+  return body;
 }
 
 function layerCard(L) {
+  const apply = TRIMS.includes(L.type) ? retrim : scheduleTextures;
   const card = el('div', { class: 'layer' + (L.visible ? '' : ' off') });
   const head = el('div', { class: 'lh' });
   head.style.setProperty('--c', FINISHES[L.type].tint);
@@ -2876,13 +2952,14 @@ function layerCard(L) {
     `<b>${layerTitle(L)}</b><small>${layerSub(L)}</small>`);
   const ops = el('div', { class: 'ops' });
   ops.append(
-    el('button', { class: 'icon', 'aria-pressed': String(!L.visible), onclick: () => { L.visible = !L.visible; renderLayers(); scheduleTextures(); } }, L.visible ? '隱藏' : '顯示'),
+    el('button', { class: 'icon', 'aria-pressed': String(!L.visible), onclick: () => { L.visible = !L.visible; apply(); renderLayers(); } }, L.visible ? '隱藏' : '顯示'),
     el('button', { class: 'icon', onclick: () => { L.open = !L.open; renderLayers(); } }, L.open ? '收合' : '設定'),
-    el('button', { class: 'icon', onclick: () => { state.layers = state.layers.filter((x) => x !== L); renderLayers(); scheduleTextures(); } }, '移除'),
+    el('button', { class: 'icon', onclick: () => { state.layers = state.layers.filter((x) => x !== L); apply(); renderLayers(); } }, '移除'),
   );
   head.append(el('span', { class: 'bar' }), ttl, ops);
   card.append(head);
   if (!L.open) return card;
+  if (TRIMS.includes(L.type)) { card.append(trimBody(L)); return card; }
 
   const body = el('div', { class: 'lb' });
   const names = sideNames();
@@ -2948,20 +3025,25 @@ function layerCard(L) {
     const t = el('select', { 'aria-label': '工法', onchange: (e) => {
       L.sample ||= FINISHES[L.type].sample;
       const keep = p.foil;
-      L.type = e.target.value; L.params = { ...defaultsFor(L.type), ...p };
-      L.params.foil = L.type === 'coldfoil' && !COLD_FOILS.includes(keep) ? 'silver' : keep;
+      const { depth, ...rest } = p; // 高度各工法不同，換工法時用該工法的預設值
+      L.type = e.target.value; L.params = { ...defaultsFor(L.type), ...rest };
+      L.params.foil = L.type === 'coldfoil' && !COLD_FOILS.includes(keep) ? 'silver' : L.type === 'raisefoil' ? (/silver/.test(keep) ? 'silver' : 'gold') : keep;
       refresh();
     } });
-    t.innerHTML = [['foil', '平面燙（熱燙）'], ['foil3d', '立體燙金 / 燙銀'], ['coldfoil', '冷燙']].map(([k, n]) => `<option value="${k}" ${k === L.type ? 'selected' : ''}>${n}</option>`).join('');
+    t.innerHTML = [['foil', '平面燙（熱燙）'], ['raisefoil', '立體浮金 / 浮銀'], ['foil3d', '立體燙金 / 燙銀'], ['coldfoil', '冷燙']].map(([k, n]) => `<option value="${k}" ${k === L.type ? 'selected' : ''}>${n}</option>`).join('');
     body.append(row('工法', t));
   }
-  if (L.type === 'foil3d') {
+  const height = (label, lo, hi) => body.append(row(label, rangeCtl(lo, hi, 0.01, p.depth, (v) => `${v.toFixed(2)} mm`, (v) => { p.depth = v; scheduleTextures(); })));
+  if (L.type === 'raisefoil') {
+    pick('顏色', 'foil', RAISE_FOILS.map((k) => [k, { gold: '浮金', silver: '浮銀' }[k]]));
+    height('厚度', 0.04, 0.2);
+    body.append(el('p', { class: 'hint' }, '金箔或銀箔鋪在一層厚膜上，圖案整片浮起、表面圓潤。不會壓到紙，背面平整。'));
+  } else if (L.type === 'foil3d') {
     pick('作法', 'way', Object.entries(FOIL3D_WAYS).map(([k, v]) => [k, v.name]), () => { p.depth = FOIL3D_WAYS[p.way].depth; });
     pick('箔色', 'foil', Object.entries(FOILS).map(([k, f]) => [k, f.name]));
-    if (p.way !== 'raise') pick('造型', 'shape', [['flat', p.way === 'down' ? '平底（邊緣陡）' : '平台（邊緣立起）'], ['round', p.way === 'down' ? '圓弧（中間最深）' : '圓弧（中間隆起）']]);
-    const [lo, hi] = p.way === 'raise' ? [0.04, 0.2] : [0.1, 0.8];
-    body.append(row(p.way === 'down' ? '深度' : '高度', rangeCtl(lo, hi, 0.01, p.depth, (v) => `${v.toFixed(2)} mm`, (v) => { p.depth = v; scheduleTextures(); })));
-    body.append(el('p', { class: 'hint' }, p.way === 'raise' ? '金箔鋪在一層厚膜上，表面圓潤，不會壓到紙，背面平整。' : `用公母模壓出來，背面同一個位置會${p.way === 'up' ? '凹下去' : '凸起來'}，避免放小字。建議 300 g 以上的紙，太細的線條浮凸不明顯。`));
+    pick('造型', 'shape', [['flat', p.way === 'down' ? '平底（邊緣陡）' : '平台（邊緣立起）'], ['round', p.way === 'down' ? '圓弧（中間最深）' : '圓弧（中間隆起）']]);
+    height(p.way === 'down' ? '深度' : '高度', 0.1, 0.8);
+    body.append(el('p', { class: 'hint' }, `用公母模壓出來，背面同一個位置會${p.way === 'up' ? '凹下去' : '凸起來'}，避免放小字。建議 300 g 以上的紙，太細的線條浮凸不明顯。`));
   } else if (L.type === 'coldfoil') {
     pick('底箔', 'foil', COLD_FOILS.map((k) => [k, FOILS[k].name]));
     pick('疊印', 'over', Object.entries(COLD_OVER));
@@ -3013,15 +3095,19 @@ function rangeCtl(min, max, step, value, fmtV, onChange) {
 }
 
 function bindLayers() {
-  $('#add-type').innerHTML = Object.entries(FINISHES).map(([k, f]) => `<option value="${k}">${f.name}</option>`).join('');
+  const cuts = ['punch', 'round', 'diecut'], opt = (k) => `<option value="${k}">${FINISHES[k].name}</option>`;
+  $('#add-type').innerHTML = `<optgroup label="表面加工">${Object.keys(FINISHES).filter((k) => !cuts.includes(k)).map(opt).join('')}</optgroup><optgroup label="裁切加工">${cuts.map(opt).join('')}</optgroup>`;
   $('#add-layer').addEventListener('click', () => {
     const type = $('#add-type').value;
     for (const L of state.layers) L.open = false;
+    const had = type === 'round' && state.layers.find((x) => x.type === type); // 圓角只會有一組
+    if (had) { had.open = had.visible = true; retrim(); renderLayers(); return; }
     const L = newLayer(type, { open: true, src: state.art.out ? 'upload' : 'sample' });
     if (type === 'coldfoil' && L.src === 'sample') L.params.over = 'grad'; // 範例圖稿看不出疊彩，先用漸層示範
     state.layers.push(L);
+    if (TRIMS.includes(type)) retrim();
+    else scheduleTextures();
     renderLayers();
-    scheduleTextures();
   });
 }
 
@@ -3348,7 +3434,7 @@ function syncRanges() {
 function updateRail() {
   syncRanges();
   const d = dims(), P = product();
-  $('#sum-product').textContent = P.name + (d.w && d.h ? `・${fmt(d.w)}×${d.d ? fmt(d.d) + '×' : ''}${fmt(d.h)}` : '');
+  $('#sum-product').textContent = P.name + (d.shape === 'circle' ? `・圓形 ⌀${fmt(d.w)}` : d.w && d.h ? `・${d.shape === 'ellipse' ? '橢圓 ' : ''}${fmt(d.w)}×${d.d ? fmt(d.d) + '×' : ''}${fmt(d.h)}` : '');
   $('#sum-paper').textContent = `${paper().name}・${P.thick?.(d) ? `${d.flute} 楞浪板` : `${state.gsm} g`}`;
   const ups = ['out', 'in', 'disc'].filter((k) => state.art[k]).length + Object.keys(state.art).filter((k) => k.includes(':') && state.art[k]).length + state.art.spreads.filter(Boolean).length;
   $('#sum-art').textContent = ups ? `已上傳 ${ups} 個檔案` : '使用範例圖稿';

@@ -93,7 +93,27 @@ function gridFor(w, h) {
     .sort((a, b) => b.fill - a.fill)[0];
 }
 
-function drawFront(ctx, w, h, kind, { solo, bare }) {
+// 圓形、橢圓形的卡片：上半是一層層的半圓，下半是置中的字，四周不放東西（會被裁掉）
+function drawFrontOval(ctx, w, h, kind, bare) {
+  const f = pen(ctx, kind), cx = w / 2, y0 = h * 0.56, m = Math.min(w, h);
+  if (kind === 'art' && !bare) ground(ctx, PAPER, w, h);
+  const half = (s) => (c) => { c.ellipse(cx, y0, (w / 2) * s, (h / 2) * s, 0, Math.PI, Math.PI * 2); c.closePath(); };
+  f(BLUE, (c) => c.rect(-1, -1, w + 2, y0 + 1));
+  f(RED, half(0.9));
+  f(INK, half(0.74), 'moon');
+  f(PAPER, (c) => { for (let k = 0; k < 5; k++) for (const s of [0.71 - k * 0.036, 0.692 - k * 0.036]) { c.moveTo(cx - (w / 2) * s, y0); c.ellipse(cx, y0, (w / 2) * s, (h / 2) * s, 0, Math.PI, Math.PI * 2); c.closePath(); } }, 'rings');
+  f(LILAC, half(0.52), 'title');
+  f(GREEN, half(0.34));
+  f(INK, half(0.17), kind === 'window' ? 'window' : 'logo');
+  if (kind !== 'art') return;
+  ctx.fillStyle = INK;
+  const s = text(ctx, 'Proofroom', cx, y0 + h * 0.075 + m * 0.15 * CAP, m * 0.15, { align: 'center', max: w * 0.68 }), fs = m * 0.036;
+  text(ctx, 'Paper, print and finishing', cx, y0 + h * 0.075 + s * CAP + h * 0.075, fs, { align: 'center', max: w * 0.6 });
+  text(ctx, '紙張、印刷與加工', cx, y0 + h * 0.075 + s * CAP + h * 0.075 + fs * 1.5, fs, { align: 'center' });
+}
+
+function drawFront(ctx, w, h, kind, { solo, bare, oval }) {
+  if (oval) return drawFrontOval(ctx, w, h, kind, bare);
   const m = Math.min(w, h), pad = m * 0.055, { c, r, u } = gridFor(w, h);
   const top = h - r * u, side = w - c * u;
   if (kind === 'art' && !bare) { ctx.fillStyle = PAPER; ctx.fillRect(0, 0, w, h); }
@@ -129,7 +149,7 @@ function drawFront(ctx, w, h, kind, { solo, bare }) {
 const TRACKS = [['First Pull', '4:12'], ['套準', '3:48'], ['Halftone', '5:03'], ['留白', '3:31'], ['Dry Down', '4:40'], ['Last Sheet', '6:18']];
 
 // 背面：整面單色，中間一個只壓凸、不印刷的對位標記
-function drawBack(ctx, w, h, kind, { group }) {
+function drawBack(ctx, w, h, kind, { group, oval }) {
   const m = Math.min(w, h), pad = m * 0.055, album = group === 'album';
   if (kind === 'logo') {
     ctx.fillStyle = '#000';
@@ -142,6 +162,7 @@ function drawBack(ctx, w, h, kind, { group }) {
   ctx.fillStyle = RED; ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = ctx.strokeStyle = INK;
   const fs = m * 0.034;
+  if (oval) { text(ctx, 'Proofroom', w / 2, h * 0.17, m * 0.06, { align: 'center' }); text(ctx, '僅供打樣示意', w / 2, h * 0.86, fs, { align: 'center' }); return; }
   text(ctx, 'Proofroom', pad, pad + m * 0.06 * CAP, m * 0.06);
   if (album) {
     const y = h - pad - fs * 1.7 * (TRACKS.length - 1);
@@ -341,7 +362,7 @@ export function sampleCanvas(layout, side, kind, ppm, group = 'print', bare = fa
     const part = side === 'out' ? p.part : p.inPart, n = side === 'out' ? p.n : p.inN;
     if (side === 'out' && p.rot) { ctx.translate(w, h); ctx.rotate(Math.PI); }
     if (part) { ctx.translate(-part.x * ppm, -part.y * ppm); ROLE[role](ctx, part.w * ppm, part.h * ppm, kind, { group, solo, turn, n, bare }); }
-    else ROLE[role](ctx, w, h, kind, { group, solo, turn, n, bare });
+    else ROLE[role](ctx, w, h, kind, { group, solo, turn, n, bare, oval: p.oval });
     ctx.restore();
   }
   return c;
