@@ -30,7 +30,7 @@ function lost({ cells, joins }) {
       for (const p of ends(a)) for (const q of ends(b)) {
         const g = gap(p, q), [s0, s1] = span(A, ...a.u), v = p[0] * a.u[0] + p[1] * a.u[1]; if (g < 20 || Math.abs((q[0] - p[0]) * a.u[0] + (q[1] - p[1]) * a.u[1]) > 0.02 * g || v < s0 + 5 || v > s1 - 5) continue;
         // 這條線上、或是同一側的邊上已經有折線就不用補
-        if (of(i).some((j) => j !== a && j !== b && Math.abs(j.u[0] * a.u[0] + j.u[1] * a.u[1]) > 0.98 && Math.min(...ends(j).map((e) => Math.abs(e[0] * a.u[0] + e[1] * a.u[1] - v))) < 1)) continue;
+        if (of(i).some((j) => j !== a && j !== b && Math.abs(j.u[0] * a.u[0] + j.u[1] * a.u[1]) < 0.1 && Math.min(...ends(j).map((e) => Math.abs(e[0] * a.u[0] + e[1] * a.u[1] - v))) < 10)) continue;
         if (turned(a, p) && turned(b, q)) out.push([...p, ...q]);
       }
     }
