@@ -128,3 +128,33 @@ export function joinDashes(segs, gap = 4) {
   }
   return out;
 }
+
+// 同一條線的各段有微小的角度或位置誤差（外框化的點畫線）：以最長的一段為準，把貼在同一直線上、間隔不大的都接起來。
+// 兩條幾乎重疊的平行線（同一條折線畫了兩次）也併成一條
+export function joinNear(segs, { gap = 4, off = 0.35, twin = 0.7 } = {}) {
+  const L = (s) => Math.hypot(s[2] - s[0], s[3] - s[1]), l = segs.map((s) => s.slice(0, 4)).sort((a, b) => L(b) - L(a)), out = [], used = new Uint8Array(l.length);
+  if (l.length > 2500) return segs;
+  for (let i = 0; i < l.length; i++) {
+    if (used[i]) continue; used[i] = 1;
+    const s = l[i], n = L(s); if (n < 0.05) continue;
+    let ux = (s[2] - s[0]) / n, uy = (s[3] - s[1]) / n, ox = s[0], oy = s[1], a = 0, b = n, again = true;
+    while (again) {
+      again = false;
+      for (let k = i + 1; k < l.length; k++) {
+        if (used[k]) continue;
+        const q = l[k], t0 = (q[0] - ox) * ux + (q[1] - oy) * uy, t1 = (q[2] - ox) * ux + (q[3] - oy) * uy, d0 = Math.abs((q[0] - ox) * uy - (q[1] - oy) * ux), d1 = Math.abs((q[2] - ox) * uy - (q[3] - oy) * ux), lo = Math.min(t0, t1), hi = Math.max(t0, t1), d = Math.max(d0, d1);
+        if (d > twin || (hi - lo) < 0.5 * L(q) || lo > b + gap || hi < a - gap) continue;
+        const over = Math.min(b, hi) - Math.max(a, lo); if (d > off && over < 0.6 * (hi - lo)) continue;
+        used[k] = 1; if (lo < a || hi > b) again = true;
+        if (d <= off && hi - lo > 1 && (lo < a - 1 || hi > b + 1)) { // 一路接下去時，方向跟著兩端重新對準
+          const P = [[ox + ux * a, oy + uy * a], [ox + ux * b, oy + uy * b], [q[0], q[1]], [q[2], q[3]]].sort((u, v) => (u[0] - v[0]) * ux + (u[1] - v[1]) * uy), A = P[0], B = P[3], m = Math.hypot(B[0] - A[0], B[1] - A[1]);
+          ux = (B[0] - A[0]) / m; uy = (B[1] - A[1]) / m; [ox, oy] = A; a = 0; b = m;
+        } else { a = Math.min(a, lo); b = Math.max(b, hi); }
+      }
+    }
+    out.push([ox + ux * a, oy + uy * a, ox + ux * b, oy + uy * b]);
+  }
+  // 虛線一小段的端邊，橫在長線上不到 1 mm：不是線
+  const long = out.filter((s) => L(s) > 5).map((s) => { const n = L(s); return [s[0], s[1], (s[2] - s[0]) / n, (s[3] - s[1]) / n, n]; });
+  return out.filter((s) => { if (L(s) > 1.2) return true; const x = (s[0] + s[2]) / 2, y = (s[1] + s[3]) / 2; return !long.some(([a, b, u, v, n]) => { const t = (x - a) * u + (y - b) * v; return t > -1 && t < n + 1 && Math.abs((x - a) * v - (y - b) * u) < 0.2; }); });
+}

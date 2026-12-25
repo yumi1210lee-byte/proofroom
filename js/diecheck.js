@@ -27,16 +27,53 @@ function colorOf(k) {
 }
 // 一個物件屬於哪一組線；不是線條就回傳 null
 export function groupKey(o, c = null) {
-  if (!o.geo || !(o.t === 'line' ? o.lw < 3.5 : o.thin) || !o.ink || o.ink.none || o.ink.all) return null;
+  if (!o.geo || !(o.t === 'line' ? o.lw < 3.5 || o.broad : o.thin) || !o.ink || o.ink.none || o.ink.all) return null;
   if (partNamed(o.layer) && !named(o.layer)) return null; // 白墨、打凸、標示這些圖層裡的線不是刀模
   c ||= colorOf(o.ink);
   return c.white ? null : [c.label, o.dash ? 'd' : 's', named(o.layer) ? o.layer : ''].join('|');
 }
 groupKey.named = named;
+// 有些製圖軟體把整份刀模（刀線也是）畫成長長的點畫線，再拆成一段一段：同一直線上、間隔都一樣大、兩端都沒接到東西的缺口補起來
+function mend(groups) {
+  const ends = new Map(), G = 0.35 * MM, at = (x, y) => [Math.round(x / G), Math.round(y / G)], near = (x, y) => { const [a, b] = at(x, y); let n = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) n += ends.get((a + i) * 1e5 + b + j) || 0; return n; };
+  for (const g of groups) for (const s of g.segs) for (const [x, y] of [[s[0], s[1]], [s[2], s[3]]]) { const [a, b] = at(x, y), k = a * 1e5 + b; ends.set(k, (ends.get(k) || 0) + 1); }
+  const gaps = [], frees = [];
+  for (const g of groups) {
+    const free = []; // 懸空的端點與它往外的方向
+    for (const s of g.segs) { const l = Math.hypot(s[2] - s[0], s[3] - s[1]); if (l < 1.2 * MM) continue; const u = (s[2] - s[0]) / l, v = (s[3] - s[1]) / l; if (near(s[0], s[1]) === 1) free.push([s[0], s[1], -u, -v, l, s]); if (near(s[2], s[3]) === 1) free.push([s[2], s[3], u, v, l, s]); }
+    if (free.length > 3000) continue;
+    for (const a of free) frees.push([a, g]);
+    for (let i = 0; i < free.length; i++) {
+      const a = free[i]; let best = null;
+      for (let k = 0; k < free.length; k++) { const b = free[k], dx = b[0] - a[0], dy = b[1] - a[1], t = dx * a[2] + dy * a[3]; if (k !== i && t > 0.4 * MM && t < 8 * MM && a[2] * b[2] + a[3] * b[3] < -0.9995 && Math.abs(dx * a[3] - dy * a[2]) < 0.15 * MM && (!best || t < best[0])) best = [t, k]; }
+      if (best && best[1] > i) gaps.push([best[0], a, free[best[1]], g]);
+    }
+  }
+  if (gaps.length < 12 || gaps.length > 4000) return;
+  const wideGap = gaps.filter((q) => q[0] > 1.5 * MM); if (wideGap.length < 12) return;
+  const mode = wideGap.map((q) => q[0]).sort((a, b) => a - b), n = (v) => mode.filter((w) => Math.abs(w - v) < 0.12 * MM).length, top = mode.reduce((m, v) => (n(v) > n(m) ? v : m)), same = gaps.filter((q) => Math.abs(q[0] - top) < 0.12 * MM); if (same.length < 12 || same.length < 0.5 * wideGap.length) return;
+  const ok = gaps.filter((q) => q[0] < top + 0.12 * MM); // 確定是點畫線之後，短一點的缺口也是（線段不夠長時，間隔會跟著縮小）
+  const dash = same.flatMap((q) => [q[1][4], q[2][4]]).sort((a, b) => a - b); if (dash[dash.length >> 1] < 2 * top) return; // 線段比缺口長得多才是點畫線；差不多長的是撕線
+  // 缺口剛好落在轉角：另一端已經接著別的線，距離對得上就補
+  const used = new Set(ok.flatMap((q) => [q[1], q[2]])), tips = groups.flatMap((g) => g.segs.filter((s) => s[4] > MM).flatMap((s) => [[s[0], s[1]], [s[2], s[3]]])), add = [];
+  for (const [a, g] of frees) { if (used.has(a)) continue; const to = tips.find(([x, y]) => { const dx = x - a[0], dy = y - a[1], t = dx * a[2] + dy * a[3]; return Math.abs(t - top) < 0.12 * MM && Math.abs(dx * a[3] - dy * a[2]) < 0.15 * MM; }); if (to) add.push([g, [a[0], a[1], ...to, Math.hypot(to[0] - a[0], to[1] - a[1]), 0]]); }
+  for (const [g, s] of add) { g.segs.push(s); g.len += s[4]; }
+  // 補好的整條接成一段
+  const up = new Map(), root = (s) => { while (up.has(s)) s = up.get(s); return s; };
+  for (const [t, a, b, g] of ok) { g.len += t; const p = root(a[5]), q = root(b[5]); if (p !== q) up.set(q, p); }
+  for (const g of groups) {
+    const sets = new Map(); for (const s of g.segs) { const r = root(s); if (sets.has(r)) sets.get(r).push(s); else sets.set(r, [s]); }
+    if (sets.size < g.segs.length) g.segs = [...sets.values()].map((l) => { if (l.length < 2) return l[0]; const m = l.reduce((p, q) => (q[4] > p[4] ? q : p)), u = (m[2] - m[0]) / m[4], v = (m[3] - m[1]) / m[4], P = l.flatMap((q) => [[q[0], q[1]], [q[2], q[3]]]).sort((p, q) => (p[0] - q[0]) * u + (p[1] - q[1]) * v), [A, B] = [P[0], P.at(-1)]; return [...A, ...B, Math.hypot(B[0] - A[0], B[1] - A[1]), 0]; });
+  }
+}
 export function lineGroups(info) {
   const map = new Map(), G = 0.8 * MM, spot = new Set(), at = (x, y) => Math.round(x / G) * 1e5 + Math.round(y / G);
   // 短的細長填色只有在整份刀模都外框化時才是刀線；刀模用線條畫的檔案裡，它們是圖案和文字
-  let solid = 0, filled = 0; for (const o of info.items) if (o.geo && !o.bit && (o.thin || (o.t === 'line' && o.lw < 3.5))) { let n = 0; for (let i = 0; i < o.geo.length; i += 4) n += Math.hypot(o.geo[i + 2] - o.geo[i], o.geo[i + 3] - o.geo[i + 1]); if (o.thin) filled += n / 2; else solid += n; }
+  // 平常 3.5 pt 以上的線是圖案；整份刀模都用粗線畫的時候（大尺寸的盒子縮小輸出才看得清楚），粗線就是刀模線
+  let fine = 0, thick = 0; const run = (o) => { let n = 0; for (let i = 0; i < o.geo.length; i += 4) n += Math.hypot(o.geo[i + 2] - o.geo[i], o.geo[i + 3] - o.geo[i + 1]); return n; };
+  for (const o of info.items) if (o.geo && o.t === 'line') { if (o.lw < 3.5) fine += run(o); else if (o.lw < 12) thick += run(o); }
+  if (thick > 1.5 * fine) for (const o of info.items) if (o.geo && o.t === 'line' && o.lw >= 3.5 && o.lw < 12) o.broad = true;
+  let solid = 0, filled = 0; for (const o of info.items) if (o.geo && !o.bit && (o.thin || (o.t === 'line' && (o.lw < 3.5 || o.broad)))) { const n = run(o); if (o.thin) filled += n / 2; else solid += n; }
   // 很短的彎筆畫：碰得到其他線才是刀模的圓角，碰不到的多半是文字
   if (info.items.some((o) => o.bit)) for (const o of info.items) if (o.geo && !o.bit && (o.t === 'line' || o.thin)) for (let i = 0; i < o.geo.length; i += 2) spot.add(at(o.geo[i], o.geo[i + 1]));
   const alone = (o) => { for (let i = 0; i < o.geo.length; i += 2) { const x = o.geo[i], y = o.geo[i + 1]; for (const [dx, dy] of [[0, 0], [G, 0], [-G, 0], [0, G], [0, -G]]) if (spot.has(at(x + dx, y + dy))) return false; } return true; };
@@ -59,6 +96,7 @@ export function lineGroups(info) {
     to.items.push(...g.items); to.segs.push(...g.segs); to.len += g.len; to.op &&= g.op; (to.also ||= []).push(g.key, ...(g.also || [])); map.delete(g.key);
   }
   for (const g of map.values()) g.segs = tidy(g.segs);
+  mend([...map.values()].filter((g) => g.len > 80 * MM && g.segs.length < 3000));
   // 太短的（標註、圖示裡的線）不可能是刀模；特別色有命名的一定留著
   return [...map.values()].filter((g) => g.name || g.ours || g.len > 80 * MM).sort((a, b) => b.len - a.len).slice(0, 12);
 }
@@ -200,10 +238,14 @@ function guess(groups, info) {
   const page = (info.media[2] - info.media[0]) * (info.media[3] - info.media[1]), cand = groups.filter((g) => g.name !== 'none').slice(0, 8);
   const closed = cand.filter((g) => !g.dash && g.len > 150 * MM).map((g) => ({ g, r: regionOf(g.segs) })).filter((c) => c.r && c.r.area > page * 0.06 && c.r.area > 400 * MM * MM);
   let best = null;
+  // 標註尺寸的線：兩端頂著箭頭（小小的三角形）
+  const heads = info.items.filter((o) => o.geo && o.geo.length >= 12 && o.geo.length <= 48).map((o) => { let b = [1e9, 1e9, -1e9, -1e9]; for (let i = 0; i < o.geo.length; i += 2) b = [Math.min(b[0], o.geo[i]), Math.min(b[1], o.geo[i + 1]), Math.max(b[2], o.geo[i]), Math.max(b[3], o.geo[i + 1])]; return { o, b }; }).filter(({ o, b }) => { const w = b[2] - b[0], h = b[3] - b[1], n = o.geo.length; return Math.max(w, h) < 14 * MM && Math.max(w, h) > 1 * MM && Math.min(w, h) > 0.15 * Math.max(w, h) && Math.hypot(o.geo[0] - o.geo[n - 2], o.geo[1] - o.geo[n - 1]) < 0.3 * MM; }).slice(0, 400);
+  const sized = (f) => { const l = f.segs.filter((s) => s[4] > 8 * MM); if (!l.length || !heads.length) return false; const at = (x, y) => heads.some(({ b }) => x > b[0] - 1 && x < b[2] + 1 && y > b[1] - 1 && y < b[3] + 1); return l.filter((s) => at(s[0], s[1]) && at(s[2], s[3])).length > 0.6 * l.length; };
+  const dims = new Set(cand.filter((f) => f.segs.length < 60 && sized(f)));
   for (const c of closed) {
     const near = distance(c.r, c.g.segs);
     for (const f of cand) {
-      if (f === c.g) continue;
+      if (f === c.g || dims.has(f)) continue;
       // 折線的特徵：在成品裡面，而且大多數線段的兩端接在刀線上
       const long = f.segs.filter((s) => s[4] > 4 * MM); if (!long.length) continue;
       let touch = 0, inside = 0, meet = 0; const own = f.dash ? null : metOf(f.segs);
@@ -221,6 +263,15 @@ function guess(groups, info) {
       if (f === best.cut || f === best.fold || !(f.pure || f.spot) || f.items.some((o) => !o.layer || mixed.has(o.layer))) continue;
       const long = f.segs.filter((s) => s[4] > 4 * MM), end = long.reduce((n, s) => n + (near(s[0], s[1]) < 0.8 * MM) + (near(s[2], s[3]) < 0.8 * MM), 0);
       if (long.length && end > long.length * 1.7 && long.every((s) => reg.at((s[0] + s[2]) / 2, (s[1] + s[3]) / 2) === 3)) set(f, 'fold');
+    }
+    // 折線分成兩三個顏色（內折、外折）：每一段都在成品裡面，而且長的幾乎都是兩端頂著刀線或折線。標註尺寸的線兩端是箭頭，頂不到
+    for (let again = true; again;) {
+      again = false; const on = distance(reg, cand.filter((g) => role[g.key] !== 'none').flatMap((g) => g.segs));
+      for (const f of cand) {
+        if (role[f.key] !== 'none' || f.name || f.ours || dims.has(f)) continue; const long = f.segs.filter((s) => s[4] > 4 * MM), sum = total(long); if (!long.length || total(f.segs) > 1.15 * sum || long.length > 60) continue;
+        const held = long.reduce((n, s) => n + (on(s[0], s[1]) < 0.8 * MM && on(s[2], s[3]) < 0.8 * MM ? s[4] : 0), 0);
+        if (held > 0.8 * sum && long.every((s) => reg.at((s[0] + s[2]) / 2, (s[1] + s[3]) / 2) === 3)) { set(f, 'fold'); again = true; }
+      }
     }
     return { role, sure: false };
   }
@@ -256,7 +307,12 @@ function guess(groups, info) {
     const bleed = closed.some((o) => { if (o === c || o.r.area < c.r.area) return false; let n = 0, k = 0; for (const s of o.g.segs) if (s[4] > 0.2 * MM) walk(s, 5 * MM, (x, y) => { const d = near(x, y); n++; if (d > 1.2 * MM && d < 8 * MM || c.r.at(x, y) === 1) k++; }); return n && k / n > 0.3; });
     if (bleed || (inner && c.g.pure && (odd || c.r.area > page * 0.2))) { const s = (bleed ? 2 : 1) * (c.g.pure ? 1.5 : 1); if (!best || s > best.s) best = { s, g: c.g }; }
   }
-  if (best) set(best.g, 'mix');
+  if (best) {
+    set(best.g, 'mix');
+    // 同一份刀模裡另外畫成虛線、又落在成品裡面的：折線
+    const reg = closed.find((c) => c.g === best.g).r;
+    for (const f of cand) if (f !== best.g && f.dash) { let n = 0, k = 0; for (const s of f.segs) walk(s, 3 * MM, (x, y) => { n++; if (reg.at(x, y) === 3) k++; }); if (n && k / n > 0.6) set(f, 'fold'); }
+  }
   return { role, sure: false };
 }
 

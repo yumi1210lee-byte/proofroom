@@ -9,7 +9,7 @@ import { findDie, groupKey } from './diecheck.js';
 import { partsOf, partOf, partNamed } from './layers.js';
 import { canFold, foldSheet, frontOf, isBook, isThick, KINDS, lidOf, lidAtStart, posedAs, POSE } from './foldup.js';
 import { blisters, FILLS } from './blister.js';
-import { Net, TOL, inRing, bboxOf, areaOf, innerPoint, joinDashes } from './net.js';
+import { Net, TOL, inRing, bboxOf, areaOf, innerPoint, joinDashes, joinNear } from './net.js';
 
 /* ---------- 線條整理 ---------- */
 
@@ -32,23 +32,79 @@ const round = (v) => Math.round(v * 100) / 100;
 
 // 回傳 { ok, rings, holes, folds, slits, panels, w, h, box, gaps（已接起來的缺口）, loose（接不起來的端點；外形完整時只列紙張外面的）, byFold }
 // tol：外框化的線（一條線變成兩條邊）要用比較大的吸附距離，兩條邊才會合回一條
+// 自己圍成一圈、碰不到刀線和其他折線的虛線：名片的放置位置、安全線、文字框，不是折線
+function noFrames(cut, fold) {
+  if (fold.length < 3 || fold.length > 4000) return fold;
+  const net = new Net(0.4).add(fold.map((s) => [...s, 3])), star = net.star(), seen = new Set(), off = [];
+  for (const v0 of star.keys()) {
+    if (seen.has(v0)) continue; const st = [v0], vs = [], es = new Set(); seen.add(v0);
+    while (st.length) { const v = st.pop(); vs.push(v); for (const e of star.get(v)) { es.add(e); const o = e.a === v ? e.b : e.a; if (!seen.has(o)) { seen.add(o); st.push(o); } } }
+    if (vs.length < 3 || vs.some((v) => star.get(v).length !== 2)) continue;
+    const ring = vs.map((v) => [net.x[v], net.y[v]]), b = bboxOf(ring), list = [...es].map((e) => [net.x[e.a], net.y[e.a], net.x[e.b], net.y[e.b]]);
+    const near = (x, y) => list.some((s) => { const dx = s[2] - s[0], dy = s[3] - s[1], q = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - s[0]) * dx + (y - s[1]) * dy) / q)); return Math.hypot(x - s[0] - t * dx, y - s[1] - t * dy) < 0.6; });
+    // 有刀線從外面接到這一圈：是真的折線（框角的插卡切口在圈子裡面，不算）
+    if (cut.some((s) => [[s[0], s[1], s[2], s[3]], [s[2], s[3], s[0], s[1]]].some(([x, y, p, q]) => x > b[0] - 1 && x < b[2] + 1 && y > b[1] - 1 && y < b[3] + 1 && near(x, y) && (near(p, q) ? false : p < b[0] || p > b[2] || q < b[1] || q > b[3])))) continue;
+    off.push({ b, list });
+  }
+  if (!off.length) return fold;
+  const on = (s, l) => l.some((e) => { const L = len(e) || 1, u = (e[2] - e[0]) / L, v = (e[3] - e[1]) / L, ok = (x, y) => { const t = (x - e[0]) * u + (y - e[1]) * v; return Math.abs((x - e[0]) * v - (y - e[1]) * u) < 0.5 && t > -0.6 && t < L + 0.6; }; return ok(s[0], s[1]) && ok(s[2], s[3]); });
+  return fold.filter((s) => !off.some((o) => on(s, o.list)));
+}
 export function shapeOf(cut, fold, tol = TOL) {
   const base = { ok: false, rings: [], holes: [], folds: [], slits: [], panels: [], w: 0, h: 0, box: null, gaps: [], loose: [] };
   if (!cut.length) return base;
+  fold = joinNear(joinDashes(fold)); // 先接回整條，缺口才不會被當成刀線補起來
   const all = cut.reduce((b, s) => [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])], [1e9, 1e9, -1e9, -1e9]);
+  fold = noFrames(cut, fold);
   let r = loopsOf(cut, fold, all, tol);
   // 有些刀模把黏合邊或撕線畫成折線，只靠刀線圍不起來，加上折線再試一次
   const got = (q) => q.rings.reduce((n, l) => n + areaOf(l), 0), thin = r.ok && fold.length && got(r) < (all[2] - all[0]) * (all[3] - all[1]) * 0.25; // 只圍到零星的開孔也不算
   if ((!r.ok || thin) && fold.length) { const q = loopsOf([...cut, ...fold.map((s) => [...s, 3])], fold, all, tol); if (q.ok && (!thin || got(q) > got(r) * 1.5)) r = { ...q, byFold: true }; }
   // 少了一塊，多半是線頭差了 2–3 mm：放寬一點再接一次，圍到的紙明顯變多才算
   if (fold.length && (!r.ok || r.byFold)) { const q = loopsOf([...cut, ...fold.map((s) => [...s, 3])], fold, all, tol, 3.4); if (q.ok && (!r.ok || got(q) > got(r) * 1.04)) r = { ...q, byFold: true }; }
+  // 折線的兩邊都該有紙。有一截落在紙張外面，表示有幾片沒圍進來：改成一格一格看，碰得到折線的格子就是紙
+  let creases = fold;
+  if (r.ok && fold.length && fold.length < 1500) {
+    const was = bare(r, fold); if (was > 0.06) { const c = cellsOf(cut, fold, tol), q = c && loopsOf(c.rim, [], all, tol, 0.05); if (q?.ok && bare(q, fold) < was * 0.5) { r = { ...q, slits: c.slits, more: [], gaps: [], loose: [], byFold: true }; creases = c.folds; } }
+  }
   const box = r.ok ? bboxOf(r.rings.flat()) : all, [x0, y0] = box, mv = (l) => l.map(([x, y]) => [x - x0, y - y0]), ms = (s) => [s[0] - x0, s[1] - y0, s[2] - x0, s[3] - y0];
   const out = { ...base, ...r, box, w: box[2] - box[0], h: box[3] - box[1], gaps: mv(r.gaps), loose: mv(r.loose) };
   if (!r.ok) return out;
   out.rings = r.rings.map((q) => mv(thinOut(q)));
   out.holes = r.holes.map((h) => ({ of: h.of, ring: mv(thinOut(h.ring)) }));
-  Object.assign(out, foldsOf(out, r.slits.map(ms), [...fold, ...r.more].map(ms), tol));
+  Object.assign(out, foldsOf(out, r.slits.map(ms), [...creases, ...r.more].map(ms), tol));
   return out;
+}
+// 折線有多少比例至少有一邊沒有紙
+function bare({ rings, holes }, fold) {
+  const B = rings.map(bboxOf), paper = (x, y) => rings.some((r, i) => x > B[i][0] && x < B[i][2] && y > B[i][1] && y < B[i][3] && inRing(r, x, y)) && !holes.some((h) => inRing(h.ring, x, y)); let n = 0, k = 0;
+  for (const s of fold) { const l = len(s), u = (s[2] - s[0]) / l, v = (s[3] - s[1]) / l, m = Math.min(40, Math.ceil(l / 5)); if (l < 3) continue; for (let i = 0; i < m; i++) { const t = ((i + 0.5) / m) * l, x = s[0] + u * t, y = s[1] + v * t; n += l / m; if (!paper(x - v * 0.9, y + u * 0.9) || !paper(x + v * 0.9, y - u * 0.9)) k += l / m; } }
+  return n ? k / n : 0;
+}
+// 刀線與折線一起切成格子。線頭差幾 mm 沒碰到的，順著原來的方向往前接。碰得到折線的格子是紙，其餘是洞或空隙
+function cellsOf(cut, fold, tol, reach = 4) {
+  let l = [...cut.map((s) => [...s.slice(0, 4), 1]), ...fold.map((s) => [...s.slice(0, 4), 3])];
+  const pre = new Net(tol).add(l), star = pre.star(), { x, y } = pre, E = [...pre.edges.values()]; if (E.length > 6000) return null;
+  for (const [v, all] of star) for (const e of all) {
+    const o = e.a === v ? e.b : e.a, d = Math.hypot(x[v] - x[o], y[v] - y[o]) || 1, u = [(x[v] - x[o]) / d, (y[v] - y[o]) / d];
+    if (all.length > 1 && (e.kind !== 3 || all.some((q) => { const w = q.a === v ? q.b : q.a; return q !== e && ((x[w] - x[v]) * u[0] + (y[w] - y[v]) * u[1]) / (Math.hypot(x[w] - x[v], y[w] - y[v]) || 1) > 0.5; }))) continue; // 折線接在翼片的角上，但和隔壁的折線還差一點
+    let best = all.length > 1 ? 2.6 : reach, to = null;
+    for (const q of E) {
+      if (q === e) continue; const ax = x[q.a] - x[v], ay = y[q.a] - y[v], dx = x[q.b] - x[q.a], dy = y[q.b] - y[q.a], D = u[0] * dy - u[1] * dx, g = 1 / (Math.hypot(dx, dy) || 1); // 對面那條線自己也可能短了一點：接到它的端點
+      if (Math.abs(D) > 0.05 / g) { const t = (ax * dy - ay * dx) / D, w = (ax * u[1] - ay * u[0]) / D; if (t > 1e-3 && t < best && w > -g && w < 1 + g && q.a !== v && q.b !== v) { best = t; to = w < 0 ? [x[q.a], y[q.a]] : w > 1 ? [x[q.b], y[q.b]] : [x[v] + u[0] * t, y[v] + u[1] * t]; } }
+      const m = Math.hypot(dx, dy) || 1, k = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (m * m))), px = x[q.a] + dx * k, py = y[q.a] + dy * k, z = Math.hypot(px - x[v], py - y[v]); // 旁邊不遠就有線
+      if (z > 1e-3 && z < Math.min(best, 0.8) && q.a !== v && q.b !== v) { best = z; to = [px, py]; }
+    }
+    if (to) l.push([x[v], y[v], ...to, e.kind]);
+  }
+  const net = new Net(tol).add(l); net.prune();
+  const { list, face } = net.faces(), P = (e) => [net.x[e.a], net.y[e.a], net.x[e.b], net.y[e.b]], rows = [...net.edges.values()].map((e) => [e, face.get(e.a * 1e6 + e.b), face.get(e.b * 1e6 + e.a)]), real = (i) => list[i]?.area > 0.5, long = new Map(), on = new Set();
+  for (const [e, a, b] of rows) if (e.kind === 3 && a !== b) for (const i of [a, b]) long.set(i, (long.get(i) || 0) + len(P(e)));
+  for (const [i, n] of long) if (real(i) && n > 2) on.add(i);
+  // 折線圍起來的格子裡被切口隔開的小塊，四周都是紙的算紙；很細的縫、碰不到折線的是洞
+  const rim = [], slits = [], folds = [];
+  for (const [e, a, b] of rows) { const p = on.has(a), q = on.has(b); if (p !== q) rim.push(P(e)); else if (p) (e.kind === 3 ? folds : slits).push(P(e)); }
+  return rim.length ? { rim, slits, folds } : null;
 }
 
 function loopsOf(cut, fold, all, tol, wide = 1.5) {
@@ -102,9 +158,11 @@ function loopsOf(cut, fold, all, tol, wide = 1.5) {
     const u = [(q[0] - p[0]) / l, (q[1] - p[1]) / l], at = dash.filter((s) => [[s[0], s[1]], [s[2], s[3]]].every((c) => Math.abs((c[0] - p[0]) * u[1] - (c[1] - p[1]) * u[0]) < 0.2)).map((s) => ((s[0] + s[2]) / 2 - p[0]) * u[0] + ((s[1] + s[3]) / 2 - p[1]) * u[1]);
     return at.some((v) => v < 0 && v > -8) && at.some((v) => v > l && v < l + 8);
   });
+  const onFold = (e) => { const [mx, my] = e.p || [(x[e.a] + x[e.b]) / 2, (y[e.a] + y[e.b]) / 2]; return fold.some((s) => { const l = len(s); if (l < 1) return false; const u = (s[2] - s[0]) / l, v = (s[3] - s[1]) / l, t = (mx - s[0]) * u + (my - s[1]) * v; return t > 0 && t < l && Math.abs((mx - s[0]) * v - (my - s[1]) * u) < 0.45; }); }; // 和折線重疊的刀線：是折線
+  // 四邊幾乎都是折線的「洞」其實是一片紙（封面的四邊都要折），只是和外圍差一點沒接上
+  for (const h of holes.slice()) { let n = 0, k = 0; h.ring.forEach(([px, py], i) => { const [qx, qy] = h.ring[(i + 1) % h.ring.length], l = Math.hypot(qx - px, qy - py); n += l; if (onFold({ p: [(px + qx) / 2, (py + qy) / 2] })) k += l; }); if (k > 0.8 * n && h.ring.length > 2) holes.splice(holes.indexOf(h), 1); }
   for (const h of holes.slice()) if (onDash(h.ring)) { holes.splice(holes.indexOf(h), 1); h.ring.forEach((p, i) => { const q = h.ring[(i + 1) % h.ring.length]; tabs.push([...p, ...q]); }); }
   // 靠折線圍起來的刀模：提把的 U 形切口兩端接在折線上，也是圍起來的，但它是切口
-  const onFold = (e) => { const mx = (x[e.a] + x[e.b]) / 2, my = (y[e.a] + y[e.b]) / 2; return fold.some((s) => { const l = len(s); if (l < 1) return false; const u = (s[2] - s[0]) / l, v = (s[3] - s[1]) / l, t = (mx - s[0]) * u + (my - s[1]) * v; return t > 0 && t < l && Math.abs((mx - s[0]) * v - (my - s[1]) * u) < 0.45; }); }; // 和折線重疊的刀線：是折線
   // 四周全是刀線的一片會整片掉下來，不合理：和旁邊相連最長的那條直線其實是折線，只是用了刀線的顏色
   const more = [], loose = new Set();
   if (f.face) {
@@ -148,7 +206,7 @@ function foldsOf({ rings, holes }, slits, fold, tol) {
   const edge = (r) => r.map((p, i) => { const q = r[(i + 1) % r.length]; return [p[0], p[1], q[0], q[1], 1]; });
   const walls = [...rings, ...holes.map((h) => h.ring)].flatMap(edge);
   const paper = (x, y) => rings.some((r) => inRing(r, x, y)) && !holes.some((h) => inRing(h.ring, x, y));
-  const lines = joinDashes(fold).slice(0, 4000);
+  const lines = joinNear(joinDashes(fold)).slice(0, 4000);
   const pick = (net, kind) => [...net.edges.values()].filter((e) => e.kind === kind).map((e) => [net.x[e.a], net.y[e.a], net.x[e.b], net.y[e.b]]).filter((s) => paper((s[0] + s[2]) / 2, (s[1] + s[3]) / 2));
   const net = new Net(tol).add([...walls, ...slits.map((s) => [...s, 2]), ...lines.map((s) => [...s, 3])]);
   const folds = longOnes(joinDashes(pick(net, 3), 0.3), [...walls, ...slits]), cuts = notCrumbs(joinDashes(pick(net, 2), 0.05));
@@ -195,13 +253,46 @@ export function readDie(src, i, roles = {}, uses = {}) {
   else if (die?.on && !Object.keys(roles).length) { auto = splitMix(die.groups, go); if (auto) die = findDie(info, auto); }
   // 刀線那一組自己就把紙張隔成好幾片（紙袋的刀模常把折線畫成同色實線）：裡面的是折線
   if (die?.on && !die.sure && !Object.keys(roles).length && die.cut.length && !die.groups.some((g) => g.role === 'mix') && parted(go(die.cut)) > 200) { auto = Object.fromEntries(die.groups.map((g) => [g.key, g.role === 'cut' ? 'mix' : g.role])); die = findDie(info, auto); }
+  // 有另外畫虛線的折線，而且光靠虛線就把大半張紙連在一起：實線就是刀線，不是折線
+  if (die?.on && !die.sure && !Object.keys(roles).length && die.groups.some((g) => g.role === 'mix') && die.groups.some((g) => g.role === 'fold' && g.dash)) {
+    const cut = go(die.groups.filter((g) => g.role === 'mix' || g.role === 'cut').flatMap((g) => g.segs)), fold = go(die.groups.filter((g) => g.role === 'fold').flatMap((g) => g.segs));
+    if (tied(cut, fold).share > 0.55) { auto = Object.fromEntries(die.groups.map((g) => [g.key, g.role === 'mix' ? 'cut' : g.role])); die = findDie(info, auto); die.waste = true; }
+  }
   if (!die) return { info, real, die: null, groups: [], parts: { list: [] }, shape: shapeOf([], []) };
-  const groups = die.groups.map((g) => ({ ...g, lines: go(g.segs) })), mix = groups.some((g) => g.role === 'mix') ? freeLoops(go(die.cut), go(die.fold)) : [go(die.cut), go(die.fold)], shape = shapeOf(...mix, snapOf(die));
+  const groups = die.groups.map((g) => ({ ...g, lines: go(g.segs) })), mix = groups.some((g) => g.role === 'mix') ? freeLoops(go(die.cut), go(die.fold)) : strays(go(die.cut), go(die.fold)), shape = shapeOf(...(die.waste ? tied(...mix).kept : mix), snapOf(die));
   const b = die.box, e = 2 * MM, line = lineTest(die), parts = shape.ok && die.hits ? partsOf(info.items, { inside: die.hits, covers: (q) => q[0] <= b[0] + e && q[1] <= b[1] + e && q[2] >= b[2] - e && q[3] >= b[3] - e, skip: line }) : { list: [] };
   for (const p of parts.list) p.role = uses[p.key] || p.role;
   return { info, real, die, auto, groups, shape, parts, art: hasArt(info, die, T, shape, parts) };
 }
 // 兩邊都是紙片的線有多長（mm）。細長的槽不算
+// 只靠折線相連的片，最大的一群佔多少；另外算出去掉廢料之後的刀線：和紙張只隔著刀線、又貼著最外圍的那幾塊會掉下來
+function tied(cut, fold) {
+  const net = new Net().add([...cut.map((s) => [...s.slice(0, 4), 1]), ...joinNear(joinDashes(fold)).map((s) => [...s, 3])]), stub = net.prune();
+  const { list, face } = net.faces(), up = list.map((_, i) => i), root = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, E = [...net.edges.values()].map((e) => [e, face.get(e.a * 1e6 + e.b), face.get(e.b * 1e6 + e.a)]), real = (i) => list[i]?.area > 0;
+  const fed = new Set(), rim = new Set();
+  for (const [e, a, b] of E) { if (e.kind === 3 && real(a) && real(b) && a !== b) { up[root(a)] = root(b); fed.add(a); fed.add(b); } if (!real(a)) rim.add(b); if (!real(b)) rim.add(a); }
+  const sum = new Map(); let all = 0; list.forEach((f, i) => { if (f.area > 0) { sum.set(root(i), (sum.get(root(i)) || 0) + f.area); all += f.area; } });
+  const near = new Set(); for (const [e, a, b] of E) if (e.kind !== 3 && real(a) && real(b)) { if (fed.has(a)) near.add(b); if (fed.has(b)) near.add(a); }
+  const gone = (i) => !real(i) || (!fed.has(i) && rim.has(i) && near.has(i)), P = (e) => [net.x[e.a], net.y[e.a], net.x[e.b], net.y[e.b]];
+  const keep = E.filter(([e, a, b]) => !(gone(a) && gone(b)));
+  // 同一張檔案上的正面與背面各是一群，加起來算
+  return { share: all ? [...sum].filter(([k]) => fed.has(k) || [...fed].some((i) => root(i) === k)).reduce((n, [, v]) => n + (v > all * 0.25 ? v : 0), 0) / all : 0, kept: [[...keep.map(([e]) => e), ...stub].filter((e) => e.kind !== 3).map(P), fold] };
+}
+// 折線有一部分用了刀線的顏色：和折線在同一直線上、兩端都沒接到東西的零碎短線，其實是折線的一段
+function strays(cut, fold) {
+  if (!fold.length || cut.length > 4000) return [cut, fold];
+  const net = new Net().add(cut), star = net.star(), L = (s) => Math.hypot(s[2] - s[0], s[3] - s[1]), free = (s) => star.get(net.at(s[0], s[1]))?.length === 1 && star.get(net.at(s[2], s[3]))?.length === 1, bits = cut.filter((s) => L(s) < 8 && free(s));
+  if (bits.length < 3) return [cut, fold];
+  const near = fold.filter((s) => L(s) > 0.4), hit = new Set(), q = [...near];
+  while (q.length) { // 從折線往兩頭一段一段接
+    const f = q.pop(), l = L(f), u = (f[2] - f[0]) / l, v = (f[3] - f[1]) / l;
+    for (const s of bits) {
+      if (hit.has(s)) continue; const t = [(s[0] - f[0]) * u + (s[1] - f[1]) * v, (s[2] - f[0]) * u + (s[3] - f[1]) * v], d = Math.max(Math.abs((s[0] - f[0]) * v - (s[1] - f[1]) * u), Math.abs((s[2] - f[0]) * v - (s[3] - f[1]) * u));
+      if (d < 0.5 && Math.min(...t) < l + 4 && Math.max(...t) > -4) { hit.add(s); q.push(s); }
+    }
+  }
+  return hit.size < 3 ? [cut, fold] : [cut.filter((s) => !hit.has(s)), [...fold, ...hit]];
+}
 function parted(cut) {
   const net = new Net().add(cut); net.prune();
   const { list, face } = net.faces(), len = (e) => Math.hypot(net.x[e.a] - net.x[e.b], net.y[e.a] - net.y[e.b]), wide = list.map((f) => f.area > 40 && f.area / f.ring.reduce((n, v, i) => n + Math.hypot(net.x[v] - net.x[f.ring[(i + 1) % f.ring.length]], net.y[v] - net.y[f.ring[(i + 1) % f.ring.length]]), 0) > 3);

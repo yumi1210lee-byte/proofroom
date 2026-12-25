@@ -234,7 +234,7 @@ function inspectPage(page, hidden, drop = null) {
     let bit = 0;
     const thinOf = () => {
       bit = 0;
-      const size = path[2] - path[0] + path[3] - path[1]; if (geo.length < 12 || size < 3 * MM) return 0;
+      const size = path[2] - path[0] + path[3] - path[1]; if (geo.length < 12 || size < 1.6 * MM) return 0;
       let A = 0, P = 0;
       for (let i = 0; i < geo.length; i += 4) { A += geo[i] * geo[i + 3] - geo[i + 2] * geo[i + 1]; P += Math.hypot(geo[i + 2] - geo[i], geo[i + 3] - geo[i + 1]); }
       const w = Math.abs(A) / (P || 1);
@@ -243,7 +243,8 @@ function inspectPage(page, hidden, drop = null) {
       // 短的：直的細長條（虛線的一段）直接收；彎的可能是圓角，也可能是文字的筆畫，先記下來，接得到其他線才算（見 diecheck）
       let k = 0, L = 0; for (let i = 0; i < geo.length; i += 4) { const l = Math.hypot(geo[i + 2] - geo[i], geo[i + 3] - geo[i + 1]); if (l > L) { L = l; k = i; } }
       const ux = (geo[k + 2] - geo[k]) / L, uy = (geo[k + 3] - geo[k + 1]) / L; let lo = 1e9, hi = -1e9; for (let i = 0; i < geo.length; i += 2) { const v = geo[i + 1] * ux - geo[i] * uy; lo = Math.min(lo, v); hi = Math.max(hi, v); }
-      bit = hi - lo > 0.8 * MM ? 2 : 1; return bit === 2 && geo.length > 80 && w > 0.2 * MM ? 0 : w || 0.01;
+      bit = hi - lo > 0.8 * MM || size < 3 * MM ? 2 : 1; // 太短的也要碰得到其他線才算
+      return bit === 2 && geo.length > 80 && w > 0.2 * MM ? 0 : w || 0.01;
     };
     const paint = (fill, stroke) => {
       if (path && !off) {

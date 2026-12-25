@@ -14,8 +14,41 @@ const MAX = 260; // 片數上限：再多就不是盒子了，維持攤平
 
 const topo = new WeakMap(); // 刀模換了就會是新的陣列，用外形陣列當鑰匙
 export function panelsOf(d) {
-  if (!topo.has(d.rings)) { let r = null; try { r = split(d); } catch (e) { console.warn(e); } topo.set(d.rings, r || { cells: [], joins: [] }); }
+  if (!topo.has(d.rings)) { let r = null; try { r = split(d); const m = r ? missing(r) : []; if (m.length) r = split({ ...d, folds: [...d.folds, ...m] }) || r; } catch (e) { console.warn(e); } topo.set(d.rings, r || { cells: [], joins: [] }); }
   return topo.get(d.rings);
+}
+// 膠邊一路延伸到屋頂旁邊，刀模上沒有畫折線，但屋頂往內靠的時候那裡一定會折
+// 上下兩面牆都在同一個位置折出角片，中間那一片卻少了一條折線：補上
+function lost({ cells, joins }) {
+  const out = [], f = joins.filter((j) => j.kind === 'fold'), of = (i) => f.filter((j) => j.a === i || j.b === i), ends = (j) => [j.p, j.q], gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  cells.forEach((A, i) => {
+    const l = of(i).filter((j) => j.len > 25); if (l.length < 2 || out.length > 3) return;
+    // 折線的端點外面還接著一條垂直的折線（角片）
+    const turned = (j, p) => { const o = j.a === i ? j.b : j.a; return of(o).some((q) => q !== j && Math.abs(q.u[0] * j.u[0] + q.u[1] * j.u[1]) < 0.05 && ends(q).some((e) => gap(e, p) < 1.5)); };
+    for (const [n, a] of l.entries()) for (const b of l.slice(n + 1)) {
+      if (Math.abs(a.u[0] * b.u[1] - a.u[1] * b.u[0]) > 0.02) continue;
+      for (const p of ends(a)) for (const q of ends(b)) {
+        const g = gap(p, q), [s0, s1] = span(A, ...a.u), v = p[0] * a.u[0] + p[1] * a.u[1]; if (g < 20 || Math.abs((q[0] - p[0]) * a.u[0] + (q[1] - p[1]) * a.u[1]) > 0.02 * g || v < s0 + 5 || v > s1 - 5) continue;
+        // 這條線上、或是同一側的邊上已經有折線就不用補
+        if (of(i).some((j) => j !== a && j !== b && Math.abs(j.u[0] * a.u[0] + j.u[1] * a.u[1]) > 0.98 && Math.min(...ends(j).map((e) => Math.abs(e[0] * a.u[0] + e[1] * a.u[1] - v))) < 1)) continue;
+        if (turned(a, p) && turned(b, q)) out.push([...p, ...q]);
+      }
+    }
+  });
+  return out;
+}
+function missing(S) {
+  const { cells, joins } = S, out = lost(S), skew = (a, b) => { const c = Math.abs(a.u[0] * b.u[0] + a.u[1] * b.u[1]); return c > 0.1 && c < 0.995; };
+  cells.forEach((A, i) => {
+    const l = joins.filter((j) => j.kind === 'fold' && (j.a === i || j.b === i)).map((j) => [j.a === i ? j.b : j.a, j]);
+    for (const [g, j] of l) for (const [b, k] of l) {
+      if (g === b || Math.abs(j.u[0] * k.u[0] + j.u[1] * k.u[1]) < 0.999 || reach(A, k) > 0.45 * reach(cells[b], k) || !joins.some((q) => q.kind === 'fold' && (q.a === g || q.b === g) && skew(q, j))) continue;
+      const s = k.u, at = (c) => span(c, ...s), [a0, a1] = [j.p, j.q].map(([x, y]) => x * s[0] + y * s[1]).sort((x, y) => x - y), [b0, b1] = [k.p, k.q].map(([x, y]) => x * s[0] + y * s[1]).sort((x, y) => x - y); if (a1 > b0 + 1 && b1 > a0 + 1) continue;
+      const v = a1 <= b0 + 1 ? b0 : b1, [n0, n1] = at(A); if (v < n0 + 3 || v > n1 - 3 || out.length > 3) continue;
+      const [x0, x1] = span(A, -s[1], s[0]); out.push([-s[1] * x0 + s[0] * v, s[0] * x0 + s[1] * v, -s[1] * x1 + s[0] * v, s[0] * x1 + s[1] * v]);
+    }
+  });
+  return out;
 }
 export function canFold(d) {
   if (d.blank || !d.folds.length) return false;
@@ -25,6 +58,24 @@ export function canFold(d) {
 }
 
 // 從懸空的端點往前看，多遠會碰到另一條線（mm）；沒有就回傳 0
+// 插舌的折線兩端常有卡扣：最外面幾 mm 換成錯開不到 1 mm 的切口。當成同一條直線，插舌才折得起來
+function tongues(d) {
+  let folds = d.folds.map((s) => s.slice(0, 4)), slits = d.slits.map((s) => s.slice(0, 4));
+  const L = (s) => Math.hypot(s[2] - s[0], s[3] - s[1]);
+  for (const f of folds.filter((s) => L(s) > 15)) {
+    const l = L(f), u = (f[2] - f[0]) / l, v = (f[3] - f[1]) / l, [ox, oy] = f, T = (x, y) => (x - ox) * u + (y - oy) * v, N = (x, y) => Math.abs((x - ox) * v - (y - oy) * u);
+    const step = (end, dir) => [...folds, ...slits].find((s) => { // 從折線的一端往外接、平行但錯開一點的短線
+      if (s === f || L(s) < 1 || L(s) > 12) return false;
+      const n = [N(s[0], s[1]), N(s[2], s[3])], t = [T(s[0], s[1]), T(s[2], s[3])].map((q) => (q - end) * dir).sort((a, b) => a - b);
+      return n.every((q) => q > 0.05 && q < 1) && Math.abs(n[0] - n[1]) < 0.1 && Math.abs(t[0]) < 0.7;
+    });
+    const a = step(0, -1), b = step(l, 1); if (!a || !b) continue;
+    const near = (s) => L(s) < 1.4 && [[s[0], s[1]], [s[2], s[3]]].every(([x, y]) => N(x, y) < 1.1 && Math.min(Math.abs(T(x, y)), Math.abs(T(x, y) - l)) < 0.7), keep = (s) => s !== a && s !== b && (s === f || !near(s));
+    const t0 = Math.min(T(a[0], a[1]), T(a[2], a[3])), t1 = Math.max(T(b[0], b[1]), T(b[2], b[3]));
+    folds = folds.filter(keep); slits = slits.filter(keep); f.splice(0, 4, ox + u * t0, oy + v * t0, ox + u * t1, oy + v * t1);
+  }
+  return { folds, slits };
+}
 function ahead(net, v, ux, uy, lim) {
   let best = 0;
   for (const e of net.edges.values()) {
@@ -35,11 +86,21 @@ function ahead(net, v, ux, uy, lim) {
   }
   return best;
 }
+// 正前方是開孔的直邊，中間隔著圓角：折線直接連過去
+function hole(net, v, ux, uy, lim) {
+  let best = 0;
+  for (const e of net.edges.values()) {
+    if (e.a === v || e.b === v || e.kind === 3) continue;
+    const q = [e.a, e.b].map((k) => { const dx = net.x[k] - net.x[v], dy = net.y[k] - net.y[v]; return [dx * ux + dy * uy, Math.abs(dx * uy - dy * ux)]; }); if (q[0][1] > 0.3 || q[1][1] > 0.3) continue;
+    const t = Math.min(q[0][0], q[1][0]); if (t > 0.5 && t < lim && Math.abs(q[0][0] - q[1][0]) > 3 && (!best || t < best)) best = t;
+  }
+  return best;
+}
 function split(d) {
   const loops = d.rings.map(pairs), cut = d.holes.map((q) => pairs(q.slice(1)));
   const walls = [...loops, ...cut].flatMap((r) => r.map((p, i) => [...p, ...r[(i + 1) % r.length], 1]));
   const paper = (x, y) => loops.some((r) => inRing(r, x, y)) && !cut.some((r) => inRing(r, x, y));
-  const lines = [...walls, ...d.slits.map((s) => [...s, 2]), ...d.folds.map((s) => [...s, 3])];
+  const { folds, slits } = tongues(d), lines = [...walls, ...slits.map((s) => [...s, 2]), ...folds.map((s) => [...s, 3])];
   // 折線或切口差一點才碰到別條線：只延長懸空的那一端
   const first = new Net().add(lines), star = first.star(), grow = [];
   for (const v of first.ends()) {
@@ -47,6 +108,7 @@ function split(d) {
     const o = e.a === v ? e.b : e.a, dx = first.x[v] - first.x[o], dy = first.y[v] - first.y[o], l = Math.hypot(dx, dy);
     // 大尺寸的刀模，折線常常停在離轉角 5–8 mm 的地方：前面確實有線才延長那麼遠
     let far = 2.6; const lone = e.kind === 3 && star.get(o).length === 1; if (e.kind === 3 && l * (lone ? 0.16 : 0.07) > far) { const lim = Math.min(9, l * (lone ? 0.16 : 0.07)), hit = ahead(first, v, dx / l, dy / l, lim); if (hit) far = hit + 0.05; }
+    if (e.kind === 3 && l > 8) { const t = hole(first, v, dx / l, dy / l, Math.min(9, l * 0.5)); if (t) far = t; }
     grow.push([first.x[v], first.y[v], first.x[v] + (dx / l) * far, first.y[v] + (dy / l) * far, e.kind]);
   }
   // 兩條折線在紙張中間接成 L 形，再過去幾 mm 就是缺口（信封的角）：各自沿原方向延長到缺口，兩邊的翼片才分得開
@@ -55,6 +117,15 @@ function split(d) {
     const dir = l.map((e) => { const o = e.a === v ? e.b : e.a, dx = first.x[v] - first.x[o], dy = first.y[v] - first.y[o], q = Math.hypot(dx, dy); return [dx / q, dy / q, q]; });
     if (dir.some((q) => q[2] < 12) || Math.abs(dir[0][0] * dir[1][1] - dir[0][1] * dir[1][0]) < 0.6) continue;
     for (const [ux, uy] of dir) grow.push([first.x[v], first.y[v], first.x[v] + ux * 14, first.y[v] + uy * 14, 3]);
+  }
+  // 折線中間錯開不到 1 mm（卡榫的位置）又沒有畫連接線：兩個端點接起來
+  const tips = first.ends().filter((v) => star.get(v)[0].kind === 3);
+  for (const v of tips) { const q = [...star.keys()].map((o) => [Math.hypot(first.x[o] - first.x[v], first.y[o] - first.y[v]), o]).filter(([l, o]) => o !== v && l > 0.02 && l < 0.9 && star.get(o).some((e) => e.kind === 3) && !star.get(o).some((e) => e.a === v || e.b === v)).sort((a, b) => a[0] - b[0])[0]; if (q) grow.push([first.x[v], first.y[v], first.x[q[1]], first.y[q[1]], 3]); }
+  // 缺口的尖端離折線還差一點點：補到折線上，兩邊的翼片才分得開
+  const lens = folds.map((s) => [...s, Math.hypot(s[2] - s[0], s[3] - s[1])]).filter((s) => s[4] > 5);
+  for (const r of [...loops, ...cut]) for (const [x, y] of r) {
+    let top = 0.6, to = null; for (const s of lens) { const t = Math.max(0, Math.min(1, ((x - s[0]) * (s[2] - s[0]) + (y - s[1]) * (s[3] - s[1])) / (s[4] * s[4]))), a = s[0] + t * (s[2] - s[0]), b = s[1] + t * (s[3] - s[1]), l = Math.hypot(x - a, y - b); if (l < top) { top = l; to = [a, b]; } }
+    if (to && top > 0.02 && paper((x + to[0]) / 2, (y + to[1]) / 2)) grow.push([x, y, ...to, 2]);
   }
   const net = grow.length ? new Net().add([...lines, ...grow]) : first;
   net.prune();
@@ -94,14 +165,15 @@ function split(d) {
     const u = [(p1[0] - p0[0]) / l, (p1[1] - p0[1]) / l], off = Math.max(...vs.map((v) => Math.abs((net.x[v] - p0[0]) * u[1] - (net.y[v] - p0[1]) * u[0])));
     if (off > Math.max(0.35, l * 0.006)) { // 大半在同一條直線上，只有卡榫的地方凸出去一點：還是折線，凸出去的那幾段是切口
       const on = edges.filter((e) => e.every((v) => Math.abs((net.x[v] - net.x[long[0]]) * uy - (net.y[v] - net.y[long[0]]) * ux) < 0.35)), n = on.reduce((k, e) => k + L(e), 0);
-      if (off < 4 && l > 25 && n > 0.55 * l && L(long) < 0.9 * n) { const w = [...new Set(on.flat())].sort((p, r) => at(p) - at(r)), a = P(w[0]), b = P(w.at(-1)), q = Math.hypot(b[0] - a[0], b[1] - a[1]); if (q > 0.7 * l) { joins.push({ a: i, b: j, kind: 'fold', len: q, p: a, q: b, u: [(b[0] - a[0]) / q, (b[1] - a[1]) / q], runs: on.map((e) => e.slice().sort((p, r) => at(p) - at(r))).sort((p, r) => at(p[0]) - at(r[0])), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }); continue; } }
+      const jog = off < 0.9 && l > 8 && n > 0.5 * l && edges.every((e) => L(e) < 1 || Math.abs((net.x[e[1]] - net.x[e[0]]) * uy - (net.y[e[1]] - net.y[e[0]]) * ux) < 0.05 * L(e)); // 兩段平行的折線錯開不到 1 mm
+      if (jog || (off < 4 && l > 25 && n > 0.55 * l && L(long) < 0.9 * n)) { const w = [...new Set(on.flat())].sort((p, r) => at(p) - at(r)), a = P(w[0]), b = P(w.at(-1)), q = Math.hypot(b[0] - a[0], b[1] - a[1]); if (q > (jog ? 0.5 : 0.7) * l) { joins.push({ a: i, b: j, kind: 'fold', len: q, p: a, q: b, u: [(b[0] - a[0]) / q, (b[1] - a[1]) / q], runs: on.map((e) => e.slice().sort((p, r) => at(p) - at(r))).sort((p, r) => at(p[0]) - at(r[0])), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }); continue; } }
       joins.push({ a: i, b: j, kind: 'curve', len: sum }); continue; } // 彎的折線先維持平面
     const runs = [];
     for (const e of edges.map((q2) => q2.slice().sort((p, r) => at(p) - at(r))).sort((p, r) => at(p[0]) - at(r[0]))) { const r = runs.at(-1); if (r && r[1] === e[0]) r[1] = e[1]; else runs.push(e); }
     joins.push({ a: i, b: j, kind: 'fold', len: sum, p: p0, q: p1, u, runs, mid: [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2] });
   }
   for (const c of cells) { c.x = net.x; c.y = net.y; c.in = innerPoint(c.pts); }
-  return { cells, joins };
+  return { cells, joins, slits };
 }
 
 /* ---------- 折法：主面、折的順序、每條折線的角度 ---------- */
@@ -130,12 +202,45 @@ function polyOf(S, base, u) {
 function tubeOf(S, base, u) {
   const set = chainOf(S, base, u), { cells, joins } = S, w = wide(cells[base], -u[1], u[0]), next = (i, not) => joins.flatMap((j) => (j.kind === 'fold' && (j.a === i || j.b === i) ? [j.a === i ? j.b : j.a] : [])).filter((o) => o !== not && set.has(o));
   const ring = set.size >= 4 && next(base).some((i) => next(i, base).some((o) => Math.abs(wide(cells[o], -u[1], u[0]) / w - 1) < 0.08));
+  // 寬、窄、寬、寬：最後一片是對折回來的襯裡，不是圍一圈
+  const row = [...set].map((i) => span(cells[i], -u[1], u[0])).filter(([a, b]) => b - a > 3).sort((a, b) => a[0] - b[0]).map(([a, b]) => b - a), big = (v) => Math.abs(v / w - 1) < 0.08, twin = row.some((v, k) => k && big(v) && big(row[k - 1])) && row.filter((v) => v < 0.45 * w).length >= 2 && row.filter(big).length === 3;
+  if (ring && twin) return null;
   return ring || (set.size >= 5 && bagRow(S, set, u)) ? { u, set, vertical: Math.abs(u[1]) > 0.7 } : null;
 }
 // 紙袋：側面中間多一條線，排成「寬、窄、窄、寬、窄、窄」
 function bagRow({ cells }, set, u) {
   const X = [-u[1], u[0]], l = [...set].map((i) => span(cells[i], ...X)).filter(([a, b]) => b - a > 3).sort((a, b) => a[0] - b[0]).filter((q, k, m) => !k || q[0] - m[k - 1][0] > 1).map(([a, b]) => b - a), like = (a, b) => Math.abs(a / b - 1) < 0.08;
   return [l, l.slice().reverse()].some((l) => l.some((w, k) => { const [n, m, o, p, q = 0] = l.slice(k + 1); return p && like(o, w) && like(n, m) && n < 0.6 * w && (like(p, 2 * n) || (like(p, n) && like(q, n))); }));
+}
+// 立牌：寬（斜面）、窄（頂）、寬（斜面），兩端各接一片底，兩片底疊在一起。回傳每條折線的角度與當底的那一片
+function standOf(S, base, u) {
+  const { cells, joins } = S, X = [-u[1], u[0]], set = chainOf(S, base, u), l = [...set].filter((i) => wide(cells[i], ...X) > 1.5).sort((a, b) => span(cells[a], ...X)[0] - span(cells[b], ...X)[0]), w = l.map((i) => wide(cells[i], ...X)); if (l.length !== 5) return null;
+  const [a, s, t, r, b] = w, len = wide(cells[l[1]], ...u); if (Math.abs(s / r - 1) > 0.03 || t > 0.4 * s || a > 0.8 * s || b > 0.8 * s || l.some((i) => Math.abs(wide(cells[i], ...u) / len - 1) > 0.05)) return null;
+  // 舌頭插進另一片底的切口：兩片底疊起來多寬，由切口的位置決定
+  const lo = span(cells[l[0]], ...X)[0], hi = span(cells[l[4]], ...X)[1], at = [...S.joins.filter((j) => j.kind !== 'fold').map((j) => j.p), ...(S.slits || []).map((q) => q.slice(0, 2))].filter((q) => q).map((q) => q[0] * X[0] + q[1] * X[1]), tab = (i) => joins.some((j) => j.kind === 'fold' && (j.a === i || j.b === i) && !set.has(j.a === i ? j.b : j.a) && Math.abs(j.u[0] * u[1] - j.u[1] * u[0]) < 0.03);
+  const cut = tab(l[0]) ? at.map((v) => hi - v).filter((v) => v > 1.5 && v < b * 0.7) : tab(l[4]) ? at.map((v) => v - lo).filter((v) => v > 1.5 && v < a * 0.7) : [], D = cut.length ? a + b - Math.min(...cut) : Math.max(a, b);
+  if (D < t * 1.15 || D > 1.2 * s || (!cut.length && !tab(l[0]) && !tab(l[4]))) return null;
+  const e = Math.asin((D - t) / 2 / s) / DEG, bend = [90 + e, 90 - e, 90 - e, 90 + e], on = new Map(), low = cut.length ? (tab(l[0]) ? l[4] : l[0]) : a >= b ? l[0] : l[4], k = l.indexOf(low);
+  l.forEach((i, q) => { if (q !== k) on.set(i, q > k ? bend[q - 1] : bend[q]); });
+  return { u, set, vertical: false, poly: 5, stand: on, low };
+}
+// 瓶裝提盒：前後兩片斜面往內靠，兩側的三角形對折收在斜面裡面，上面用一條窄頂片連起來，頂片後面的扣片再蓋到另一片斜面外面
+function capOf(S, up, tube) {
+  const { cells, joins } = S, X = [-tube.u[1], tube.u[0]], row = [...tube.set].sort((a, b) => span(cells[a], ...X)[0] - span(cells[b], ...X)[0]), W = Math.max(...row.map((i) => wide(cells[i], ...X))), body = row.filter((i) => wide(cells[i], ...X) > 0.22 * W);
+  const skew = (j) => Math.abs(j.u[0] * X[0] + j.u[1] * X[1]) > 0.1 && Math.abs(j.u[0] * tube.u[0] + j.u[1] * tube.u[1]) > 0.1, near = (i) => joins.filter((j) => j.kind === 'fold' && (j.a === i || j.b === i)).map((j) => [j.a === i ? j.b : j.a, j]), way = (i, f, j) => { const s = side(cells[i], cells[f], j); return -j.u[1] * s * tube.u[0] + j.u[0] * s * tube.u[1]; };
+  const kids = (f, to) => near(f).filter(([i, j]) => !tube.set.has(i) && !skew(j) && Math.abs(j.u[0] * X[0] + j.u[1] * X[1]) > 0.99 && (!to || way(i, f, j) * to > 0.9) && j.len > 0.8 * wide(cells[f], ...X)).map(([i, j]) => ({ i, f, j, to: Math.sign(way(i, f, j)), R: reach(cells[i], j) }));
+  for (let k = 0; k + 2 < body.length; k++) for (const A of kids(body[k])) for (const C of kids(body[k + 2], A.to)) {
+    if (Math.abs(A.R / C.R - 1) > 0.03) continue;
+    const D = wide(cells[body[k + 1]], ...X), mid = body.filter((_, q) => Math.abs(q - k) % 2 === 1).flatMap((b) => kids(b, A.to)).filter((m) => near(m.i).filter(([, j]) => skew(j)).length >= 2); if (!mid.length) continue;
+    for (const [r, o] of [[A, C], [C, A]]) {
+      const cap = near(r.i).filter(([i, j]) => i !== r.f && !skew(j) && Math.abs(j.u[0] * X[0] + j.u[1] * X[1]) > 0.99 && way(i, r.i, j) * r.to > 0.9 && j.len > 0.8 * r.j.len).map(([i, j]) => ({ i, f: r.i, j, R: reach(cells[i], j) }))[0]; if (!cap || cap.R > 0.7 * D || (D - cap.R) / 2 > 0.8 * r.R) continue;
+      const flap = near(cap.i).filter(([i, j]) => i !== r.i && Math.abs(j.u[0] * X[0] + j.u[1] * X[1]) > 0.99).map(([i, j]) => ({ i, f: cap.i, j }))[0];
+      // 膠邊在屋頂那一段也跟著斜面靠進去
+      const strip = row.filter((i) => !body.includes(i)).flatMap((b) => kids(b, A.to)).filter((q) => Math.abs(q.R / r.R - 1) < 0.05);
+      return { to: [X[0] * 0 + tube.u[0] * r.to, -tube.u[1] * r.to], D, R: r.R, f: cap.R, on: new Map([[r.i, cap.i], [o.i, undefined]]), ears: mid.map((m) => m.i), cap: cap.i, flap: flap?.i, strip: strip.map((q) => q.i), links: [r, o, ...mid, ...strip, cap, ...(flap ? [flap] : [])] };
+    }
+  }
+  return null;
 }
 // 使用者指定是盒身圍成一圈的盒型：不必完全符合，挑接得最多片的方向
 function tubeAs(S, base, dirs, kind) {
@@ -213,7 +318,7 @@ function pocketsAt(S, up, base, axis) {
 function facing(S, base, kind) {
   const u = S.joins.filter((j) => j.kind === 'fold' && (j.a === base || j.b === base)).sort((a, b) => b.len - a.len)[0]?.u || [0, 1];
   if (kind) return { axis: u, tube: tubeAs(S, base, [u, [-u[1], u[0]]], kind) };
-  return { axis: u, tube: [u, [-u[1], u[0]]].map((q) => polyOf(S, base, q) || tubeOf(S, base, q)).filter(Boolean).sort((a, b) => b.vertical - a.vertical)[0] || null };
+  return { axis: u, tube: [u, [-u[1], u[0]]].map((q) => standOf(S, base, q) || polyOf(S, base, q) || tubeOf(S, base, q)).filter(Boolean).sort((a, b) => b.vertical - a.vertical)[0] || null };
 }
 // 書型盒：底、書背、封面、內封排成一排，封面和內封一樣大（對折相貼），底的另外兩邊還有牆。內封再過去是窄邊與貼在書背裡面的內牆
 function bookOf(S, base, loose) { // loose：使用者指定是書型盒，尺寸差一點、沒有牆也算
@@ -265,6 +370,7 @@ function pickBase(S, kind) {
   if (!t && !kind && !bookOf(S, base)) { // 蓋子比盒身大：接著它的那一片如果圍成一圈、又有膠邊，盒身才是主面
     for (const [j, c] of next(base)) { const i = cells.indexOf(c), q = c.area > top * 0.25 && tubeOf(S, i, j.u.map((v, k) => (k ? j.u[0] : -j.u[1]))); if (q && q.set.size >= 5 && !q.set.has(base) && q.vertical) { base = i; t = q; break; } }
   }
+  if (t?.stand) return t.low;
   if (!t && (!kind || kind === 'poly')) { // 六角盒：蓋子比盒身的每一面都大，主面要從盒身裡挑
     const l = cells.map((c, i) => i).filter((i) => cells[i].area > top * 0.12 && i !== base).sort((a, b) => cells[b].area - cells[a].area);
     for (const i of l) { const p = facing(S, i).tube; if (p?.poly >= 5) return [...p.set].filter((k) => cells[k].area > cells[i].area * 0.8).reduce((m, k) => { const n = next(k).filter(([, c]) => c.area > top * 0.5).length; return !m || n > m[0] ? [n, k] : m; }, null)[1]; }
@@ -272,7 +378,13 @@ function pickBase(S, kind) {
   // 展示盒：背板比底大，但四邊都接著牆的才是底
   if (!t && (!kind || kind === 'tray') && !bookOf(S, base)) {
     const round = (i) => { const s = new Set(); for (const [j] of next(i)) { const y = Math.abs(j.u[1]) > 0.7 ? 0 : 1, x = j.mid[y] - cells[i].in[y]; if (j.len > 0.85 * wide(cells[i], ...j.u)) s.add(y * 2 + (x > 0 ? 1 : 0)); } return s.size; };
+    if (round(base) < 4) { const even = cells.map((c, i) => i).filter((i) => i !== base && cells[i].area > top * 0.8 && round(i) === 4); if (even.length === 1) return even[0]; }
     if (round(base) < 4) { const l = next(base).map(([j]) => (j.a === base ? j.b : j.a)).filter((i) => cells[i].area > top * 0.22 && round(i) === 4).sort((a, b) => cells[b].area - cells[a].area); if (l.length) return l[0]; }
+  }
+  // 飛機盒：蓋子和底一樣大時，兩側的牆是雙層往內捲的那一片才是底
+  if (t && !t.vertical && !t.poly && !bookOf(S, base)) {
+    const rolled = (i) => next(i).filter(([j, w]) => { if (t.set.has(cells.indexOf(w)) || Math.abs(j.u[0] * t.u[1] - j.u[1] * t.u[0]) < 0.97) return false; let from = i, at = cells.indexOf(w); const h = reach(w, j); for (let n = 0; n < 2; n++) { const go = next(at).map(([q, c]) => [q, cells.indexOf(c)]).find(([q, k]) => k !== from && Math.abs(q.u[0] * j.u[1] - q.u[1] * j.u[0]) < 0.03 && q.len > 0.6 * j.len); if (!go) return false; const r = reach(cells[go[1]], go[0]); if (r > 0.6 * h && r < 1.1 * h) return true; from = at; at = go[1]; } return false; }).length;
+    if (rolled(base) < 2) { const l = [...t.set].filter((i) => i !== base && cells[i].area > 0.8 * cells[base].area && rolled(i) === 2); if (l.length === 1) return l[0]; }
   }
   if (!t?.vertical || (!kind && bookOf(S, base))) return base;
   return best((i) => { let lid = 1, glue = false; for (const [j, c] of next(i)) { if (Math.abs(j.u[0] * t.u[1] - j.u[1] * t.u[0]) > 0.97) lid = Math.max(lid, reach(c, j)); else if (reach(c, j) < 0.45 * reach(cells[i], j)) glue = true; } return glue ? lid * 0.3 : lid; }, Object.assign(new Set(t.set), { top: Math.max(...[...t.set].map((i) => cells[i].area)) })); // 蓋子比盒身大也不能當正面
@@ -302,6 +414,22 @@ export function planOf(d, t = 0.4) {
   return had.get(key);
 }
 // look：只看認不認得，不算細節
+// 資料夾、卡夾：左右兩面一樣大，中間直接對折或隔著很窄的書背，底下（或上面）翻起來的口袋。整片折平
+function folderOf(S, base, up) {
+  const { cells } = S, B = cells[base], kids = (i) => cells.map((_, k) => k).filter((k) => up[k]?.from === i && up[k].join.kind === 'fold');
+  for (const k of kids(base)) {
+    const j = up[k].join, W = reach(B, j), H = wide(B, ...j.u); if (j.len < 0.9 * H) continue;
+    const spine = reach(cells[k], j) < Math.min(12, 0.05 * W) ? k : -1, mate = spine < 0 ? k : kids(k).find((q) => Math.abs(up[q].join.u[0] * j.u[1] - up[q].join.u[1] * j.u[0]) < 0.03 && up[q].join.len > 0.9 * H);
+    if (mate === undefined || Math.abs(cells[mate].area / B.area - 1) > 0.08 || Math.abs(reach(cells[mate], up[mate].join) / W - 1) > 0.05) continue;
+    const rest = [...kids(base), ...kids(mate)].filter((q) => q !== k && q !== mate), top = new Set(rest.filter((q) => Math.abs(up[q].join.u[0] * j.u[0] + up[q].join.u[1] * j.u[1]) < 0.05 && up[q].join.len > 0.5 * W));
+    const mid = (q) => (cells[q].in[0] - up[q].join.mid[0]) * j.u[0] + (cells[q].in[1] - up[q].join.mid[1]) * j.u[1], l = [...top];
+    // 口袋都在同一邊、不超過半面高；兩側只有小耳朵
+    if (!l.length || l.some((q) => mid(q) * mid(l[0]) < 0 || reach(cells[q], up[q].join) < 0.1 * H || reach(cells[q], up[q].join) > 0.5 * H)) continue;
+    if (rest.some((q) => !top.has(q) && (cells[q].area > 0.12 * B.area || (Math.abs(up[q].join.u[0] * j.u[1] - up[q].join.u[1] * j.u[0]) < 0.05 && up[q].join.len > 0.6 * H)))) continue;
+    const m = new Map(spine < 0 ? [[mate, 180]] : [[spine, 90], [mate, 90]]); m.top = (q) => top.has(q); return m;
+  }
+  return null;
+}
 function makePlan(d, t, look) {
   const S = panelsOf(d), { cells, joins } = S, { kind } = d;
   let base = d.base ? cellAt(S, d.base) : -1; if (base < 0) base = pickBase(S, kind);
@@ -330,7 +458,9 @@ function makePlan(d, t, look) {
   let book = zig || wal || (kind && kind !== 'book') ? null : bookOf(S, base, !!kind);
   if (book && !(up[book.spine]?.from === base && up[book.front]?.from === book.spine && up[book.cover]?.from === book.front)) book = null;
   let tube = zig || book || wal ? null : face.tube;
-  const gable = tube && !tube.poly && (!kind || kind === 'gable') ? gableOf(S, up, tube, !!kind) : null; if (gable) tube = { ...tube, vertical: true, side: true };
+  const gable = tube && !tube.poly && (!kind || kind === 'gable') ? gableOf(S, up, tube, !!kind) || capOf(S, up, tube) : null;
+  if (gable?.links) { for (const { i, f, j } of gable.links) up[i] = { join: j, from: f, root: base }; const k = (gable.D - gable.f + 1.3 * t) / 2; gable.D = 2 * k; gable.lean = Math.asin(k / gable.R) / DEG; }
+  if (gable) tube = { ...tube, vertical: true, side: true };
   const lead = !gable ? (tube?.side ? 90 : 0) : Math.abs(gable.to[1]) > 0.7 ? (gable.to[1] > 0 ? 0 : 180) : gable.to[0] > 0 ? 90 : 270; // 刀模是橫著或倒著畫的直立盒：轉正再立起來
   const vertical = !!tube?.vertical, rank = (j) => joins.filter((q) => q.mid && (q.mid[0] - j.mid[0]) * -axis[1] + (q.mid[1] - j.mid[1]) * axis[0] < -1).length;
   // 每一片都直接接在主面上，而且對面兩片加起來蓋得住主面：信封、對折卡、三折頁，整片折平
@@ -338,7 +468,9 @@ function makePlan(d, t, look) {
   const cover = (x, y) => leaves.filter((i) => Math.abs(up[i].join.u[0] * y - up[i].join.u[1] * x) > 0.97).reduce((n, i) => n + reach(cells[i], up[i].join), 0) / wide(B, x, y);
   const area = cells.map((c) => c.area), grid = roots.length === 1 && joins.filter((j) => j.kind === 'fold').length >= cells.length && Math.min(...area) > Math.max(...area) * 0.7; // 十字折：田字形的幾格
   const meet = tube || wal || book || zig || !['tray', undefined].includes(kind) ? new Map() : closing(S, base), tilt = [...meet.values()], bowl = tilt.length >= 3 && (tilt.every((a) => a < 87.5) || (tilt.every((a) => a > 92.5 && a < 140) && [...meet.keys()].every((j) => { const c = cells[j.a === base ? j.b : j.a]; return c.area < 0.6 * j.len * reach(c, j); }))); // 往內收的要是三角形，信封的翼片不算
-  const flat = !wal && (zig || kind === 'fold' || !kind && !bowl && (grid || leaves.length > 0 && leaves.every((i) => up[i].from === base) && Math.max(cover(axis[0], axis[1]), cover(-axis[1], axis[0])) > 0.62));
+  const folder = !kind || kind === 'fold' ? folderOf(S, base, up) : null;
+  if (folder) for (const r of roots) { const q = r === base ? null : folderOf(S, r, up); if (q) { const a = folder.top; for (const [k, v] of q) folder.set(k, v); folder.top = (i) => a(i) || q.top(i); } } // 同一張上的正反兩面各折各的
+  const flat = !wal && (zig || kind === 'fold' || folder || !kind && !bowl && (grid || leaves.length > 0 && leaves.every((i) => up[i].from === base) && Math.max(cover(axis[0], axis[1]), cover(-axis[1], axis[0])) > 0.62));
   const pockets = !zig && !flat && !wal && !book && !tube && (!kind || kind === 'wrap') ? pocketsAt(S, up, base, axis) : null, wrap = !zig && !flat && !wal && !book && (!!pockets || wrapOf(S, base, axis)), is = zig ? 'zig' : flat ? 'fold' : wal ? 'wallet' : book ? 'book' : gable ? 'gable' : tube?.poly ? 'poly' : tube ? (vertical ? 'upright' : 'mailer') : wrap && kind !== 'tray' ? 'wrap' : 'tray';
   if (look) return { is, base };
   const gussets = gable ? gussetOf() : [];
@@ -357,6 +489,7 @@ function makePlan(d, t, look) {
   }
   // 內牆：隔著一條窄邊（或直接對折）貼在外牆裡面的那一片
   const inner = (i) => { const a = up[i], b = a && up[a.from], c = b && up[b.from]; return !!a && a.join.kind === 'fold' && !(vertical && tube.set.has(i)) && (hinge[i]?.def === 180 || (!!c && b.join.kind === 'fold' && b.from !== base && reach(cells[a.from], a.join) < 0.45 * Math.min(reach(cells[i], a.join), reach(cells[b.from], a.join)))); };
+  const thin = (c) => (2 * c.area) / perim(c) < 0.3;
   const auto = (i) => {
     const { join: j, from } = up[i], c = cells[i], p = cells[from];
     if (j.kind !== 'fold') return 0;
@@ -365,20 +498,27 @@ function makePlan(d, t, look) {
     if (zig) return rank(j) % 2 ? -180 : 180;
     if (wal) return wal.pair.get(i) === from || wal.pair.get(from) === i ? 180 : 90;
     if (book) { if (i === book.cover && from === book.front) return 180; if (i === book.ledge && from === book.cover) return -180; if (i === book.wall && from === book.ledge) return 90; if (i === book.flap && from === book.wall) return -90; if (i === book.front) return 90; }
+    if (folder?.has(i)) return folder.get(i);
     if (flat) return 180;
+    if (tube?.stand && tube.set.has(i)) return Math.round((tube.stand.get(i) ?? 0) * 10) / 10;
+    if (tube?.stand && tube.set.has(from)) return 0; // 舌頭插進另一片底
     if (tube?.poly && tube.set.has(i)) return Math.round(3600 / tube.poly) / 10;
     const skew = Math.abs(j.u[0] * axis[1] - j.u[1] * axis[0]);
     if (!tube?.poly && from !== base && skew > 0.06 && skew < 0.998) return 0; // 斜的折線多半是糊底、角片，成形後是平的
-    // 雙層的牆：和外牆差不多高的內牆，對折貼回去
-    const r = reach(c, j) / reach(p, j), wallJ = up[from]?.join;
-    if (!(vertical && tube.set.has(i)) && up[from]?.from === base && wallJ.kind === 'fold' && Math.abs(wallJ.u[0] * j.u[1] - wallJ.u[1] * j.u[0]) < 0.03 && r > 0.72 && r < 1.02 && sub[i] < cells[base].area * 0.8 && reach(p, j) < 0.5 * wide(B, -j.u[1], j.u[0])) return 180;
+    // 雙層的牆：和外牆差不多高的內牆，對折貼回去。中間夾著很窄的雙折線時，跳過去看真正的外牆
+    const skip = (k, q) => { while (up[k] && k !== base && thin(cells[k]) && up[k].join.kind === 'fold' && Math.abs(up[k].join.u[0] * q.u[1] - up[k].join.u[1] * q.u[0]) < 0.03) k = up[k].from; return k; };
+    const outer = skip(from, j), wallJ = up[outer]?.join, root = wallJ && skip(up[outer].from, wallJ), hi = reach(c, j), lo = reach(cells[outer], j), r = hi / lo;
+    if (!(vertical && tube.set.has(i)) && root === base && wallJ.kind === 'fold' && Math.abs(wallJ.u[0] * j.u[1] - wallJ.u[1] * j.u[0]) < 0.03 && r > 0.72 && (r < 1.02 || hi - lo < 0.8) && sub[i] < cells[base].area * 0.8 && lo < 0.5 * wide(B, -j.u[1], j.u[0])) return 180;
+    if (vertical && tube.set.has(from) && !tube.set.has(i) && skew > 0.99 && reach(c, j) > 0.9 * reach(p, j) && reach(c, j) > 3 * Math.min(...[...tube.set].map((k) => wide(cells[k], -tube.u[1], tube.u[0])).filter((v) => v > 3))) return 180; // 吊卡：比盒子的厚度長得多，和背板一樣高，是對折貼到背板上的
     if (inner(from)) return -90; // 內牆的翼片往盒子裡面折，不會穿過外牆
     return 90;
   };
   const set = d.bends || [], own = (j) => { let b = null, m = 1; for (const q of set) { const l = Math.hypot(q[0] - j.mid[0], q[1] - j.mid[1]); if (l < m) { m = l; b = q; } } return b; };
   const sign = d.all ? -1 : 1, hinge = cells.map(() => null);
   const slope = new Map(); // 提把盒：斜面往內靠、提把轉回直立、耳片套上去
-  if (gable) for (const [r, h] of gable.on) {
+  if (gable?.cap !== undefined) { // 頂片是平的，扣片順著另一片斜面往下
+    const a = Math.round(gable.lean * 100) / 100; for (const i of [...gable.on.keys(), ...gable.ears, ...gable.strip]) slope.set(i, a); slope.set(gable.cap, 90 - a); if (gable.flap !== undefined) slope.set(gable.flap, 90 - a);
+  } else if (gable) for (const [r, h] of gable.on) {
     const { a, h: high } = pitch(reach(cells[r], up[r].join), gable.D, 0.8 * t, t), deg = Math.round((a / DEG) * 100) / 100; slope.set(r, deg); slope.set(h, -deg);
     for (const e of gable.ears) if (!slope.has(e)) { const l = earLean(S, up, e, h, high); if (l !== null) slope.set(e, Math.round((l / DEG) * 10) / 10); else if (Math.abs(reach(cells[e], up[e].join) / high - 1) < 0.12) slope.set(e, 0); } // 和屋頂一樣高的山牆直接立著
   }
@@ -392,6 +532,15 @@ function makePlan(d, t, look) {
     if (par(up[f].join) && reach(cells[f], j) < 0.62 * reach(cells[o], j) && q > 0.75 && q < 1.34 && (big !== undefined || (tube && bagRow(S, tube.set, tube.u)))) slope.set(i, Math.round((180 - (slope.get(f) ?? 90) - (slope.get(big) ?? 90)) * 10) / 10);
   }
   // 紙袋：袋口那一端往裡面折平，提把的補強片跟著貼在裡面，不是上蓋
+  if (tube && vertical && !gable && bagRow(S, tube.set, tube.u)) {
+    let moved = false;
+    for (const i of order) {
+      if (tube.set.has(i) || !up[i] || tube.set.has(up[i].from)) continue;
+      const j = joins.filter((q) => q.kind === 'fold' && (q.a === i || q.b === i) && tube.set.has(q.a === i ? q.b : q.a) && Math.abs(q.u[0] * tube.u[0] + q.u[1] * tube.u[1]) < 0.05 && q.len > 0.8 * wide(cells[i], ...q.u)).sort((a, b) => b.len - a.len)[0]; if (!j) continue;
+      const f = j.a === i ? j.b : j.a, s = side(cells[i], cells[f], j); if (-j.u[1] * s * -tube.u[0] + j.u[0] * s * Math.abs(tube.u[1]) < 0) { up[i] = { join: j, from: f, root: up[f]?.root ?? f }; moved = true; }
+    }
+    if (moved) { const l = order.splice(0), seen = new Set(); while (l.length) { const k = l.findIndex((i) => !up[i] || seen.has(up[i].from)), [i] = l.splice(Math.max(0, k), 1); seen.add(i); order.push(i); } }
+  }
   const mouth = new Set(); if (tube && vertical && !gable && bagRow(S, tube.set, tube.u)) for (const i of order) {
     const j = up[i]?.join, f = up[i]?.from; if (j?.kind !== 'fold' || tube.set.has(i)) continue;
     if (mouth.has(f)) { mouth.add(i); slope.set(i, Math.abs(j.u[0] * tube.u[1] - j.u[1] * tube.u[0]) < 0.05 && wide(cells[i], -tube.u[1], tube.u[0]) > 3 ? -90 : 0); } else if (tube.set.has(f) && Math.abs(j.u[0] * tube.u[0] + j.u[1] * tube.u[1]) < 0.05) { const s = side(cells[i], cells[f], j), y = -j.u[1] * s * -tube.u[0] + j.u[0] * s * Math.abs(tube.u[1]); if (y < 0) { mouth.add(i); slope.set(i, 180); } }
@@ -410,13 +559,14 @@ function makePlan(d, t, look) {
     return h;
   }
   // 另外一件（同一張刀模上分開的紙）沒有接在盒身上
-  const onTube = (i) => { while (i !== undefined && !tube.set.has(i)) i = up[i]?.from; return i !== undefined; };
+  const onTube = (i) => { while (i !== undefined && !tube.set.has(i)) i = up[i]?.join.kind === 'fold' ? up[i].from : undefined; return i !== undefined; };
   // 動作的先後：盒身先圍起來，再收小翼片，最後蓋上大片；插舌在蓋子闔上之前就先折好
   for (const i of order) {
     const h = hinge[i]; if (!h) continue;
     if (!h.d) { h.win = [0, 1]; continue; }
     const f = up[h.from] || null, lid = big[i] > cells[base].area * 0.45;
     if (zig) h.win = [0.05, 1]; // 一起收
+    else if (folder) h.win = folder.has(i) ? [0.6, 1] : folder.has(h.from) || !up[h.from] ? (folder.top(i) ? [0.3, 0.66] : [0, 0.32]) : [0, 0.32]; // 小耳朵、口袋先收，最後合起來
     else if (flat) h.win = Math.abs(h.k.y) > 0.7 ? [0, 0.55] : h.d.y < 0 ? [0.2, 0.8] : [0.45, 1]; // 左右先、再下、最後上
     else if (tube && tube.set.has(i) && vertical) h.win = [0, 0.5];
     else if (mouth.has(i)) h.win = [0, 0.3];
@@ -426,7 +576,8 @@ function makePlan(d, t, look) {
       const a = hinge[q].d.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), ((d.turn || 0) + lead) * DEG).y, k = a < 0 ? 0 : 1;
       const cover = lid || reach(cells[q], hinge[q].join) > 0.8 * sideOf(tube, cells, q, hinge);
       h.win = (q !== i ? [[0.4, 0.62], [0.5, 0.78]] : cover ? [[0.45, 0.68], [0.64, 1]] : [[0.32, 0.55], [0.52, 0.76]])[k];
-      if (gussets.some((g) => g.T === i || g.g === i || g.g === h.from)) h.win = [0.6, 0.9];
+      if (gable && (i === gable.cap || i === gable.flap)) h.win = i === gable.cap ? [0.74, 0.94] : [0.82, 1];
+      else if (gussets.some((g) => g.T === i || g.g === i || g.g === h.from)) h.win = [0.6, 0.9];
       else if (gable && slope.has(i)) h.win = gable.ears.includes(i) ? [0.86, 1] : [0.6, 0.9]; // 提把跟著斜面同步轉，過程中一直是直立的
       else if (gable && k && gable.on.has(h.from)) h.win = [0.45, 0.62];
     }
@@ -538,7 +689,10 @@ export const POSE = ['stand', 'lie', 'down'];
 export const posedAs = (d) => (POSE.includes(d.pose) ? d.pose : suggestPose(d));
 const perim = (c) => c.per ||= c.pts.reduce((s, p, i) => { const q = c.pts[(i + 1) % c.pts.length]; return s + Math.hypot(p[0] - q[0], p[1] - q[1]); }, 0);
 // 這一片在折線的哪一側（以 (-uy, ux) 為正）
-const side = (c, p, j) => { const f = (q) => (q.in[0] - j.p[0]) * -j.u[1] + (q.in[1] - j.p[1]) * j.u[0]; return f(c) - f(p) >= 0 ? 1 : -1; };
+const side = (c, p, j) => {
+  const off = (x, y) => (x - j.p[0]) * -j.u[1] + (y - j.p[1]) * j.u[0], at = (q) => { const v = off(...q.in); if (Math.abs(v) > 2) return v; let a = 1e9, b = -1e9; for (const [x, y] of q.pts) { const w = off(x, y); if (w < a) a = w; if (w > b) b = w; } return (a + b) / 2; }; // 翼片的角比折線多出一點點時，內部點可能剛好落在折線另一邊
+  return at(c) - at(p) >= 0 ? 1 : -1;
+};
 // 盒身側面的寬度：上下蓋要蓋過它
 const sideOf = (tube, cells, i, hinge) => { let m = 1e9; for (const n of tube.set) if (n !== hinge[i].from) { const w = wide(cells[n], -tube.u[1], tube.u[0]); if (w > 0.25 * wide(cells[hinge[i].from], -tube.u[1], tube.u[0])) m = Math.min(m, w); } return m; };
 
