@@ -16,7 +16,7 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const { CATEGORIES, TOOLS } = await import(new URL('../js/catalog.js', import.meta.url));
 
 const APP = ['catalog', 'boxes', 'folds', 'envelopes', 'trim', 'products', 'textures', 'patterns', 'sample', 'dieline', 'artwork', 'project', 'studio', 'main'];
-const TOOL_JS = { check: ['catalog', 'artwork', 'preflight', 'check'], materials: ['catalog', 'textures', 'patterns', 'studio', 'materials'] };
+const TOOL_JS = { check: ['catalog', 'artwork', 'preflight', 'diecheck', 'check'], materials: ['catalog', 'textures', 'patterns', 'studio', 'materials'] };
 
 // 離線檔旁邊沒有 vendor 資料夾：PDF 讀取與影片封裝等程式也改從 CDN 載入
 const cdn = (s) => s.split('./vendor/pdfjs-4.10.38/').join('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/')
@@ -56,7 +56,7 @@ const threeCdn = (s) => s.split('./vendor/three-0.170.0/build/three.module.min.j
 // 檔案檢查與材質室
 function toolPage(t) {
   let html = inlineCss(inlineCss(threeCdn(read(t.page)), 'css/style.css'), 'css/tools.css');
-  const data = t.id === 'materials' ? envTag : `<script type="application/octet-stream" id="asset-check-sample">${fs.readFileSync(path.join(root, 'samples/check-sample.pdf')).toString('base64')}</script>\n`;
+  const data = t.id === 'materials' ? envTag : ['check-sample', 'check-box'].map((n) => `<script type="application/octet-stream" id="asset-${n}">${fs.readFileSync(path.join(root, `samples/${n}.pdf`)).toString('base64')}</script>\n`).join('');
   return html.replace(`<script type="module" src="js/${t.id}.js"></script>`, () => `<script>window.__PROOFROOM_DIST__ = true;</script>\n${data}<script type="module">\n${bundle(TOOL_JS[t.id])}\n</script>`);
 }
 

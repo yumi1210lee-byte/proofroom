@@ -79,7 +79,32 @@ const ovalOf = (p, grow = 0) => ({ cx: p.x + p.w / 2, cy: p.y + p.h / 2, rx: p.w
 const CROSS = 1.5; // 洞的圓心標記：十字的半長（mm）
 
 function mirrorFolds(layout, side) {
-  return layout.folds.map((f) => side === 'out' ? f : { x1: layout.W - f.x1, y1: f.y1, x2: layout.W - f.x2, y2: f.y2 });
+  return trimFolds(layout).map((f) => side === 'out' ? f : { x1: layout.W - f.x1, y1: f.y1, x2: layout.W - f.x2, y2: f.y2 });
+}
+// 折線只存在於兩側都有紙的地方。盒子的防塵翼、插舌兩端會內縮 0.5–1.5 mm，那一小段是盒身的紙邊，要切斷而不是壓線
+const trimmed = new WeakMap();
+function trimFolds(layout) {
+  if (trimmed.has(layout)) return trimmed.get(layout);
+  const ring = (p) => p.poly || [[p.x, p.y], [p.x + p.w, p.y], [p.x + p.w, p.y + p.h], [p.x, p.y + p.h]];
+  const inRing = (r, x, y) => { let n = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (r[i][1] > y !== r[j][1] > y && x < r[j][0] + ((y - r[j][1]) / (r[i][1] - r[j][1])) * (r[i][0] - r[j][0])) n = !n; return n; };
+  const paper = (x, y) => layout.pieces.some((p) => !p.oval && inRing(ring(p), x, y) && !(p.slots || []).some((q) => inRing(q, x, y)));
+  const pts = layout.pieces.flatMap((p) => [...ring(p), ...(p.slots || []).flat()]);
+  const out = layout.folds.flatMap((f) => {
+    const vert = Math.abs(f.x1 - f.x2) < 0.01, horz = Math.abs(f.y1 - f.y2) < 0.01;
+    if (vert === horz) return [f];
+    const at = vert ? f.x1 : f.y1, lo = vert ? Math.min(f.y1, f.y2) : Math.min(f.x1, f.x2), hi = vert ? Math.max(f.y1, f.y2) : Math.max(f.x1, f.x2), k = vert ? 0 : 1;
+    // 只看靠在這條線上的轉角
+    const cut = [lo, ...pts.filter((q) => Math.abs(q[k] - at) < 0.01 && q[1 - k] > lo + 0.01 && q[1 - k] < hi - 0.01).map((q) => q[1 - k]).sort((a, b) => a - b), hi], keep = [];
+    for (let i = 1; i < cut.length; i++) {
+      const m = (cut[i] + cut[i - 1]) / 2, e = 0.05;
+      if (cut[i] - cut[i - 1] < 0.01 || !(vert ? paper(at - e, m) && paper(at + e, m) : paper(m, at - e) && paper(m, at + e))) continue;
+      if (keep.length && Math.abs(keep.at(-1)[1] - cut[i - 1]) < 0.011) keep.at(-1)[1] = cut[i]; else keep.push([cut[i - 1], cut[i]]);
+    }
+    if (!keep.length || (keep.length === 1 && keep[0][0] === lo && keep[0][1] === hi)) return [f];
+    return keep.map(([a, b]) => (vert ? { ...f, x1: at, x2: at, y1: a, y2: b } : { ...f, y1: at, y2: at, x1: a, x2: b }));
+  });
+  trimmed.set(layout, out);
+  return out;
 }
 
 export function drawDieline(canvas, o) {

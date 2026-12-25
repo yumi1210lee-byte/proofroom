@@ -16,7 +16,7 @@
 .drop svg .mk { stroke: var(--signal); }
 .drop b { font-size: 17px; font-weight: 500; }
 .drop p { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
-.drop .link { margin-top: 8px; }
+.drop .try { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
 .drop .err { color: var(--danger); max-width: 42em; margin-top: 12px; font-size: 13px; line-height: 1.7; }
 .file-card { display: grid; gap: 2px; min-width: 0; }
 .file-card b { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
@@ -48,7 +48,8 @@ button.iss[aria-pressed="true"] { border-color: var(--signal); background: var(-
 .pv-in { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); }
 .pv-in canvas { width: 100%; height: 100%; display: block; }
 .pv-in svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.pv-in rect { fill: none; vector-effect: non-scaling-stroke; stroke-width: 1.2; }
+/* 刀線、折線是路徑 */
+.pv-in rect, .pv-in path:not(.out) { fill: none; vector-effect: non-scaling-stroke; stroke-width: 1.2; }
 .pv-in .out { fill: rgba(9, 9, 10, 0.55); }
 .pv-in .trim { stroke: #00a5d8; }
 .pv-in .bleed { stroke: #e0402a; stroke-dasharray: 5 4; }
@@ -60,6 +61,22 @@ button.iss[aria-pressed="true"] { border-color: var(--signal); background: var(-
 .legend .ln { width: 16px; border-top: 1.5px solid #00a5d8; }
 .legend .ln.bleed { border-top: 1.5px dashed #e0402a; }
 .legend .ln.safe { border-top: 1.5px dotted #3fa56c; }
+.pv-in .fold { stroke: #ff3d9a; stroke-dasharray: 6 4; }
+.pv-in path.band { stroke-linejoin: round; stroke: rgba(0, 165, 216, 0.22); vector-effect: none; }
+.legend .ln.fold { border-top: 1.5px dashed #ff3d9a; }
+.legend .bx.band { background: rgba(0, 165, 216, 0.35); }
+.die-box { border-top: 1px solid var(--line); padding-top: 8px; }
+.die-box summary { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; font-size: 13px; color: var(--ink-2); list-style: none; }
+.die-box summary::-webkit-details-marker { display: none; }
+.die-box summary b { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--ink); }
+.die-box summary b.warn { color: #f0b35a; }
+.die-box summary::after { content: ''; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-1px, -1px); }
+.die-box details[open] summary::after { transform: rotate(225deg) translate(-2px, -2px); }
+.die-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 132px; align-items: center; gap: 10px; padding: 5px 0; }
+.die-row svg { width: 34px; height: 18px; padding: 4px 0; box-sizing: border-box; background: #f4f3ef; border-radius: 4px; }
+.die-row path { fill: none; stroke-width: 2; }
+.die-row label { display: grid; font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
+.die-row small { font-size: 11px; color: var(--muted); }
 .legend .bx { width: 10px; height: 10px; border-radius: 3px; }
 .chk-foot { display: flex; align-items: center; gap: 12px; padding: 9px 12px; background: var(--panel); border-top: 1px solid var(--line); min-width: 0; }
 .pages { display: flex; gap: 4px; overflow-x: auto; min-width: 0; flex: 0 1 auto; scrollbar-width: thin; }

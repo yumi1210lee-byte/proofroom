@@ -39,6 +39,7 @@
         <li><b>出血與安全距離</b>底色有沒有做到裁切線外 3 mm、文字會不會被切到</li>
         <li><b>黑色</b>小字有沒有用四色黑、有沒有用到套印色</li>
         <li><b>墨量與色彩</b>總墨量、RGB 物件、特別色、白色疊印</li>
+        <li><b>刀模</b>刀線有沒有封閉、圖文或燙金有沒有壓到折線、線條有沒有重複</li>
         <li><b>細節</b>圖片解析度、字型內嵌、太小的字、太細的線</li>
       </ul>
     </section>
@@ -46,7 +47,7 @@
       <div class="file-card"><b id="f-name"></b><small id="f-meta"></small></div>
       <div class="verdict" id="verdict" aria-live="polite"></div>
       <div class="chk-set">
-        <div class="row"><label for="trim-mode">成品尺寸</label>
+        <div class="row" id="trim-row"><label for="trim-mode">成品尺寸</label>
           <select id="trim-mode">
             <option value="auto">自動判斷</option>
             <option value="bleed">頁面含 3 mm 出血</option>
@@ -58,6 +59,7 @@
           <label class="num"><span>高</span><input type="number" id="trim-h" min="5" max="3000" step="0.5"><em>mm</em></label>
         </div>
         <p class="meta" id="trim-note"></p>
+        <div class="die-box" id="die" hidden></div>
         <div class="row"><label for="limit">墨量上限</label>
           <select id="limit">
             <option value="250">250%（模造紙等吸墨的紙）</option>
@@ -77,7 +79,7 @@
       <b>把檔案拖進來</b>
       <p>PDF、AI（PDF 相容）、JPG、PNG</p>
       <span class="btn filebtn">選擇檔案<input type="file" id="file" accept=".pdf,.ai,application/pdf,image/jpeg,image/png,image/webp"></span>
-      <button class="link" id="sample" type="button">先用一個有問題的範例試試</button>
+      <p class="try">先用有問題的範例試試：<button class="link" id="sample" type="button">名片</button><button class="link" id="sample2" type="button">盒型刀模</button></p>
       <p class="err" id="err" role="alert" hidden></p>
     </div>
     <div class="paper-view" id="pv" hidden><div class="pv-in" id="pv-in"><canvas id="cv"></canvas><svg id="ov" aria-hidden="true"></svg></div></div>

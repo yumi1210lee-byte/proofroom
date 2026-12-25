@@ -1,13 +1,14 @@
 // 檔案檢查的介面：選檔、結果清單、分色預覽。判斷都在 preflight.js
 import { fillMenu } from './catalog.js';
 import { openFile, trimOf, judge, mm, MM } from './preflight.js';
+import { findDie, ROLES } from './diecheck.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (t, a = {}, h) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) { if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== null && v !== false) e.setAttribute(k, v); } if (h !== undefined) e.innerHTML = h; return e; };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 let doc = null, page = 0, view = 'view', results = [], picked = null, shots = new Map(), job = 0;
-const set = { mode: 'auto', w: 0, h: 0, limit: 300 };
+const set = { mode: 'auto', w: 0, h: 0, limit: 300, roles: {} };
 const MAX_PAGES = 60;
 
 /* ---------- 開檔與分析 ---------- */
@@ -26,7 +27,7 @@ async function open(file) {
     const d = await openFile(file);
     if (my !== job) return;
     doc = d; page = 0; view = 'view'; results = []; picked = null; shots.clear();
-    set.mode = 'auto'; $('#trim-mode').value = 'auto'; $('#trim-dims').hidden = true;
+    set.roles = {}; set.mode = 'auto'; $('#trim-mode').value = 'auto'; $('#trim-dims').hidden = true;
     await analyse(my);
     if (my !== job) return;
     for (const id of ['#pv', '#foot', '#report', '#views', '#copy', '#swap']) $(id).hidden = false;
@@ -51,9 +52,11 @@ async function shot(i) {
   for (const k of shots.keys()) { if (shots.size <= 4) break; if (k !== page) shots.delete(k); }
   return s;
 }
+// 刀模線認不出來時照一般印刷品檢查，不影響其他項目
+function dieOf(info) { try { return findDie(info, set.roles); } catch (e) { console.warn(e); return null; } }
 async function judgePage(i) {
-  const info = doc.inspect(i), r = await shot(i), trim = trimOf(info, set);
-  return { info, trim, ...judge(doc, info, r, trim, set) };
+  const info = doc.inspect(i), r = await shot(i), die = dieOf(info), trim = die?.on ? { box: die.box, how: '刀線的外圍（展開尺寸）' } : trimOf(info, set);
+  return { info, trim, die, ...judge(doc, info, r, trim, set, die) };
 }
 async function analyse(my) {
   busy(doc.count > 1 ? `檢查第 ${page + 1} 頁` : '檢查中');
@@ -101,8 +104,9 @@ function renderReport() {
   const r = results[page], box = $('#issues');
   if (!r || r.failed) { box.innerHTML = '<p class="hint">這一頁無法分析，請另存成新的 PDF 再試一次。</p>'; return; }
   const T = r.trim.box, m = r.info.media;
+  renderDie(r);
   $('#f-meta').textContent = `${doc.kind === 'pdf' ? `PDF・${doc.count} 頁` : `${doc.px[0]} × ${doc.px[1]} px`}・${doc.size > 1e6 ? `${(doc.size / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(doc.size / 1e3))} KB`}`;
-  $('#trim-note').innerHTML = `成品 ${mm(T[2] - T[0])} × ${mm(T[3] - T[1])} mm・頁面 ${mm(m[2] - m[0])} × ${mm(m[3] - m[1])} mm<br><span class="${r.trim.unsure ? 'warn' : ''}">${esc(r.trim.how)}${r.trim.unsure ? '，請確認' : ''}</span>`;
+  $('#trim-note').innerHTML = `${r.die?.on ? '展開' : '成品'} ${mm(T[2] - T[0])} × ${mm(T[3] - T[1])} mm・頁面 ${mm(m[2] - m[0])} × ${mm(m[3] - m[1])} mm<br><span class="${r.trim.unsure ? 'warn' : ''}">${esc(r.trim.how)}${r.trim.unsure ? '，請確認' : ''}</span>`;
   box.replaceChildren();
   const sizes = new Set(results.filter((q) => q?.trim).map((q) => `${Math.round((q.trim.box[2] - q.trim.box[0]) / MM)}×${Math.round((q.trim.box[3] - q.trim.box[1]) / MM)}`));
   if (sizes.size > 1) box.append(el('p', { class: 'hint chk note' }, `<i aria-hidden="true"></i><span>每一頁的成品尺寸不一樣（${[...sizes].slice(0, 4).join('、')}），同一份印件通常要相同。</span>`));
@@ -118,6 +122,23 @@ function renderReport() {
     }
     box.append(g);
   }
+}
+// 刀模線：列出檔案裡的線條，標示哪些是刀線、哪些是折線，可以改
+function renderDie(r) {
+  const box = $('#die'), d = r.die, on = !!d?.on;
+  $('#trim-row').hidden = on; $('#trim-dims').hidden = on || set.mode !== 'custom';
+  box.hidden = !d;
+  if (!d) return;
+  const open = box.querySelector('details')?.open ?? false, state = on ? (d.sure || d.touched ? '已找到' : '自動判斷，請確認') : d.touched ? '不檢查' : '沒有找到';
+  const w = el('details', open ? { open: '' } : {}, `<summary><span>刀模線</span><b class="${on && !d.sure && !d.touched ? 'warn' : ''}">${state}</b></summary>`);
+  if (!on) w.append(el('p', { class: 'hint' }, '檔案裡如果有刀模，指定哪一種線是刀線，就會沿著刀線檢查出血與安全距離。'));
+  for (const g of d.groups) {
+    const id = `die-${d.groups.indexOf(g)}`, row = el('div', { class: 'die-row' }, `<svg viewBox="0 0 34 10" aria-hidden="true"><path d="M1 5h32" stroke="${g.css}"${g.dash ? ' stroke-dasharray="5 3"' : ''}/></svg><label for="${id}">${esc(g.layer || g.label)}<small>${g.layer ? `${esc(g.label)}・` : ''}${g.dash ? '虛線' : '實線'}・${Math.round(g.len / MM).toLocaleString()} mm</small></label>`);
+    const s = el('select', { id }, Object.entries(ROLES).map(([k, n]) => `<option value="${k}"${k === g.role ? ' selected' : ''}>${n}</option>`).join(''));
+    s.addEventListener('change', () => { set.roles = { ...set.roles, [g.key]: s.value }; redo(); });
+    row.append(s); w.append(row);
+  }
+  box.replaceChildren(w);
 }
 // 點一項：在畫面上框出位置，需要時切到對應的檢視
 function pick(x) {
@@ -164,6 +185,7 @@ function viewCanvas(s) {
 }
 const LEGEND = {
   view: '<i class="ln trim"></i>裁切線 <i class="ln bleed"></i>出血 3 mm <i class="ln safe"></i>安全範圍 3 mm',
+  die: '<i class="ln trim"></i>刀線 <i class="ln fold"></i>折線 <i class="bx band"></i>內外各 3 mm',
   tac: () => `<i class="bx" style="background:#e23c28"></i>超過 ${set.limit}% <i class="bx" style="background:#b0846a"></i>接近上限 <i class="bx" style="background:#999"></i>正常`,
   rgb: '<i class="bx" style="background:#e84a28"></i>RGB 物件的位置，沒有 CMYK 數值',
   spot: '<i class="bx" style="background:#e84a28"></i>特別色的位置',
@@ -181,8 +203,10 @@ function draw() {
   const B = grow(3 * u);
   const ov = $('#ov');
   ov.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  ov.innerHTML = `<path class="out" fill-rule="evenodd" d="M${-w} ${-h}h${w * 3}v${h * 3}h${-w * 3}zM${B[0]} ${B[1]}V${B[3]}H${B[2]}V${B[1]}z"/>` + rect(B, 'bleed') + rect(grow(-3 * u), 'safe') + rect(T, 'trim') + marks.map((b) => rect(b, 'hit')).join('');
-  const lg = LEGEND[view], box = $('#legend');
+  const die = r.die?.on ? r.die : null, path = (l, c) => { let d = ''; for (const q of l.slice(0, 12000)) { const a = s.toPx([q[0], q[1], q[0], q[1]]), b = s.toPx([q[2], q[3], q[2], q[3]]); d += `M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${b[0].toFixed(1)} ${b[1].toFixed(1)}`; } return `<path class="${c}" d="${d}"${c === 'band' ? ` style="stroke-width:${(6 * u).toFixed(1)}"` : ''}/>`; };
+  if (die) ov.innerHTML = (view === 'view' && !picked ? path(die.cut, 'band') : '') + path(die.cut, 'trim') + path(die.fold, 'fold') + marks.map((b) => rect(b, 'hit')).join('');
+  else ov.innerHTML = `<path class="out" fill-rule="evenodd" d="M${-w} ${-h}h${w * 3}v${h * 3}h${-w * 3}zM${B[0]} ${B[1]}V${B[3]}H${B[2]}V${B[1]}z"/>` + rect(B, 'bleed') + rect(grow(-3 * u), 'safe') + rect(T, 'trim') + marks.map((b) => rect(b, 'hit')).join('');
+  const lg = view === 'view' && die ? LEGEND.die : LEGEND[view], box = $('#legend');
   box.hidden = !lg;
   if (lg) box.innerHTML = typeof lg === 'function' ? lg() : lg;
 }
@@ -257,11 +281,11 @@ const st = document.body;
 st.addEventListener('dragover', (e) => { e.preventDefault(); $('#stage').classList.add('drag'); });
 st.addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('#stage').classList.remove('drag'); });
 st.addEventListener('drop', (e) => { e.preventDefault(); $('#stage').classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) open(f); });
-$('#sample').addEventListener('click', async () => {
+for (const [id, name, title] of [['#sample', 'check-sample', '名片範例.pdf'], ['#sample2', 'check-box', '盒型刀模範例.pdf']]) $(id).addEventListener('click', async () => {
   try {
-    const inl = document.getElementById('asset-check-sample');
-    const data = inl ? Uint8Array.from(atob(inl.textContent.trim()), (c) => c.charCodeAt(0)) : await fetch('samples/check-sample.pdf').then((r) => { if (!r.ok) throw new Error(); return r.arrayBuffer(); });
-    open(new File([data], '名片範例.pdf', { type: 'application/pdf' }));
+    const inl = document.getElementById(`asset-${name}`);
+    const data = inl ? Uint8Array.from(atob(inl.textContent.trim()), (c) => c.charCodeAt(0)) : await fetch(`samples/${name}.pdf`).then((r) => { if (!r.ok) throw new Error(); return r.arrayBuffer(); });
+    open(new File([data], title, { type: 'application/pdf' }));
   } catch { $('#err').textContent = '範例下載失敗，請確認網路後再試一次。'; $('#err').hidden = false; }
 });
 $('#trim-mode').addEventListener('change', (e) => {
@@ -275,7 +299,7 @@ for (const k of ['w', 'h']) $(`#trim-${k}`).addEventListener('change', (e) => { 
 $('#limit').addEventListener('change', (e) => { set.limit = Number(e.target.value); redo(); });
 $('#copy').addEventListener('click', async () => {
   const t = [`【檔案檢查】${doc.name}`];
-  results.forEach((r, i) => { if (!r?.trim) return; const T = r.trim.box; t.push('', `${doc.count > 1 ? `第 ${i + 1} 頁・` : ''}成品 ${mm(T[2] - T[0])} × ${mm(T[3] - T[1])} mm`); const bad = r.list.filter((x) => x.lv !== 'ok'); t.push(...(bad.length ? bad.map((x) => `・[${LV[x.lv]}] ${x.title}：${x.text}${x.fix ? ` → ${x.fix}` : ''}`) : ['・沒有發現問題'])); });
+  results.forEach((r, i) => { if (!r?.trim) return; const T = r.trim.box; t.push('', `${doc.count > 1 ? `第 ${i + 1} 頁・` : ''}${r.die?.on ? '展開' : '成品'} ${mm(T[2] - T[0])} × ${mm(T[3] - T[1])} mm`); const bad = r.list.filter((x) => x.lv !== 'ok'); t.push(...(bad.length ? bad.map((x) => `・[${LV[x.lv]}] ${x.title}：${x.text}${x.fix ? ` → ${x.fix}` : ''}`) : ['・沒有發現問題'])); });
   try { await navigator.clipboard.writeText(t.join('\n')); toast('結果已複製，可以貼給設計或印刷廠'); } catch { toast('這個瀏覽器不能複製'); }
 });
 document.addEventListener('keydown', (e) => { if (!doc || /INPUT|SELECT/.test(e.target.tagName)) return; if (e.key === 'ArrowRight') goPage(page + 1); if (e.key === 'ArrowLeft') goPage(page - 1); });

@@ -184,6 +184,7 @@ function hiddenLayers(doc) {
 function inspectPage(page, hidden) {
   const items = [], fonts = new Map(), spots = new Set(), fcache = new Map(), scache = new Map();
   const media = page.getMediaBox(), full = [media.x, media.y, media.x + media.width, media.y + media.height];
+  let segs = 0; const layers = [];
   let budget = 400000; // 指令上限：極複雜的向量圖不讓頁面卡死
   const push = (o) => { if (items.length < 60000 && o.box) items.push(o); };
   const seen = (c) => { if (c?.spots) for (const s in c.spots) spots.add(s); return c; };
@@ -194,20 +195,47 @@ function inspectPage(page, hidden) {
     const g = d.get(N('OCGs')), a = d.lookup(N('OCGs'));
     return a instanceof L.PDFArray ? a.size() > 0 && a.asArray().every((r) => hidden.has(String(r))) : hidden.has(String(g));
   };
+  const layerName = (o) => { // 圖層名稱
+    let d = dictOf(page.doc.context.lookup(o)); if (!d) return null;
+    if (!d.get(N('Name'))) { const g = d.lookup(N('OCGs')); d = dictOf(g instanceof L.PDFArray ? g.lookup(0) : g); }
+    const n = d?.lookup(N('Name'));
+    try { return n?.decodeText?.() || null; } catch { return null; }
+  };
   const run = (bytes, res, g0, depth) => {
-    let g = g0, stack = [], path = null, cur = null, clipNext = false, tm = null, tlm = null, off = 0;
-    const marks = [];
+    let g = g0, stack = [], path = null, cur = null, from = null, geo = [], clipNext = false, tm = null, tlm = null, off = 0;
+    const marks = [], tag = (v) => { const t = { layer: layers.at(-1) || null }; if (v?.length && (segs += v.length) < 1600000) t.geo = v; return t; };
     const color = (c) => c.ink || (c.ink = seen(inkOf(c.sp, c.v)));
-    const grow = (x, y) => { path ||= [1e9, 1e9, -1e9, -1e9, 0]; const X = g.m[0] * x + g.m[2] * y + g.m[4], Y = g.m[1] * x + g.m[3] * y + g.m[5]; if (X < path[0]) path[0] = X; if (Y < path[1]) path[1] = Y; if (X > path[2]) path[2] = X; if (Y > path[3]) path[3] = Y; path[4]++; cur = [x, y]; };
+    const grow = (x, y) => { path ||= [1e9, 1e9, -1e9, -1e9, 0]; const X = g.m[0] * x + g.m[2] * y + g.m[4], Y = g.m[1] * x + g.m[3] * y + g.m[5]; if (X < path[0]) path[0] = X; if (Y < path[1]) path[1] = Y; if (X > path[2]) path[2] = X; if (Y > path[3]) path[3] = Y; path[4]++; cur = [X, Y]; };
+    // 線條的實際走向（刀線、折線要用），曲線切成短線段
+    const seg = (a, b) => { if (geo.length < 24000) geo.push(a[0], a[1], b[0], b[1]); };
+    const move = (x, y) => { grow(x, y); from = cur; };
+    const line = (x, y) => { const a = cur; grow(x, y); if (a) seg(a, cur); from ||= cur; };
+    const curve = (p1, p2, p3) => {
+      const T = (q) => [g.m[0] * q[0] + g.m[2] * q[1] + g.m[4], g.m[1] * q[0] + g.m[3] * q[1] + g.m[5]], a = cur || T(p1), b = p1 ? T(p1) : a, c = T(p2), e = T(p3);
+      if (p1) grow(...p1); grow(...p2); grow(...p3); path[4] += 9;
+      let q = a;
+      for (let i = 1; i <= 8; i++) { const t = i / 8, u = 1 - t, w = [0, 1].map((k) => u * u * u * a[k] + 3 * u * u * t * b[k] + 3 * u * t * t * c[k] + t * t * t * e[k]); seg(q, w); q = w; }
+      cur = e;
+    };
+    const close = () => { if (cur && from) { if (Math.abs(cur[0] - from[0]) + Math.abs(cur[1] - from[1]) > 0.01) seg(cur, from); cur = from; } };
+    // 已經外框化的線（填色的細長形）：平均寬度不到 0.5 mm、夠長
+    const thinOf = () => {
+      if (geo.length < 16 || (path[2] - path[0]) + (path[3] - path[1]) < 30 * MM) return 0;
+      let A = 0, P = 0;
+      for (let i = 0; i < geo.length; i += 4) { A += geo[i] * geo[i + 3] - geo[i + 2] * geo[i + 1]; P += Math.hypot(geo[i + 2] - geo[i], geo[i + 3] - geo[i + 1]); }
+      const w = Math.abs(A) / (P || 1);
+      return w < 0.5 * MM ? w || 0.01 : 0;
+    };
     const paint = (fill, stroke) => {
       if (path && !off) {
         const b = path.slice(0, 4), lw = g.lw * scaleOf(g.m), rect = path[4] === 4 || path[4] === 5;
-        if (fill) push({ t: 'fill', box: cross([b[0], b[1], Math.max(b[2], b[0] + 0.01), Math.max(b[3], b[1] + 0.01)], g.clip), ink: color(g.f), op: g.op, rect, a: g.fa });
-        if (stroke) push({ t: 'line', box: cross([b[0] - lw / 2 - 0.05, b[1] - lw / 2 - 0.05, b[2] + lw / 2 + 0.05, b[3] + lw / 2 + 0.05], g.clip), ink: color(g.s), lw, op: g.OP });
+        const thin = fill && !stroke ? thinOf() : 0;
+        if (fill) push({ t: 'fill', thin, box: cross([b[0], b[1], Math.max(b[2], b[0] + 0.01), Math.max(b[3], b[1] + 0.01)], g.clip), ink: color(g.f), op: g.op, rect, a: g.fa, ...tag(thin || color(g.f).spots ? geo : null) });
+        if (stroke) push({ t: 'line', box: cross([b[0] - lw / 2 - 0.05, b[1] - lw / 2 - 0.05, b[2] + lw / 2 + 0.05, b[3] + lw / 2 + 0.05], g.clip), ink: color(g.s), lw, op: g.OP, dash: g.dash, ...tag(geo) });
       }
       endPath();
     };
-    const endPath = () => { if (clipNext && path) g.clip = cross(g.clip, path) || [0, 0, 0, 0]; clipNext = false; path = null; };
+    const endPath = () => { if (clipNext && path) g.clip = cross(g.clip, path) || [0, 0, 0, 0]; clipNext = false; path = cur = from = null; geo = []; };
     const show = (s) => {
       if (!(s instanceof Uint8Array) || !g.font || !tm) return;
       let w = 0, n = 0, ink = 0;
@@ -231,11 +259,12 @@ function inspectPage(page, hidden) {
         case 'Q': if (stack.length) g = stack.pop(); break;
         case 'cm': if (a.length === 6) g.m = mul(a, g.m); break;
         case 'w': g.lw = a[0]; break;
+        case 'd': g.dash = Array.isArray(a[0]) && a[0].some((x) => x > 0); break;
         case 'gs': {
           const d = dictOf(get(get(res, 'ExtGState'), a[0]?.name)); if (!d) break;
           const b = (k) => { const o = get(d, k); return o === undefined ? undefined : o === L.PDFBool.True; };
           const OP = b('OP'), o1 = b('op'); if (OP !== undefined) { g.OP = OP; g.op = OP; } if (o1 !== undefined) g.op = o1;
-          const lw = numOf(get(d, 'LW')), ca = numOf(get(d, 'ca')); if (lw !== undefined) g.lw = lw; if (ca !== undefined) g.fa = ca;
+          const lw = numOf(get(d, 'LW')), ca = numOf(get(d, 'ca')); if (lw !== undefined) g.lw = lw; const D = get(d, 'D'); if (D instanceof L.PDFArray) g.dash = (nums(D.lookup(0)) || []).some((x) => x > 0); if (ca !== undefined) g.fa = ca;
           break;
         }
         case 'g': setC('f', SPACES.gray, a); break; case 'G': setC('s', SPACES.gray, a); break;
@@ -244,15 +273,20 @@ function inspectPage(page, hidden) {
         case 'cs': case 'CS': { const nm = a[0]?.name, sp = scache.get(res)?.[nm] || spaceOf(a[0], res); if (!scache.has(res)) scache.set(res, {}); scache.get(res)[nm] = sp; setC(op === 'cs' ? 'f' : 's', sp, sp.kind === 'ink' && !sp.gray && !(sp.n === 4 && sp.inks[3] === 'K') ? Array(sp.n).fill(1) : sp.n === 4 ? [0, 0, 0, 1] : Array(sp.n).fill(0)); break; }
         case 'sc': case 'scn': setC('f', g.f.sp, comps(a)); break;
         case 'SC': case 'SCN': setC('s', g.s.sp, comps(a)); break;
-        case 'm': case 'l': grow(a[0], a[1]); break;
-        case 'c': grow(a[0], a[1]); grow(a[2], a[3]); grow(a[4], a[5]); path[4] += 9; break;
-        case 'v': case 'y': grow(a[0], a[1]); grow(a[2], a[3]); path[4] += 9; break;
-        case 're': grow(a[0], a[1]); grow(a[0] + a[2], a[1]); grow(a[0] + a[2], a[1] + a[3]); grow(a[0], a[1] + a[3]); break;
+        case 'm': move(a[0], a[1]); break;
+        case 'l': line(a[0], a[1]); break;
+        case 'h': close(); break;
+        case 'c': curve([a[0], a[1]], [a[2], a[3]], [a[4], a[5]]); break;
+        case 'v': curve(null, [a[0], a[1]], [a[2], a[3]]); break;
+        case 'y': curve([a[0], a[1]], [a[2], a[3]], [a[2], a[3]]); break;
+        case 're': move(a[0], a[1]); line(a[0] + a[2], a[1]); line(a[0] + a[2], a[1] + a[3]); line(a[0], a[1] + a[3]); close(); break;
         case 'W': case 'W*': clipNext = true; break;
         case 'n': endPath(); break;
         case 'f': case 'F': case 'f*': paint(true, false); break;
-        case 'S': case 's': paint(false, true); break;
-        case 'B': case 'B*': case 'b': case 'b*': paint(true, true); break;
+        case 's': close(); // 往下
+        case 'S': paint(false, true); break;
+        case 'b': case 'b*': close(); // 往下
+        case 'B': case 'B*': paint(true, true); break;
         case 'BT': tm = tlm = [1, 0, 0, 1, 0, 0]; break;
         case 'Tf': { const f = dictOf(get(get(res, 'Font'), a[0]?.name)); g.fs = a[1]; if (f) { if (!fcache.has(f)) fcache.set(f, fontInfo(f)); g.font = fcache.get(f); } break; }
         case 'Tm': tm = tlm = a.slice(0, 6); break;
@@ -265,8 +299,8 @@ function inspectPage(page, hidden) {
         case "'": nl(0, -g.tl); show(a[0]); break;
         case '"': g.tw = a[0]; g.tc = a[1]; nl(0, -g.tl); show(a[2]); break;
         case 'TJ': for (const s of a[0] || []) { if (typeof s === 'number') { if (tm) tm = mul([1, 0, 0, 1, (-s / 1000) * g.fs * g.tz, 0], tm); } else show(s); } break;
-        case 'BMC': case 'BDC': { const h = op === 'BDC' && a[0]?.name === 'OC' && isHidden(dictOf(get(res, 'Properties'))?.get(N(a[1]?.name || '-'))); marks.push(h); if (h) off++; break; }
-        case 'EMC': if (marks.pop()) off--; break;
+        case 'BMC': case 'BDC': { const o = op === 'BDC' && a[0]?.name === 'OC' ? dictOf(get(res, 'Properties'))?.get(N(a[1]?.name || '-')) : null, h = !!o && isHidden(o), nm = o && layerName(o); marks.push([h, nm]); if (h) off++; if (nm) layers.push(nm); break; }
+        case 'EMC': { const e = marks.pop(); if (e?.[0]) off--; if (e?.[1]) layers.pop(); break; }
         case 'sh': if (!off) { const d = dictOf(get(get(res, 'Shading'), a[0]?.name)), sp = d && spaceOf(d.lookup(N('ColorSpace')), res); if (sp?.inks) for (const x of sp.inks) if (x[0] === '+') spots.add(x.slice(1)); if (d) push({ t: 'shade', box: g.clip.slice(), sp }); } break;
         case 'BI': { const d = a[0], cs = d.CS || d.ColorSpace, mask = d.IM === true || d.ImageMask === true; if (!off) image(null, mask || !cs ? null : spaceOf(cs, res), d.W || d.Width || 1, d.H || d.Height || 1); break; }
         case 'Do': {
@@ -289,7 +323,7 @@ function inspectPage(page, hidden) {
     }
   };
   const black = () => ({ sp: SPACES.gray, v: [0] });
-  run(pageBytes(page.node), page.node.Resources(), { m: [1, 0, 0, 1, 0, 0], clip: full, lw: 1, f: black(), s: black(), fa: 1, op: false, OP: false, fs: 1, font: null, tc: 0, tw: 0, tz: 1, tl: 0, rise: 0, tr: 0 }, 0);
+  run(pageBytes(page.node), page.node.Resources(), { m: [1, 0, 0, 1, 0, 0], clip: full, lw: 1, dash: false, f: black(), s: black(), fa: 1, op: false, OP: false, fs: 1, font: null, tc: 0, tw: 0, tz: 1, tl: 0, rise: 0, tr: 0 }, 0);
   const box = (k) => { const r = nums(page.node.lookup(N(k))); return r && [Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])]; };
   return { items, fonts, spots, media: full, trim: box('TrimBox') || box('ArtBox') || box('CropBox'), bleed: box('BleedBox'), rotate: ((page.getRotation().angle % 360) + 360) % 360, cut: budget < 0 };
 }
@@ -644,21 +678,23 @@ const fmtInk = (c) => [['C', c.c], ['M', c.m], ['Y', c.y], ['K', c.k]].map(([n, 
 const FIN = /foil|gold|silver|燙|箔|uv|varnish|光|die|cut|刀模|裁|white|白墨|emboss|凸|凹|crease|壓線/i;
 
 // 列出一頁的問題。每項 { lv, id, title, text, fix, boxes（PDF 座標）, px（畫面座標）, view }
-export function judge(file, info, r, trim, set) {
+export function judge(file, info, r, trim, set, die = null) {
+  if (!die?.on) die = null;
   const out = [], T = trim.box, W = T[2] - T[0], H = T[3] - T[1], limit = set.limit || 300, bleed = [T[0] - 3 * MM, T[1] - 3 * MM, T[2] + 3 * MM, T[3] + 3 * MM];
-  const on = info.items.filter((o) => cross(o.box, T)), texts = on.filter((o) => o.t === 'text'), images = on.filter((o) => o.t === 'image'), add = (lv, id, title, text, fix, more = {}) => out.push({ lv, id, title, text, fix, ...more });
+  const on = info.items.filter((o) => (die ? !die.items.has(o) && die.hits(o.box) : cross(o.box, T))), texts = on.filter((o) => o.t === 'text'), images = on.filter((o) => o.t === 'image'), add = (lv, id, title, text, fix, more = {}) => out.push({ lv, id, title, text, fix, ...more });
   const boxes = (l) => l.slice(0, 400).map((o) => cross(o.box, bleed) || o.box);
   const big = Math.max(W, H) / MM >= 500, m = r && measure(r, T, limit), rgbish = (o) => (o.sp ? o.sp.kind === 'rgb' : !!o.ink?.rgb && !o.ink.white);
 
-  // 尺寸與出血
-  if (r) {
+  // 尺寸與出血（有刀模線時沿著刀線檢查）
+  if (die) out.push(...die.judge(r));
+  else if (r) {
     const e = bleedCheck(r, T), room = Math.min(T[0] - info.media[0], T[1] - info.media[1], info.media[2] - T[2], info.media[3] - T[3]) / MM;
     if (e.sides.length) add('warn', 'bleed', '出血不足', `${e.sides.join('、')}邊的顏色只做到裁切線附近，裁切稍有偏移就會露出白邊。`, room < 2.5 ? '把底色與圖片往外延伸 3 mm，匯出 PDF 時勾選「使用文件出血設定」。' : '把底色與圖片往外延伸，超過裁切線 3 mm。', { px: e.boxes });
     else if (e.used) add('ok', 'bleed', '出血', '有顏色的邊都做到裁切線外 3 mm。');
     else add('ok', 'bleed', '出血', '四邊都是白的，不需要出血。');
   }
   const edge = texts.filter((o) => { const b = o.box; return b[0] < T[0] + 3 * MM - 0.5 || b[1] < T[1] + 3 * MM - 0.5 || b[2] > T[2] - 3 * MM + 0.5 || b[3] > T[3] - 3 * MM + 0.5; });
-  if (edge.length) add('note', 'safe', '文字太靠近裁切線', `${edge.length} 處文字離裁切線不到 3 mm，可能被切到或看起來偏一邊。`, '往內移到 3 mm 以上；刻意出血的大字可以忽略。', { boxes: boxes(edge) });
+  if (die) { /* 已經檢查過離刀線的距離 */ } else if (edge.length) add('note', 'safe', '文字太靠近裁切線', `${edge.length} 處文字離裁切線不到 3 mm，可能被切到或看起來偏一邊。`, '往內移到 3 mm 以上；刻意出血的大字可以忽略。', { boxes: boxes(edge) });
   else if (texts.length) add('ok', 'safe', '安全距離', '文字都離裁切線 3 mm 以上。');
 
   // 顏色
@@ -685,8 +721,8 @@ export function judge(file, info, r, trim, set) {
 
   // 特別色
   if (info.spots.size) {
-    const names = [...info.spots], fin = names.filter((s) => FIN.test(s));
-    add('note', 'spot', '有特別色', `${names.slice(0, 6).join('、')}${names.length > 6 ? ` 等 ${names.length} 個` : ''}。每個特別色會多一塊版、多一筆費用。`, fin.length ? '用來標示燙金、局部光或刀模時是正確的做法，請另外告訴印刷廠對應的加工。' : '沒有要印特別色的話，在原始檔轉成 CMYK 印刷色。', { view: 'spot', boxes: boxes(on.filter((o) => o.ink?.spots)) });
+    const names = [...info.spots].filter((s) => !die || [...die.groups].every((g) => g.role === 'none' || g.label !== s)), fin = names.filter((s) => FIN.test(s));
+    if (names.length) add('note', 'spot', '有特別色', `${names.slice(0, 6).join('、')}${names.length > 6 ? ` 等 ${names.length} 個` : ''}。每個特別色會多一塊版、多一筆費用。`, fin.length ? '用來標示燙金、局部光或刀模時是正確的做法，請另外告訴印刷廠對應的加工。' : '沒有要印特別色的話，在原始檔轉成 CMYK 印刷色。', { view: 'spot', boxes: boxes(on.filter((o) => o.ink?.spots)) });
   }
 
   // 圖片
