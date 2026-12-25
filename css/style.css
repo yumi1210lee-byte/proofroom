@@ -8,7 +8,7 @@
   --raised: #242425;
   --ink: #f1f0ec;
   --ink-2: #bcbbb5;
-  --muted: #7c7b76;
+  --muted: #92918b;
   --line: #242426;
   --line-2: #353537;
   --sel: #f1f0ec;
@@ -418,6 +418,8 @@ input[type="range"]:hover { border-color: var(--ink-2); }
 .photo-sec .btn { width: 100%; margin-top: 4px; padding-block: 8px; }
 /* 影片：與上方的圖片輸出用一條線分開 */
 .photo-sec .vd-head { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 14px; color: var(--ink-2); font-size: 12px; letter-spacing: 0.04em; }
+.ph-bar { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+.ph-bar .btn { padding-inline: 8px; }
 .vd-bar { display: flex; gap: 8px; }
 .vd-bar .btn { flex: 1; min-width: 0; }
 .vd-time { display: flex; align-items: center; gap: 10px; }
@@ -538,4 +540,12 @@ input[type="range"]:hover { border-color: var(--ink-2); }
 @media (max-width: 420px) {
   .views button { padding: 5px 8px; }
   .side { padding-inline: 14px; }
+}
+/* 直立的手機：3D 畫面與步驟列固定在上方，調整設定時一直看得到結果 */
+@media (max-width: 900px) and (min-height: 600px) {
+  #view3d { height: 42svh; }
+  .stage { position: sticky; top: 0; z-index: 3; }
+  .rail { top: calc(42svh + 6px); border-radius: 18px; box-shadow: 0 0 0 7px var(--bg); }
+  .rail button { border-radius: 14px; }
+  .topbar { position: relative; z-index: 6; }
 }

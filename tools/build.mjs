@@ -35,8 +35,9 @@ for (const name of ORDER) {
   else chunks.push(`const __${name} = (() => {\n${src}\nreturn { ${exportsList.join(', ')} };\n})();`);
 }
 
-// 離線檔旁邊沒有 vendor 資料夾：PDF 讀取程式也改從 CDN 載入
-const cdn = (s) => s.split('./vendor/pdfjs-4.10.38/').join('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/');
+// 離線檔旁邊沒有 vendor 資料夾：PDF 讀取與影片封裝程式也改從 CDN 載入
+const cdn = (s) => s.split('./vendor/pdfjs-4.10.38/').join('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/')
+  .split('./vendor/mp4-muxer-5.2.2/').join('https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/');
 const js = cdn([...externals].join('\n') + '\n\n' + chunks.join('\n\n'));
 const css = read('css/style.css');
 const inlineCss = (html, file) => html.replace(`<link rel="stylesheet" href="${file}">`, () => `<style>\n${read(file)}</style>`);

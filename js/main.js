@@ -3041,12 +3041,9 @@ function layerCard(L) {
     });
     fb.append(input);
     wrap.append(th, fb);
-    if (L.img) {
-      const gg = artGroups();
-      const warn = artWarn(L.img, gg.find((g) => g.id === L.group) || gg[0]);
-      if (warn) wrap.append(el('small', { class: 'hint', style: 'color:var(--danger)' }, warn));
-    }
     body.append(row('遮罩檔', wrap));
+    // 解析度、比例和圖稿用同一套檢查；多頁 PDF 可以選遮罩在第幾頁
+    if (L.img) { const gg = artGroups(); body.append(artDetail(L.img, gg.find((g) => g.id === L.group) || gg[0], (b) => { L.img = b; L.imgName = b.name; refresh(); touch(); })); }
   }
   if (L.src === 'dark' || L.src === 'light') {
     body.append(row('門檻', rangeCtl(0.05, 0.95, 0.01, L.thr, (v) => `${Math.round(v * 100)}%`, (v) => { L.thr = v; scheduleTextures(); })));
@@ -3509,11 +3506,22 @@ function bindSteps() {
   const go = (id) => {
     showStep(id);
     if (matchMedia('(max-width: 900px)').matches) {
-      $('#rail').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      // 畫面與步驟列固定在上方：新的一步從它們下面開始
+      const fixed = getComputedStyle($('#stage')).position === 'sticky' ? $('#view3d').offsetHeight + 6 : 0;
+      scrollTo({ top: Math.max(0, $('#side').getBoundingClientRect().top + scrollY - $('#rail').offsetHeight - fixed - 12), behavior: 'smooth' });
       document.querySelector(`.rail [data-step="${id}"]`).scrollIntoView({ inline: 'center', block: 'nearest' });
     }
   };
   for (const b of document.querySelectorAll('.rail [data-step]')) b.addEventListener('click', () => go(b.dataset.step));
+  // 手機往下捲時，視角按鈕那一段收到步驟列後面，不會蓋住下方的設定
+  const stage = $('#stage'), rail = $('#rail');
+  const tuck = () => {
+    if (getComputedStyle(stage).position !== 'sticky') { stage.style.clipPath = ''; return; }
+    const r = rail.getBoundingClientRect(), over = stage.getBoundingClientRect().bottom - (r.top + r.height / 2);
+    stage.style.clipPath = over > 0 ? `inset(0 0 ${Math.round(over)}px 0)` : '';
+  };
+  addEventListener('scroll', tuck, { passive: true });
+  addEventListener('resize', tuck);
   let saved = null;
   try { saved = localStorage.getItem(UI_KEY); } catch { /* 無法讀取 */ }
   showStep(saved && document.getElementById(saved) ? saved : 'sec-product');
@@ -3599,20 +3607,22 @@ function bindPhoto() {
     if (state.photo.format === 'jpg' && state.photo.bg === 'transparent') { state.photo.bg = 'white'; $('#ph-bg').value = 'white'; applyBackdrop(); }
   });
   $('#ph-batch').addEventListener('change', (e) => { state.photo.batch = e.target.checked; });
-  $('#ph-dl').addEventListener('click', exportPhoto);
+  $('#ph-dl').addEventListener('click', () => exportPhoto());
+  $('#ph-copy').addEventListener('click', copyPhoto);
 }
 
 // 下載圖片：單張為取景框內的畫面；批次時每個比例重新取景，結束後回到原本的視角
-async function exportPhoto() {
-  if (anim.exporting) return;
+async function exportPhoto(copy = false) {
+  if (anim.exporting) return null;
   stopAnim();
-  const btn = $('#ph-dl');
+  let out = null;
+  const btn = $(copy ? '#ph-copy' : '#ph-dl');
   btn.disabled = true;
   const label = btn.textContent;
   const keep = { size: state.photo.size, pos: camera.position.clone(), target: controls.target.clone() };
   const fmt = state.photo.format, transparent = state.photo.bg === 'transparent';
   try {
-    const list = state.photo.batch ? PHOTO_BATCH : [null];
+    const list = state.photo.batch && !copy ? PHOTO_BATCH : [null];
     // 先把材質解析度提高到輸出需要的密度（批次時取各尺寸中最高的），算好後再輸出，結束後還原
     let q = state.quality;
     for (const key of list) {
@@ -3632,8 +3642,8 @@ async function exportPhoto() {
     for (const key of list) {
       if (key) { state.photo.size = key; resize(); setView(state.lastView || 'top', true); controls.update(); }
       const { w, h } = photoSize();
-      exportImage({ width: w, height: h, format: fmt, transparent, name: `proofroom-${state.product}-${key || state.photo.size}-${w}x${h}` });
-      await new Promise((r) => setTimeout(r, 450)); // 連續下載之間稍微間隔，瀏覽器才不會擋掉
+      out = await exportImage({ copy, width: w, height: h, format: copy ? 'png' : fmt, transparent, name: `proofroom-${state.product}-${key || state.photo.size}-${w}x${h}` });
+      if (!copy) await new Promise((r) => setTimeout(r, 450)); // 連續下載之間稍微間隔，瀏覽器才不會擋掉
     }
   } finally {
     // 批次時每個比例會自動重新取景，結束後回到原本的視角
@@ -3643,6 +3653,15 @@ async function exportPhoto() {
     // 還原平常的材質解析度（高解析度貼圖很佔記憶體，預覽時用不到）
     if (exportQuality) { exportQuality = 0; texturesUI(); }
   }
+  return out;
+}
+// 複製圖片：直接貼到 LINE、Slack、簡報。先把「等算好的圖」交給剪貼簿，瀏覽器才認得這是按下按鈕的動作
+async function copyPhoto() {
+  const make = exportPhoto(true);
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': make.then((b) => b || Promise.reject(new Error('empty'))) })]);
+    toast('圖片已複製，可以直接貼上');
+  } catch { await make.catch(() => {}); toast('這個瀏覽器不能複製圖片，請改用「下載圖片」'); }
 }
 
 function download(name, url) {
@@ -3876,6 +3895,17 @@ async function addFiles(doc, files) {
   }));
 }
 function autosave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); }
+// 主頁卡片上的「接續上次」：只記名稱與時間
+function noteLast(doc) {
+  if (!PAGE_CAT) return;
+  try {
+    const last = JSON.parse(localStorage.getItem('proofroom-last') || '{}'), base = JSON.parse(history.base);
+    const plain = (d) => JSON.stringify({ ...d, memo: 0, video: 0, dimsBy: d.dimsBy[d.product], ...Object.fromEntries(SCENE_KEYS.map((k) => [k, 0])) });
+    if (plain(doc) === plain(base)) delete last[PAGE_CAT.id]; // 剛重新開始，沒有可以接續的內容
+    else last[PAGE_CAT.id] = { title: $('#sum-product').textContent, time: Date.now() };
+    localStorage.setItem('proofroom-last', JSON.stringify(last));
+  } catch { /* 無法存取時主頁就不顯示 */ }
+}
 async function saveNow() {
   clearTimeout(saveTimer);
   const s = history.cur;
@@ -3885,6 +3915,7 @@ async function saveNow() {
     const doc = JSON.parse(s);
     await saveLocal(LOCAL_KEY, doc, filesOf(doc));
     savedDoc = s;
+    noteLast(doc);
     note.textContent = `已自動保存在這個瀏覽器（${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}）`;
   } catch {
     note.textContent = '這個瀏覽器無法自動保存（可能是無痕視窗或空間不足），請用「儲存專案檔」保留內容。';
@@ -4166,7 +4197,7 @@ function sizeComposer(w, h, pr) {
 /* ---------- 下載圖片 ---------- */
 
 // 輸出取景框內的畫面，尺寸為 width × height px
-function exportImage({ width: targetW, height: targetH, format, transparent, name }) {
+function exportImage({ width: targetW, height: targetH, format, transparent, name, copy }) {
   const size = renderer.getSize(new THREE.Vector2());
   const pr = renderer.getPixelRatio();
   const bg = scene.background, fog = scene.fog;
@@ -4191,7 +4222,7 @@ function exportImage({ width: targetW, height: targetH, format, transparent, nam
   // JPG 沒有透明：先鋪桌面色再轉檔
   if (format === 'jpg') { x.fillStyle = backdrop() === 'table' ? state.bg : '#ffffff'; x.fillRect(0, 0, targetW, targetH); }
   x.drawImage(renderer.domElement, 0, 0, rw, rh, 0, 0, targetW, targetH);
-  const url = format === 'jpg' ? c.toDataURL('image/jpeg', 0.95) : c.toDataURL('image/png');
+  const url = copy ? '' : format === 'jpg' ? c.toDataURL('image/jpeg', 0.95) : c.toDataURL('image/png');
   scene.background = bg; scene.fog = fog;
   applyBackdrop();
   renderer.setPixelRatio(pr);
@@ -4199,6 +4230,7 @@ function exportImage({ width: targetW, height: targetH, format, transparent, nam
   sizeComposer(size.x, size.y, pr);
   if (fr) { camera.clearViewOffset(); camera.updateProjectionMatrix(); }
   renderFrame();
+  if (copy) return new Promise((r) => c.toBlob(r, 'image/png'));
   download(`${name}${transparent ? '-transparent' : ''}.${format}`, url);
 }
 
@@ -4214,7 +4246,7 @@ const anim = {
   applying: false, // 套用動畫狀態時重建模型，接觸陰影等姿勢套用後再更新
   discLift: 0, sweep: 0, bounds: null, pivot: null, poseKey: '',
 };
-const MP4_MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
+const MP4_MUXER_URL = './vendor/mp4-muxer-5.2.2/build/mp4-muxer.mjs'; // 離線單檔由 tools/build.mjs 換成 CDN 網址
 const easeIO = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
 // 依序執行的步驟 → 時間軸。步驟：{ set: { 參數: 目標值 }, dur: 秒, hold: 之後停留秒數, linear: 等速 }
@@ -4682,7 +4714,7 @@ async function createEncoder(w, h, fps) {
     try { if ((await VideoEncoder.isConfigSupported(conf)).supported) { cfg = conf; mux = c.mux; break; } } catch { /* 試下一個 */ }
   }
   if (!cfg) return null;
-  const { Muxer, ArrayBufferTarget } = await import(MP4_MUXER_URL);
+  const { Muxer, ArrayBufferTarget } = await import(new URL(MP4_MUXER_URL, document.baseURI).href);
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({ target, video: { codec: mux, width: w, height: h, frameRate: fps }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
   let err = null;
@@ -4974,6 +5006,9 @@ function refreshSampleFonts() {
 
 async function init() {
   loadScenePrefs();
+  const P0 = product(); // 和剛選好第一個品項時相同的初始值
+  Object.assign(state, { gsm: P0.gsm, open: P0.open ?? 0, disc: P0.disc ?? 0 });
+  dims();
   history.base = snapshot(); // 「重新開始」回到的狀態
   const restored = await restoreLocal();
   if (restored && !PAGE_CAT) productCat = product().group;
@@ -4991,7 +5026,16 @@ async function init() {
     applyWallMode(); renderProducts(); syncProductUI(); syncControls(); refreshDisc(); syncCore();
     rebuildLayout(true);
     toast('已接續上次的內容', ['重新開始', resetProject]);
-  } else selectProduct(state.product);
+  } else {
+    selectProduct(state.product);
+    try {
+      if (!localStorage.getItem('proofroom-hello')) {
+        const touchy = matchMedia('(pointer: coarse)').matches;
+        toast(touchy ? '單指拖曳旋轉、兩指縮放。從下方的步驟開始設定' : '拖曳旋轉、滾輪縮放。把圖稿檔案拖進畫面就能套用', null, 9000);
+        localStorage.setItem('proofroom-hello', '1');
+      }
+    } catch { /* 無法存取時不提示 */ }
+  }
   updateRail();
   // 第一個畫面出來之後才開始記錄復原與自動保存
   requestAnimationFrame(() => setTimeout(() => { history.cur = savedDoc = snapshot(); syncHistory(); try { localStorage.removeItem(BOOT_KEY); } catch { /* 無法存取 */ } }, 300));

@@ -128,5 +128,10 @@ export function checkArt(a, w, h, b = 0) {
     if (b && ratioOff(a, w, h) < 0.003) add('note', '比例像是不含出血的檔案；確定沒有出血時，請取消下方的「含 3 mm 出血」');
     else add(fit === 'stretch' ? 'warn' : 'note', `比例和版面差 ${Math.max(1, Math.round(off * 100))}%，${{ stretch: '已拉伸，圖會變形', cover: '左右或上下會裁掉一些', contain: '兩側會留白' }[fit]}`);
   }
+  // 有實際尺寸的檔案（PDF／AI）和版面大小不同：比例剛好對得上也要講，才不會以為尺寸是對的
+  if (fit !== 'actual' && a.phys && off <= 0.02) {
+    const k = (w + 2 * b) / a.phys.w;
+    if (Math.abs(k - 1) > 0.02) add('note', `檔案比版面${k > 1 ? '小' : '大'}，已${k > 1 ? '放大' : '縮小'}到 ${Math.round(k * 100)}%`);
+  }
   return { dpi, fit, level, msgs, mismatch: off > 0.02 };
 }

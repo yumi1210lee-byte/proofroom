@@ -13,7 +13,7 @@
 // 刻意用一般 script（不是 module），主程式整個載不進來時也能執行
 window.proofroomBoot = (() => {
   let done = false, box = null;
-  const PREFS = ['proofroom-scene-v3', 'proofroom-ui-v2'];
+  const PREFS = ['proofroom-scene-v3', 'proofroom-ui-v2', 'proofroom-last', 'proofroom-restore'];
   const TEXT = {
     file: ['請用網址開啟', '直接雙擊開啟這個檔案時，瀏覽器不允許載入主程式。請改用網站的網址開啟。'],
     webgl: ['瀏覽器無法開啟 3D 畫面', '瀏覽器目前沒有提供 3D 繪圖（WebGL）。請先把瀏覽器完全關閉再重新開啟；還是不行的話，到瀏覽器設定搜尋「圖形加速」並打開，或換一個瀏覽器。'],
@@ -178,7 +178,10 @@ window.proofroomBoot = (() => {
         <select id="ph-format"><option value="jpg">JPG</option><option value="png">PNG</option></select>
       </div>
       <label class="check"><input type="checkbox" id="ph-batch"> 同時輸出 IG 1:1、4:5、限動 9:16、橫幅 16:9</label>
-      <button class="btn" id="ph-dl" data-download>下載圖片</button>
+      <div class="ph-bar">
+        <button class="btn" id="ph-dl" data-download>下載圖片</button>
+        <button class="btn ghost" id="ph-copy">複製圖片</button>
+      </div>
       <div class="grp-label vd-head">影片</div>
       <div class="row">
         <label for="vd-anim">動畫</label>
