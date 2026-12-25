@@ -16,6 +16,8 @@ import { PAPERS, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVE
 import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
+import { ART_ACCEPT, FITS, loadArt, loadPdfPage, reviveArt, drawArt, checkArt } from './artwork.js';
+import { FILE_EXT, saveLocal, loadLocal, packProject, unpackProject, safeDoc } from './project.js';
 import { CATEGORIES, getCategory, pageCategory, pageHref, HUB_HREF } from './catalog.js';
 
 // 這一頁的類別（專輯包裝／一般印刷／刀模包裝）：只列出該類別的品項。null = 三個類別同頁（以類別膠囊切換）
@@ -23,6 +25,7 @@ const PAGE_CAT = pageCategory();
 
 const $ = (s, el = document) => el.querySelector(s);
 const DEG = Math.PI / 180;
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 if (window.__PROOFROOM_ARTIFACT__) document.documentElement.setAttribute('data-artifact', '');
 
@@ -92,6 +95,7 @@ const state = {
     newLayer('emboss', { params: { depth: 0.35, soft: 0.6 } }),
   ],
   light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, backWall: false, wallGap: 0.6, wallColor: null, mount: 'clips', hangGap: 0.18, frameTone: 'black',
+  spreadSaved: null, // 「歌本攤開」構圖暫時改掉的設定，換回其他構圖時還原
   view: '3d', dieSide: 'out', dieArt: true, dieFinish: true,
   bkOpen: 1, // 可翻開的歌本翻開多少（0 = 闔上，1 = 攤平在「攤開頁面」）
   bkFan: 0.6, // 翻開途中其他頁面跟著散開的程度
@@ -591,7 +595,8 @@ function composeDisc() {
   const { S } = discTex;
   const art = mkCanvas(S);
   const a = state.art.disc;
-  art.getContext('2d').drawImage(a ? a.img : discCanvas('cd'), 0, 0, S, S);
+  if (a) drawArt(art.getContext('2d'), a, 120, 120, 0, 0, 0, S, S);
+  else art.getContext('2d').drawImage(discCanvas('cd'), 0, 0, S, S);
   const silver = state.discBase === 'silver';
   const cm = mkCanvas(S), cx = cm.getContext('2d');
   cx.fillStyle = silver ? '#d4d6db' : '#f3f2ee';
@@ -686,7 +691,7 @@ function pageArt(page, hi) {
   const id = `${i}${hi ? 'h' : 'l'}`;
   spreadUsed.add(id);
   const d = dims(), pap = paper(), a = state.art.spreads[i];
-  const key = `${a ? (a.img._pid ||= ++imgSeq) : 's'}|${d.pages}|${d.bkBind}|${d.bw}x${d.bh}|${state.paper}|${state.paperColor}|${state.bleed}`;
+  const key = `${a ? artId(a) : 's'}|${d.pages}|${d.bkBind}|${d.bw}x${d.bh}|${state.paper}|${state.paperColor}|${state.bleed}`;
   const hit = spreadMats.get(id);
   if (hit && hit.key === key) return hit.mat;
   if (hit) { hit.mat.map.dispose(); hit.mat.dispose(); }
@@ -696,11 +701,7 @@ function pageArt(page, hi) {
   const ctx = c.getContext('2d');
   ctx.fillStyle = coreColor(); ctx.fillRect(0, 0, W, H);
   if (a) {
-    // 上傳的跨頁含出血時裁掉四邊 3 mm
-    const iw = a.img.naturalWidth, ih = a.img.naturalHeight;
-    const bx = state.bleed ? (iw * BLEED) / (2 * d.bw + 2 * BLEED) : 0, by = state.bleed ? (ih * BLEED) / (d.bh + 2 * BLEED) : 0;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(a.img, bx, by, iw - 2 * bx, ih - 2 * by, 0, 0, W, H);
+    drawArt(ctx, a, 2 * d.bw, d.bh, state.bleed ? BLEED : 0, 0, 0, W, H, true); // 含出血時裁掉四邊 3 mm
   } else ctx.drawImage(spreadCanvas(i, d.pages, W, H, d.bkBind === 'right'), 0, 0);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
@@ -1971,12 +1972,17 @@ const artKey = (side, gid) => (gid === 'main' ? side : `${side}:${gid}`);
 const sideRect = (g, side) => (side === 'out' ? g.rect : { ...g.rect, x: layout.W - g.rect.x - g.rect.w });
 
 // 把部件的圖稿（含出血時連同出血）貼到整張展開圖上
-function placeOnSheet(ctx, img, g, side, w, h) {
+function placeOnSheet(ctx, a, g, side, w, h) {
   const r = sideRect(g, side), b = state.bleed ? BLEED : 0;
   const sx = w / layout.W, sy = h / layout.H;
   ctx.clearRect((r.x - b) * sx, (r.y - b) * sy, (r.w + 2 * b) * sx, (r.h + 2 * b) * sy);
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, (r.x - b) * sx, (r.y - b) * sy, (r.w + 2 * b) * sx, (r.h + 2 * b) * sy);
+  drawArt(ctx, a, r.w, r.h, b, (r.x - b) * sx, (r.y - b) * sy, (r.w + 2 * b) * sx, (r.h + 2 * b) * sy);
+}
+// 只有一個部件時：整張展開圖就是這份圖稿（裁掉出血）
+function artOnSheet(a, w, h) {
+  const c = blankCanvas(w, h);
+  drawArt(c.getContext('2d'), a, layout.W, layout.H, state.bleed ? BLEED : 0, 0, 0, w, h, true);
+  return c;
 }
 
 function blankCanvas(w, h) {
@@ -2030,6 +2036,7 @@ function exportTextureQuality(outH) {
 
 const rasterCache = { key: '', map: new Map() };
 let imgSeq = 0;
+const artId = (a) => `${(a.img._pid ||= ++imgSeq)}${a.fit || ''}`; // 快取用：同一份圖稿、同樣的置入方式
 
 // 材質合成：主執行緒準備圖稿與遮罩（有快取），最重的起伏與貼圖合成交給背景執行緒，
 // 計算期間畫面仍可操作。連續變更時只套用最後一次的結果
@@ -2112,7 +2119,6 @@ function prepareTextures() {
   const pap = paper(), lam = lamination();
   const ppm = ppmFor();
   const w = Math.max(2, Math.round(layout.W * ppm)), h = Math.max(2, Math.round(layout.H * ppm));
-  const bleed = state.bleed ? { x: BLEED / (layout.W + 2 * BLEED), y: BLEED / (layout.H + 2 * BLEED) } : null;
 
   // 點陣化結果依「版面 + 解析度 + 出血 + 檔案」快取，只改紙材或加工參數時不必重算
   const ckey = `${JSON.stringify(layout.pieces, (key, v) => (key === 'holes' || key === 'corners' ? undefined : v))}|${w}x${h}|${state.bleed}|${product().group}`;
@@ -2121,7 +2127,6 @@ function prepareTextures() {
     if (!rasterCache.map.has(k)) rasterCache.map.set(k, fn());
     return rasterCache.map.get(k);
   };
-  const imgId = (img) => (img._pid ||= ++imgSeq);
 
   const artData = {}, bare = pap.red ? 'red' : !!pap.white;
   const groups = artGroups();
@@ -2129,16 +2134,16 @@ function prepareTextures() {
     if (groups.length === 1) {
       const a = state.art[side];
       artData[side] = a
-        ? cached(`art${imgId(a.img)}`, () => readPixels(rasterize(a.img, w, h, bleed)))
+        ? cached(`art${artId(a)}`, () => readPixels(artOnSheet(a, w, h)))
         : cached(`sample-art-${side}-${bare}`, () => readPixels(sampleCanvas(layout, side, 'art', ppm, product().group, bare)));
       continue;
     }
     // 多個部件：沒上傳的部件沿用範例圖稿，上傳的部件貼在各自的位置
     const parts = groups.map((g) => state.art[artKey(side, g.id)]);
-    artData[side] = cached(`artg-${side}-${bare}-${parts.map((a) => (a ? imgId(a.img) : 's')).join('-')}`, () => {
+    artData[side] = cached(`artg-${side}-${bare}-${parts.map((a) => (a ? artId(a) : 's')).join('-')}`, () => {
       const c = parts.every(Boolean) ? blankCanvas(w, h) : sampleCanvas(layout, side, 'art', ppm, product().group, bare);
       const ctx = c.getContext('2d');
-      groups.forEach((g, i) => { if (parts[i]) placeOnSheet(ctx, parts[i].img, g, side, w, h); });
+      groups.forEach((g, i) => { if (parts[i]) placeOnSheet(ctx, parts[i], g, side, w, h); });
       return readPixels(c);
     });
   }
@@ -2156,8 +2161,8 @@ function prepareTextures() {
       if (L.invert) m = m.map((v) => 1 - v);
     } else if (L.src === 'upload') {
       const g = groups.length > 1 ? groups.find((x) => x.id === L.group) || groups[0] : null;
-      if (L.img && !g) m = cached(`mask${imgId(L.img)}-${L.invert}`, () => coverage(readPixels(rasterize(L.img, w, h, bleed)), L.invert));
-      else if (L.img) m = cached(`mask${imgId(L.img)}-${L.invert}-${g.id}-${L.side}`, () => {
+      if (L.img && !g) m = cached(`mask${artId(L.img)}-${L.invert}`, () => coverage(readPixels(artOnSheet(L.img, w, h)), L.invert));
+      else if (L.img) m = cached(`mask${artId(L.img)}-${L.invert}-${g.id}-${L.side}`, () => {
         const c = blankCanvas(w, h);
         placeOnSheet(c.getContext('2d'), L.img, g, L.side, w, h);
         return coverage(readPixels(c), L.invert);
@@ -2185,9 +2190,9 @@ function prepareTextures() {
       for (const g of groups) {
         const a = state.whiteArt[artKey(k, g.id)];
         if (!a || (k === 'in' && g.outOnly)) continue;
-        const one = cached(`white${imgId(a.img)}-${g.id}-${k}`, () => {
-          const c = groups.length > 1 ? blankCanvas(w, h) : rasterize(a.img, w, h, bleed);
-          if (groups.length > 1) placeOnSheet(c.getContext('2d'), a.img, g, k, w, h);
+        const one = cached(`white${artId(a)}-${g.id}-${k}`, () => {
+          const c = groups.length > 1 ? blankCanvas(w, h) : artOnSheet(a, w, h);
+          if (groups.length > 1) placeOnSheet(c.getContext('2d'), a, g, k, w, h);
           const px = readPixels(c);
           // 去背的檔案以有內容的地方為白墨（不管什麼顏色）；不透明的檔案以黑色為白墨
           return hasAlpha(a.img) ? Float32Array.from({ length: w * h }, (_, i) => px.data[i * 4 + 3] / 255) : coverage(px, false);
@@ -2359,16 +2364,6 @@ function el(tag, attrs = {}, html = '') {
 function hasAlpha(img) {
   if (img._alpha === undefined) { const d = readPixels(rasterize(img, 96, 96)).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] < 128) n++; img._alpha = n > 20; }
   return img._alpha;
-}
-
-function loadImage(file) {
-  return new Promise((res, rej) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => res(img);
-    img.onerror = () => rej(new Error('無法讀取這個檔案，請使用 PNG 或 JPG。'));
-    img.src = url;
-  });
 }
 
 /* ---------- 1 品項 ---------- */
@@ -2658,16 +2653,16 @@ function renderWhite() {
   if (mode === 'upload') {
     for (const g of artGroups()) for (const side of g.outOnly || single ? ['out'] : ['out', 'in']) {
       const slot = artKey(side, g.id), a = state.whiteArt[slot], title = `${g.name}${g.outOnly ? '' : names[side === 'out' ? 0 : 1]}白墨`;
-      const set = async (f) => { try { state.whiteArt[slot] = { img: await loadImage(f), name: f.name }; renderWhite(); scheduleTextures(); } catch (e) { alertInline(e.message); } };
-      const r = el('div', { class: 'up mini' }), thumb = el('div', { class: 'thumb' }), warn = a && aspectWarning(a.img, false, g);
+      const set = async (f) => { try { state.whiteArt[slot] = await loadArt(f); touch(); renderWhite(); scheduleTextures(); } catch (e) { alertInline(e.message); } };
+      const r = el('div', { class: 'up mini' }), thumb = el('div', { class: 'thumb' }), warn = a && artWarn(a, g);
       if (a) thumb.style.backgroundImage = `url(${a.img.src})`;
-      const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': `上傳${title}圖層` });
+      const input = el('input', { type: 'file', accept: ART_ACCEPT, 'aria-label': `上傳${title}圖層` });
       input.addEventListener('change', () => input.files[0] && set(input.files[0]));
       const up = el('span', { class: 'btn ghost sm filebtn' }, '上傳'), btns = el('div', { class: 'b' });
       up.append(input); btns.append(up);
       if (a) btns.append(el('button', { class: 'btn ghost sm', onclick: () => { state.whiteArt[slot] = null; renderWhite(); scheduleTextures(); } }, '清除'));
       const info = el('div', { class: 't' });
-      info.append(el('b', {}, title), el('small', warn ? { class: 'warn' } : {}, a ? warn || a.name : '尚未上傳'));
+      info.append(el('b', {}, title), el('small', warn ? { class: 'warn' } : {}, a ? warn || esc(a.name) : '尚未上傳'));
       r.append(thumb, info, btns);
       r.addEventListener('dragover', (e) => { e.preventDefault(); r.classList.add('drag'); });
       r.addEventListener('dragleave', () => r.classList.remove('drag'));
@@ -2698,13 +2693,36 @@ function bindPaper() {
 
 /* ---------- 3 圖稿 ---------- */
 
-function aspectWarning(img, forDisc, g = artGroups()[0]) {
-  if (!img) return '';
-  const r = img.naturalWidth / img.naturalHeight;
-  const { w: gw, h: gh } = g.rect;
-  const target = forDisc ? 1 : state.bleed ? (gw + 2 * BLEED) / (gh + 2 * BLEED) : gw / gh;
-  const diff = Math.abs(r / target - 1);
-  return diff > 0.02 ? `比例與展開圖相差 ${Math.round(diff * 100)}%，已拉伸對齊` : '';
+// 圖稿要對到的版面：部件的展開尺寸，或唱片圓標（圓標沒有出血）
+const discSize = () => product().discMM || 120;
+const checkSlot = (a, g) => (g ? checkArt(a, g.rect.w, g.rect.h, state.bleed ? BLEED : 0) : checkArt(a, discSize(), discSize(), 0));
+const artWarn = (a, g) => { const c = checkSlot(a, g); return c.level === 'warn' || c.mismatch ? c.msgs[0] || '' : ''; };
+// 圖稿檔案的規格摘要
+const artSpec = (a, c) => [
+  a.phys ? `${fmt(a.phys.w)} × ${fmt(a.phys.h)} mm` : a.vector ? 'SVG' : `${a.img.naturalWidth} × ${a.img.naturalHeight} px`,
+  c.dpi === null ? '向量' : `${c.dpi} dpi`,
+].join('・');
+
+// 圖稿的檢查結果與置入方式：上傳後顯示在該欄位下方
+function artDetail(a, g, changed) {
+  const c = checkSlot(a, g), box = el('div', { class: 'art-info' });
+  box.append(el('p', { class: `chk ${c.level}` }, `<i aria-hidden="true"></i><span>${artSpec(a, c)}${c.msgs.length ? `<br>${c.msgs.join('<br>')}` : '・符合版面'}</span>`));
+  const ctl = el('div', { class: 'art-ctl' });
+  if (a.pdf?.pages > 1) {
+    const s = el('select', { 'aria-label': 'PDF 頁碼' });
+    s.innerHTML = Array.from({ length: a.pdf.pages }, (_, i) => `<option value="${i + 1}" ${i + 1 === a.pdf.page ? 'selected' : ''}>第 ${i + 1} 頁／共 ${a.pdf.pages} 頁</option>`).join('');
+    s.addEventListener('change', async () => {
+      try { changed({ ...(await loadPdfPage(a.pdf.file, +s.value)), name: a.name, fit: a.fit }); } catch (e) { alertInline(e.message); }
+    });
+    ctl.append(s);
+  }
+  if (c.mismatch || a.fit || a.phys) {
+    const s = el('select', { 'aria-label': '置入方式', onchange: () => changed({ ...a, fit: s.value }) });
+    s.innerHTML = Object.entries(FITS).filter(([k]) => k !== 'actual' || a.phys).map(([k, n]) => `<option value="${k}" ${k === c.fit ? 'selected' : ''}>${n}</option>`).join('');
+    ctl.append(s);
+  }
+  if (ctl.children.length) box.append(ctl);
+  return box;
 }
 
 function renderUploads() {
@@ -2722,19 +2740,20 @@ function renderUploads() {
   if (product().discLabel) slots.push(['disc', product().discLabel, null, 'disc']);
   for (const [slot, title, g, side] of slots) {
     const a = state.art[slot];
-    const warn = a ? aspectWarning(a.img, slot === 'disc', g || undefined) : '';
     const row = el('div', { class: 'up' });
     const thumb = el('div', { class: 'thumb' });
     if (a) thumb.style.backgroundImage = `url(${a.img.src})`;
-    const info = el('div', { class: 't' }, `<b>${title}</b><small class="${warn ? 'warn' : ''}">${a ? warn || a.name : '使用範例圖稿'}</small>`);
-    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': `上傳${title}` });
+    const info = el('div', { class: 't' }, `<b>${title}</b><small${a ? ` title="${esc(a.name)}"` : ''}>${a ? esc(a.name) : '使用範例圖稿'}</small>`);
+    const input = el('input', { type: 'file', accept: ART_ACCEPT, 'aria-label': `上傳${title}` });
     input.addEventListener('change', () => input.files[0] && setArt(slot, input.files[0]));
     const btns = el('div', { class: 'b' });
-    const up = el('span', { class: 'btn ghost sm filebtn' }, '上傳');
+    const up = el('span', { class: 'btn ghost sm filebtn' }, a ? '更換' : '上傳');
     up.append(input);
     btns.append(up);
     if (a) btns.append(el('button', { class: 'btn ghost sm', onclick: () => { state.art[slot] = null; afterArt(slot); } }, '清除'));
-    row.append(thumb, info, btns, el('div', { class: 'spec' }, uploadSpec(g, side)));
+    row.append(thumb, info, btns);
+    if (a) row.append(artDetail(a, g, (b) => { state.art[slot] = b; afterArt(slot); }));
+    row.append(el('div', { class: 'spec' }, uploadSpec(g, side)));
     row.addEventListener('dragover', (e) => { e.preventDefault(); row.classList.add('drag'); });
     row.addEventListener('dragleave', () => row.classList.remove('drag'));
     row.addEventListener('drop', (e) => {
@@ -2761,12 +2780,19 @@ function spreadUploads() {
   const d = dims(), L = bookletLeaves(d.pages), n = L - 1;
   const wrap = el('div', { class: 'spreads' });
   const head = el('div', { class: 'spreads-head' }, `<b>歌本內頁（${n} 個跨頁）</b>`);
-  const multi = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, 'aria-label': '一次上傳多個跨頁' });
+  const multi = el('input', { type: 'file', accept: ART_ACCEPT, multiple: true, 'aria-label': '一次上傳多個跨頁' });
   multi.addEventListener('change', async () => { // 依檔名順序放進第 1、2、3… 個跨頁
     const files = [...multi.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    for (let k = 0; k < files.length && k < n; k++) {
-      try { state.art.spreads[k + 1] = { img: await loadImage(files[k]), name: files[k].name }; } catch (e) { alertInline(e.message); }
-    }
+    let k = 1;
+    try {
+      for (const f of files) {
+        const first = await loadArt(f); // 多頁 PDF：一頁一個跨頁
+        state.art.spreads[k++] = first;
+        for (let q = 2; q <= (first.pdf?.pages || 1) && k <= n; q++) state.art.spreads[k++] = await loadPdfPage(f, q);
+        if (k > n) break;
+      }
+    } catch (e) { alertInline(e.message); }
+    touch();
     renderUploads(); rebuildGeometry(false);
   });
   const mb = el('span', { class: 'btn ghost sm filebtn' }, '一次上傳多張');
@@ -2775,7 +2801,7 @@ function spreadUploads() {
   const b = state.bleed ? BLEED : 0;
   wrap.append(head, el('div', { class: 'spec' }, `每張 ${fmt(2 * d.bw + 2 * b)} × ${fmt(d.bh + 2 * b)} mm${b ? '（含出血）' : ''} · ${px300(2 * d.bw + 2 * b)} × ${px300(d.bh + 2 * b)} px<br>多張時依檔名順序對應第 1、2、3… 個跨頁；第 1 個的${d.bkBind === 'right' ? '右' : '左'}頁是封面內頁`));
   const setSpread = async (i, file) => {
-    try { state.art.spreads[i] = { img: await loadImage(file), name: file.name }; } catch (e) { alertInline(e.message); return; }
+    try { state.art.spreads[i] = await loadArt(file); touch(); } catch (e) { alertInline(e.message); return; }
     dims().bkAt = i; renderOptions(); // 攤開時改為顯示剛上傳的那一頁
     renderUploads(); rebuildGeometry(false);
   };
@@ -2785,8 +2811,8 @@ function spreadUploads() {
     const thumb = el('div', { class: 'thumb' });
     if (a) thumb.style.backgroundImage = `url(${a.img.src})`;
     const tag = i === 1 ? '・含封面內頁' : i === n ? '・含封底內頁' : '';
-    row.append(thumb, el('div', { class: 't' }, `<b>跨頁 ${i}</b><small>第 ${2 * i}–${2 * i + 1} 頁${tag}・${a ? a.name : '範例'}</small>`));
-    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': `上傳跨頁 ${i}` });
+    row.append(thumb, el('div', { class: 't' }, `<b>跨頁 ${i}</b><small>第 ${2 * i}–${2 * i + 1} 頁${tag}・${a ? esc(a.name) : '範例'}</small>`));
+    const input = el('input', { type: 'file', accept: ART_ACCEPT, 'aria-label': `上傳跨頁 ${i}` });
     input.addEventListener('change', () => input.files[0] && setSpread(i, input.files[0]));
     const btns = el('div', { class: 'b' });
     const up = el('span', { class: 'btn ghost sm filebtn' }, '上傳');
@@ -2831,14 +2857,32 @@ function uploadSpec(g, side) {
 }
 
 async function setArt(slot, file) {
+  busy('讀取圖稿中');
   try {
-    const img = await loadImage(file);
-    state.art[slot] = { img, name: file.name };
+    const a = await loadArt(file), first = !state.art[slot];
+    state.art[slot] = a;
+    // 兩頁以上的 PDF 放在正面（外側）時，第 2 頁順便放到還沒有圖稿的背面
+    const back = slot.replace(/^out/, 'in');
+    if (a.pdf?.pages > 1 && back !== slot && !state.art[back] && !artGroups().find((g) => artKey('out', g.id) === slot)?.outOnly) {
+      state.art[back] = await loadPdfPage(file, 2);
+      toast(`這份 PDF 有 ${a.pdf.pages} 頁：第 1 頁放${sideNames()[0]}、第 2 頁放${sideNames()[1]}`);
+    }
+    busy();
+    // 第一次放自己的圖稿：範例的燙金、壓凸位置是配合範例圖稿的，先隱藏才不會疊在上面
+    const demo = first && slot !== 'disc' ? state.layers.filter((L) => L.visible && L.src === 'sample' && !TRIMS.includes(L.type) && (L.side === slot.split(':')[0])) : [];
+    if (demo.length) {
+      for (const L of demo) L.visible = false;
+      renderLayers();
+      toast(`範例的${demo.map(finishShort).join('、')}已先隱藏，到「後加工」可以換成自己的遮罩檔`, ['顯示範例加工', () => { for (const L of demo) L.visible = true; renderLayers(); scheduleTextures(); touch(); }]);
+    }
     afterArt(slot);
+    touch();
   } catch (e) {
+    busy();
     alertInline(e.message);
   }
 }
+const busy = (text) => { const b = $('#busy'); b.hidden = !text; b.lastChild.textContent = text || '產生材質中'; };
 
 function afterArt(slot) {
   renderUploads();
@@ -2846,8 +2890,7 @@ function afterArt(slot) {
     const a = state.art.disc;
     if (a) {
       const c = mkCanvas(LABEL_PX), ctx = c.getContext('2d');
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(a.img, 0, 0, LABEL_PX, LABEL_PX);
+      drawArt(ctx, a, product().discMM || 100, product().discMM || 100, 0, 0, 0, LABEL_PX, LABEL_PX);
       setLabelImage(c);
     } else setLabelImage(discCanvas('vinyl'));
     composeDisc();
@@ -2884,7 +2927,7 @@ function layerTitle(L) {
 function layerSub(L) {
   if (TRIMS.includes(L.type)) return trimOff(L) || (L.type === 'punch' ? PUNCH_POS[L.params.pos] : product().id === 'fold' ? '折線以外的四個角' : '四個角');
   const side = sideNames()[L.side === 'out' ? 0 : 1];
-  const src = L.src === 'upload' ? (L.imgName || '尚未選擇檔案') : SRC_LABEL[L.src];
+  const src = L.src === 'upload' ? (esc(L.imgName) || '尚未選擇檔案') : SRC_LABEL[L.src];
   return `${side}・${src}${L.invert ? '・反轉' : ''}`;
 }
 
@@ -2987,19 +3030,19 @@ function layerCard(L) {
     }
     const wrap = el('div', { class: 'inline' });
     const th = el('span', { class: 'mask-thumb' });
-    if (L.img) th.style.backgroundImage = `url(${L.img.src})`;
+    if (L.img) th.style.backgroundImage = `url(${L.img.img.src})`;
     const fb = el('span', { class: 'btn ghost sm filebtn' }, L.img ? '更換檔案' : '選擇檔案');
-    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': '上傳遮罩' });
+    const input = el('input', { type: 'file', accept: ART_ACCEPT, 'aria-label': '上傳遮罩' });
     input.addEventListener('change', async () => {
       const f = input.files[0];
       if (!f) return;
-      try { L.img = await loadImage(f); L.imgName = f.name; refresh(); } catch (e) { alertInline(e.message); }
+      try { L.img = await loadArt(f); L.imgName = f.name; refresh(); touch(); } catch (e) { alertInline(e.message); }
     });
     fb.append(input);
     wrap.append(th, fb);
     if (L.img) {
       const gg = artGroups();
-      const warn = aspectWarning(L.img, false, gg.find((g) => g.id === L.group) || gg[0]);
+      const warn = artWarn(L.img, gg.find((g) => g.id === L.group) || gg[0]);
       if (warn) wrap.append(el('small', { class: 'hint', style: 'color:var(--danger)' }, warn));
     }
     body.append(row('遮罩檔', wrap));
@@ -3465,25 +3508,25 @@ function bindPhoto() {
     reframe();
   });
   // 「歌本攤開」構圖會暫時改掉托盤、歌本與開合設定；換回其他構圖時還原，不影響使用者原本的設定
-  let spreadSaved = null;
   changeComp = (comp) => {
     stopAnim(); // 動畫的擺放是依構圖固定的，換構圖時先結束
     state.photo.comp = comp;
     if (state.photo.comp === 'spread') {
       // 參考圖的擺法：不附托盤的書型 Digipak，歌本黏在右側內頁、隨外盒攤平
       const d = dims();
-      spreadSaved ||= { product: state.product, d: { tray: d.tray, booklet: d.booklet, bkView: d.bkView, bkAlign: d.bkAlign }, open: state.open, bkOpen: state.bkOpen };
+      state.spreadSaved ||= { product: state.product, d: { tray: d.tray, booklet: d.booklet, bkView: d.bkView, bkAlign: d.bkAlign }, open: state.open, bkOpen: state.bkOpen };
       Object.assign(d, { tray: 'none', booklet: 'glued', bkView: 'open', bkAlign: 'spine' });
       state.open = state.bkOpen = 1; $('#open').value = $('#bkopen').value = 1;
       renderOptions();
       rebuildLayout(false);
-    } else if (spreadSaved) {
+    } else if (state.spreadSaved) {
+      const spreadSaved = state.spreadSaved;
       if (spreadSaved.product === state.product) {
         Object.assign(dims(), spreadSaved.d);
         state.open = spreadSaved.open; state.bkOpen = spreadSaved.bkOpen;
         $('#open').value = state.open; $('#bkopen').value = state.bkOpen;
       }
-      spreadSaved = null;
+      state.spreadSaved = null;
       renderOptions();
       rebuildLayout(false);
     } else rebuildGeometry(false, true);
@@ -3585,6 +3628,314 @@ function bindTop() {
   });
   $('#die-art').addEventListener('change', (e) => { state.dieArt = e.target.checked; drawDie(); });
   $('#die-finish').addEventListener('change', (e) => { state.dieFinish = e.target.checked; drawDie(); });
+}
+
+/* ---------- 專案：自動保存、復原／重做、專案檔 ---------- */
+
+// 短訊息；action 為 [按鈕文字, 動作]
+let toastTimer = 0;
+function toast(msg, action, ms = action ? 8000 : 3600) {
+  const t = $('#toast');
+  t.replaceChildren(el('span', {}, esc(msg)));
+  if (action) t.append(el('button', { class: 'link', type: 'button', onclick: () => { t.hidden = true; action[1](); } }, action[0]));
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+// 會記錄的設定。場景偏好（SCENE_KEYS）三個類別共用、另外保存在 localStorage，自動保存時不重複還原
+const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep'];
+const assets = new Map(); // 圖稿代號 → 圖稿；復原時不必重新讀檔
+const assetId = (a) => {
+  a._id ||= `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  assets.set(a._id, a);
+  return a._id;
+};
+function snapshot() {
+  const ref = (a) => (a ? { id: assetId(a), ...(a.fit ? { fit: a.fit } : {}) } : null);
+  const refs = (o) => Object.fromEntries(Object.entries(o).filter(([k, a]) => a && k !== 'spreads').map(([k, a]) => [k, ref(a)]));
+  const doc = { ...Object.fromEntries([...DOC_KEYS, ...SCENE_KEYS].map((k) => [k, state[k] ?? null])), memo: paperMemo };
+  // 構圖參數只記和預設不同的，換構圖時自動補上的預設值不算一次修改
+  doc.photo = { ...state.photo, cp: Object.fromEntries(Object.entries(state.photo.cp).map(([k, c]) => [k, Object.fromEntries(Object.entries(c).filter(([q, v]) => COMP_PARAMS[k]?.find((x) => x.k === q)?.def !== v))]).filter(([, c]) => Object.keys(c).length)) };
+  doc.art = refs(state.art);
+  doc.spreads = state.art.spreads.length ? Array.from(state.art.spreads, (a) => ref(a)) : [];
+  doc.whiteArt = refs(state.whiteArt);
+  doc.layers = state.layers.map(({ open: _o, imgName: _n, ...L }) => ({ ...L, img: ref(L.img) }));
+  return JSON.stringify(doc);
+}
+const docAssets = (doc) => [...Object.values(doc.art), ...doc.spreads, ...Object.values(doc.whiteArt), ...doc.layers.map((L) => L.img)].filter(Boolean);
+
+// 把記錄放回 state（不更新畫面）。資料可能來自舊版或別人的專案檔，不認得的值一律用預設
+function adopt(doc, { scene = true } = {}) {
+  const P = PRODUCTS.find((p) => p.id === doc.product);
+  if (!P || (PAGE_CAT && P.group !== PAGE_CAT.id)) return false;
+  const get = (r) => {
+    const a = r && assets.get(r.id);
+    if (!a) return null;
+    return (r.fit || '') === (a.fit || '') ? a : { ...a, fit: r.fit, _id: undefined };
+  };
+  const same = (a, b) => typeof a === typeof b && Array.isArray(a) === Array.isArray(b);
+  const merge = (def, v) => (v && typeof v === 'object' ? { ...def, ...Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k in def) || def[k] === null || x === null || same(def[k], x))) } : def);
+  for (const k of [...DOC_KEYS, ...(scene ? SCENE_KEYS : [])]) {
+    const v = doc[k];
+    if (v === undefined || ['product', 'dimsBy', 'photo', 'video'].includes(k)) continue;
+    if (state[k] == null || v === null || same(state[k], v)) state[k] = v;
+  }
+  state.product = P.id;
+  state.dimsBy = {};
+  for (const [id, d] of Object.entries(doc.dimsBy || {})) { const q = PRODUCTS.find((x) => x.id === id); if (q) state.dimsBy[id] = merge(q.dims, d); }
+  state.photo = merge(state.photo, doc.photo);
+  state.photo.cp = merge({}, doc.photo?.cp);
+  state.video = merge(state.video, doc.video);
+  if (!PHOTO_SIZES[state.photo.size]) state.photo.size = 'ig45';
+  if (!papersFor(P).some((p) => p.id === state.paper)) { state.paper = papersFor(P)[0].id; state.paperColor = null; }
+  if (!LAMINATIONS.some((l) => l.id === state.lam)) state.lam = 'none';
+  for (const k of Object.keys(paperMemo)) delete paperMemo[k];
+  Object.assign(paperMemo, merge({}, doc.memo));
+  const refs = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, r]) => [k, get(r)]).filter(([, a]) => a));
+  state.art = { out: null, in: null, disc: null, ...refs(doc.art), spreads: (doc.spreads || []).map(get) };
+  state.whiteArt = refs(doc.whiteArt);
+  const opened = new Set(state.layers.filter((L) => L.open).map((L) => L.id));
+  state.layers = (doc.layers || []).filter((L) => FINISHES[L?.type]).map((L) => {
+    const base = newLayer(L.type), img = get(L.img);
+    const params = merge(base.params, L.params);
+    if ('foil' in params && !FOILS[params.foil]) params.foil = base.params.foil;
+    return { ...base, ...L, params, src: SRC_LABEL[L.src] ? L.src : 'sample', side: L.side === 'in' ? 'in' : 'out', img, imgName: img?.name || '', open: opened.has(L.id) };
+  });
+  uid = Math.max(uid, ...state.layers.map((L) => +L.id || 0)) + 1;
+  return true;
+}
+
+// 所有控制項的值跟著 state 更新
+function syncControls() {
+  const v = state.video, f = state.photo;
+  const val = { light: state.light, az: state.az, soft: state.soft, fill: state.fill, rim: state.rim, gobo: state.gobo, 'gobo-size': state.goboSize, 'gobo-soft': state.goboSoft, 'gobo-strength': state.goboStrength, 'gobo-rot': state.goboRot, tint: state.tint, bg: state.bg, 'table-tex': state.tableTex, env: state.env, focal: state.focal, ao: state.ao, quality: state.quality,
+    wall: onWall() ? 'wall' : 'table', backwall: state.backWall ? 'on' : 'off', 'wall-gap': state.wallGap, 'wall-color': state.wallColor || state.bg, mount: state.mount, 'frame-tone': state.frameTone, 'hang-gap': state.hangGap,
+    'paper-color': state.paperColor || paper().color, lam: state.lam, 'edge-color': state.edgeColor, open: state.open, disc: state.disc, bkopen: state.bkOpen, bkfan: state.bkFan,
+    'ph-size': f.size, 'ph-w': f.w, 'ph-h': f.h, 'ph-bg': f.bg, 'ph-format': f.format, 'vd-cam': v.cam, 'vd-speed': v.speed, 'vd-fps': v.fps };
+  for (const [id, x] of Object.entries(val)) $(`#${id}`).value = String(x);
+  const on = { 'edge-on': state.edgeOn, bleed: state.bleed, sweep: state.sweep, 'ph-batch': f.batch, 'vd-loop': v.loop, 'vd-fit': v.fit };
+  for (const [id, x] of Object.entries(on)) $(`#${id}`).checked = !!x;
+  $('#gobo-opts').hidden = state.gobo === 'none';
+  $('#ph-custom').hidden = f.size !== 'custom';
+  $('#flip').setAttribute('aria-pressed', String(state.flip));
+}
+// 場景（光線、桌面、反射環境、焦距）依 state 重新套用
+function applyScene() {
+  setTableTexture(); setBackground(); applyTint(); applyEnv();
+  if (camera.fov !== fovFor(state.focal)) { camera.fov = fovFor(state.focal); camera.updateProjectionMatrix(); fitKeep(); }
+  updateBackWall(); updateLight(); updateContactShadow();
+  if (state.view === 'photo') applyBackdrop();
+}
+
+// 換成另一份記錄並更新畫面；只重算有變的部分
+const STEP_OF = { product: '品項與尺寸', dimsBy: '品項與尺寸', gsm: '紙材', paper: '紙材', paperColor: '紙材', lam: '紙材', white: '紙材', whiteK: '紙材', whiteArt: '紙材', foilSide: '紙材', edgeOn: '紙材', edgeColor: '紙材', art: '圖稿', spreads: '圖稿', bleed: '圖稿', discBase: '圖稿', layers: '後加工', photo: '構圖與輸出', video: '影片設定', open: '開合', disc: '取出光碟', flip: '翻面' };
+function applySnap(next, prev) {
+  if (anim.active) stopAnim();
+  const a = JSON.parse(prev), b = JSON.parse(next);
+  const diff = Object.keys(b).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+  const has = (...ks) => ks.some((k) => diff.includes(k));
+  const wasWall = camera.up.z !== 0, oldProduct = state.product;
+  if (!adopt(b)) return diff;
+  if (PAGE_CAT === null) productCat = product().group;
+  applyWallMode();
+  if (wasWall !== onWall()) setRoll(0);
+  syncControls();
+  if (has(...SCENE_KEYS)) { applyScene(); saveScenePrefs(); }
+  if (has('photo')) { resize(); applyBackdrop(); }
+  mats.edge.color.set(state.edgeOn ? state.edgeColor : coreColor()); syncCore();
+  if (has('product', 'paper', 'paperColor', 'white', 'whiteK', 'whiteArt', 'foilSide')) renderPapers();
+  if (has('product')) renderProducts();
+  if (has('art', 'discBase', 'product')) refreshDisc();
+  if (has('product', 'dimsBy', 'gsm', 'spreadSaved')) { syncProductUI(); rebuildLayout(oldProduct !== state.product ? true : 'keep'); }
+  else if (has('paper', 'paperColor', 'lam', 'white', 'whiteK', 'whiteArt', 'foilSide', 'art', 'bleed', 'layers', 'quality')) {
+    layout = makeLayout();
+    renderUploads(); renderLayers(); renderPhotoComps();
+    scheduleTextures();
+    rebuildGeometry(false, true);
+    if (state.view === 'die') drawDie();
+  } else {
+    renderPhotoComps();
+    rebuildGeometry(wasWall !== onWall() ? 'top' : false, true);
+    if (has('photo', 'mount')) fitKeep();
+  }
+  if (has('spreads')) renderUploads();
+  updateRail();
+  invalidate(800);
+  return diff;
+}
+function refreshDisc() {
+  if (state.art.disc) afterArt('disc'); else { setLabelImage(discCanvas('vinyl')); composeDisc(); }
+}
+
+const history = { cur: null, undo: [], redo: [], base: null };
+let touchTimer = 0, savedDoc = null, saveTimer = 0;
+const LOCAL_KEY = PAGE_CAT?.id || 'all';
+// 任何操作停下來後檢查設定有沒有變，有變就記一步並自動保存
+function touch() { clearTimeout(touchTimer); touchTimer = setTimeout(commit, 420); }
+function commit() {
+  clearTimeout(touchTimer);
+  if (!history.cur) return;
+  if (anim.active || anim.exporting || tween) { touch(); return; } // 動畫中會暫時改開合，等結束再記
+  const now = snapshot();
+  if (now === history.cur) return;
+  history.undo.push(history.cur);
+  if (history.undo.length > 60) history.undo.shift();
+  history.redo = [];
+  history.cur = now;
+  pruneAssets(); syncHistory(); autosave(); updateRail();
+}
+function step(from, to, word) {
+  commit();
+  const next = from.pop();
+  if (!next) return;
+  const prev = history.cur;
+  to.push(prev);
+  const diff = applySnap(next, prev);
+  history.cur = snapshot();
+  syncHistory(); autosave();
+  toast(`${word}：${STEP_OF[diff.find((k) => STEP_OF[k])] || '光線與場景'}`, null, 1600);
+}
+const undo = () => step(history.undo, history.redo, '已復原');
+const redo = () => step(history.redo, history.undo, '已重做');
+function syncHistory() {
+  $('#btn-undo').disabled = !history.undo.length;
+  $('#btn-redo').disabled = !history.redo.length;
+}
+// 復原記錄裡已經用不到的圖稿釋放掉
+function pruneAssets() {
+  const all = [history.cur, history.base, ...history.undo, ...history.redo].join('');
+  for (const [id, a] of assets) if (!all.includes(id)) { assets.delete(id); if (![...assets.values()].some((b) => b.img === a.img)) URL.revokeObjectURL(a.img.src); }
+}
+
+const filesOf = (doc) => new Map(docAssets(doc).map((r) => {
+  const a = assets.get(r.id);
+  return [r.id, { blob: a.blob, name: a.name, ...(a.phys ? { phys: a.phys } : {}), ...(a.vector ? { vector: true } : {}), ...(a.pdf ? { src: a.pdf.file, page: a.pdf.page, pages: a.pdf.pages } : {}) }];
+}));
+async function addFiles(doc, files) {
+  const fit = new Map(docAssets(doc).map((r) => [r.id, r.fit]));
+  await Promise.all([...files].filter(([id]) => fit.has(id) && !assets.has(id)).map(async ([id, f]) => {
+    try { const a = await reviveArt(f); if (fit.get(id)) a.fit = fit.get(id); a._id = id; assets.set(id, a); } catch { /* 讀不到的圖稿改用範例 */ }
+  }));
+}
+function autosave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); }
+async function saveNow() {
+  clearTimeout(saveTimer);
+  const s = history.cur;
+  if (!s || s === savedDoc) return;
+  const note = $('#save-note');
+  try {
+    const doc = JSON.parse(s);
+    await saveLocal(LOCAL_KEY, doc, filesOf(doc));
+    savedDoc = s;
+    note.textContent = `已自動保存在這個瀏覽器（${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}）`;
+  } catch {
+    note.textContent = '這個瀏覽器無法自動保存（可能是無痕視窗或空間不足），請用「儲存專案檔」保留內容。';
+  }
+}
+
+async function exportProject() {
+  commit();
+  const doc = JSON.parse(history.cur), d = dims();
+  const url = URL.createObjectURL(await packProject(product().group, doc, filesOf(doc)));
+  const day = new Date(), pad = (n) => String(n).padStart(2, '0');
+  download(`${product().name}-${fmt(d.w)}x${fmt(d.h)}-${day.getFullYear()}${pad(day.getMonth() + 1)}${pad(day.getDate())}${FILE_EXT}`, url);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('專案檔已下載，內含目前的設定與圖稿');
+}
+async function importProject(file) {
+  busy('開啟專案中');
+  try {
+    const p = await unpackProject(file);
+    const P = PRODUCTS.find((x) => x.id === p.doc.product);
+    if (!P) throw new Error('這個專案的品項已經不存在，無法開啟。');
+    busy();
+    if (PAGE_CAT && P.group !== PAGE_CAT.id) { // 其他類別的專案：到該類別的頁面開啟
+      const c = getCategory(P.group);
+      toast(`這是「${c.name}」的專案，會取代那一頁目前的內容。`, ['前往開啟', async () => {
+        try { await saveLocal(c.id, p.doc, p.files); location.href = pageHref(c.id); } catch { alertInline('瀏覽器無法保存，請先切換到該類別再開啟。'); }
+      }], 15000);
+      return;
+    }
+    await addFiles(p.doc, p.files);
+    commit();
+    const prev = history.cur;
+    applySnap(JSON.stringify({ ...JSON.parse(prev), ...p.doc }), prev);
+    commit();
+    toast(`已開啟 ${file.name}`, ['復原', undo]);
+  } catch (e) { busy(); alertInline(e.message); }
+}
+function resetProject() {
+  commit();
+  const prev = history.cur, scene = JSON.parse(prev), base = JSON.parse(history.base);
+  for (const k of SCENE_KEYS) base[k] = scene[k]; // 光線與場景的偏好保留
+  applySnap(JSON.stringify(base), prev);
+  commit();
+  toast('已清除圖稿與設定，重新開始', ['復原', undo]);
+}
+
+function bindProject() {
+  const menu = $('#proj-menu'), pick = $('#proj-file');
+  const act = (id, fn) => $(id).addEventListener('click', () => { menu.open = false; fn(); });
+  $('#btn-undo').addEventListener('click', undo);
+  $('#btn-redo').addEventListener('click', redo);
+  act('#proj-open', () => pick.click());
+  act('#proj-save', exportProject);
+  act('#proj-reset', resetProject);
+  pick.addEventListener('change', () => { if (pick.files[0]) importProject(pick.files[0]); pick.value = ''; });
+  document.addEventListener('click', (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus(); } });
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const k = e.key.toLowerCase(), typing = e.target.matches?.('input[type="number"], input[type="text"], textarea');
+    if (k === 's') { e.preventDefault(); exportProject(); }
+    else if (typing) return; // 正在輸入文字時保留瀏覽器自己的復原
+    else if (k === 'z') { e.preventDefault(); (e.shiftKey ? redo : undo)(); }
+    else if (k === 'y') { e.preventDefault(); redo(); }
+  });
+  for (const ev of ['change', 'input', 'click', 'drop', 'keyup']) document.addEventListener(ev, touch, true);
+  addEventListener('pagehide', () => { commit(); saveNow(); });
+  bindStageDrop();
+}
+
+// 把檔案直接拖到 3D 畫面：圖稿放到目前看到的那一面，專案檔則開啟
+function bindStageDrop() {
+  const stage = $('#stage'), zone = $('#drop-zone');
+  const slot = () => { const g = artGroups()[0], back = state.view === 'die' ? state.dieSide === 'in' : state.flip; return { g, side: back && !g.outOnly ? 'in' : 'out' }; };
+  const hasFile = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  stage.addEventListener('dragover', (e) => {
+    if (!hasFile(e)) return;
+    e.preventDefault();
+    const { g, side } = slot();
+    zone.firstElementChild.textContent = `放開後套用到${g.name}${g.outOnly ? '' : sideNames()[side === 'out' ? 0 : 1]}`;
+    zone.hidden = false;
+  });
+  stage.addEventListener('dragleave', (e) => { if (!stage.contains(e.relatedTarget)) zone.hidden = true; });
+  stage.addEventListener('drop', (e) => {
+    zone.hidden = true;
+    const f = e.dataTransfer?.files[0];
+    if (!f) return;
+    e.preventDefault();
+    if (f.name.endsWith(FILE_EXT)) { importProject(f); return; }
+    const { g, side } = slot();
+    setArt(artKey(side, g.id), f);
+  });
+  // 沒放準的檔案不要讓瀏覽器直接開啟而離開這一頁
+  for (const ev of ['dragover', 'drop']) addEventListener(ev, (e) => { if (hasFile(e)) e.preventDefault(); });
+}
+
+// 啟動時接回上次的內容。連續兩次沒有成功顯示就不再還原，避免卡在打不開的狀態
+const BOOT_KEY = 'proofroom-restore';
+async function restoreLocal() {
+  let tries = 0;
+  try { tries = +localStorage.getItem(BOOT_KEY) || 0; localStorage.setItem(BOOT_KEY, String(tries + 1)); } catch { /* 無法存取 */ }
+  if (tries >= 2) return false;
+  try {
+    const rec = await Promise.race([loadLocal(LOCAL_KEY), new Promise((r) => setTimeout(r, 4000, null))]);
+    if (!rec || !safeDoc(rec.doc)) return false;
+    await addFiles(rec.doc, rec.files);
+    return adopt(rec.doc, { scene: false });
+  } catch (e) { console.warn('無法讀取上次的內容', e); return false; }
 }
 
 /* ---------- 環境光遮蔽（縫隙與接觸處的自然暗部） ---------- */
@@ -4418,18 +4769,28 @@ function refreshSampleFonts() {
 }
 
 async function init() {
-  refreshSampleFonts();
   loadScenePrefs();
+  history.base = snapshot(); // 「重新開始」回到的狀態
+  const restored = await restoreLocal();
+  if (restored && !PAGE_CAT) productCat = product().group;
+  layout = makeLayout();
+  refreshSampleFonts();
   setBackground();
   setupPageCategory();
-  bindProductCat(); bindDims(); bindPaper(); bindLayers(); bindScene(); bindTop(); bindPhoto(); bindVideo(); bindSteps();
+  bindProductCat(); bindDims(); bindPaper(); bindLayers(); bindScene(); bindTop(); bindPhoto(); bindVideo(); bindProject(); bindSteps();
   renderPapers();
   composeDisc();
   new ResizeObserver(resize).observe($('#stage'));
   new ResizeObserver(resize).observe(host);
   resize();
-  selectProduct(state.product);
+  if (restored) {
+    applyWallMode(); renderProducts(); syncProductUI(); syncControls(); refreshDisc(); syncCore();
+    rebuildLayout(true);
+    toast('已接續上次的內容', ['重新開始', resetProject]);
+  } else selectProduct(state.product);
   updateRail();
+  // 第一個畫面出來之後才開始記錄復原與自動保存
+  requestAnimationFrame(() => setTimeout(() => { history.cur = savedDoc = snapshot(); syncHistory(); try { localStorage.removeItem(BOOT_KEY); } catch { /* 無法存取 */ } }, 300));
   requestAnimationFrame(loop);
   // 閒置時預先產生各紙材的紙紋（每種第一次用到時要畫上千條纖維），之後第一次切換紙材也不會停頓
   const idle = window.requestIdleCallback || ((f) => setTimeout(() => f({ timeRemaining: () => 50 }), 200));
@@ -4441,7 +4802,7 @@ async function init() {
 }
 
 // 方便在瀏覽器主控台操作或自動化截圖
-window.proofroom = { THREE, state, scene, camera, renderer, controls, bounds, key, surfaces: () => surfaces, masks: () => lastMasks, setView: (v) => setView(v, true), selectProduct, regen: regenTextures, texWorker: () => !!texWorker };
+window.proofroom = { THREE, state, snapshot, scene, camera, renderer, controls, bounds, key, surfaces: () => surfaces, masks: () => lastMasks, setView: (v) => setView(v, true), selectProduct, regen: regenTextures, texWorker: () => !!texWorker };
 
 // 顯示卡中斷（驅動程式重置、切換顯示卡、記憶體不足）：說明狀況，恢復後重算只存在顯示卡上的貼圖
 renderer.domElement.addEventListener('webglcontextlost', () => window.proofroomBoot?.lost());

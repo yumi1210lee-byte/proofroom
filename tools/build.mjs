@@ -15,7 +15,7 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 // 類別清單直接從 catalog.js 讀，主頁連結與頁面標題都跟著它
 const { CATEGORIES } = await import(new URL('../js/catalog.js', import.meta.url));
 
-const ORDER = ['catalog', 'boxes', 'folds', 'envelopes', 'trim', 'products', 'textures', 'patterns', 'sample', 'dieline', 'main'];
+const ORDER = ['catalog', 'boxes', 'folds', 'envelopes', 'trim', 'products', 'textures', 'patterns', 'sample', 'dieline', 'artwork', 'project', 'main'];
 const externals = new Set();
 const chunks = [];
 
@@ -27,7 +27,7 @@ for (const name of ORDER) {
     const mod = from.replace('./', '').replace('.js', '');
     return `const ${what.replace(/\s+as\s+/g, ': ')} = __${mod};`;
   });
-  src = src.replace(/^export\s+(const|let|function|class)\s+([A-Za-z_$][\w$]*)/gm, (_, kw, id) => {
+  src = src.replace(/^export\s+(const|let|async function|function|class)\s+([A-Za-z_$][\w$]*)/gm, (_, kw, id) => {
     exportsList.push(id);
     return `${kw} ${id}`;
   });
@@ -35,7 +35,9 @@ for (const name of ORDER) {
   else chunks.push(`const __${name} = (() => {\n${src}\nreturn { ${exportsList.join(', ')} };\n})();`);
 }
 
-const js = [...externals].join('\n') + '\n\n' + chunks.join('\n\n');
+// 離線檔旁邊沒有 vendor 資料夾：PDF 讀取程式也改從 CDN 載入
+const cdn = (s) => s.split('./vendor/pdfjs-4.10.38/').join('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/');
+const js = cdn([...externals].join('\n') + '\n\n' + chunks.join('\n\n'));
 const css = read('css/style.css');
 const inlineCss = (html, file) => html.replace(`<link rel="stylesheet" href="${file}">`, () => `<style>\n${read(file)}</style>`);
 

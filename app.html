@@ -17,10 +17,10 @@ window.proofroomBoot = (() => {
   const TEXT = {
     file: ['請用網址開啟', '直接雙擊開啟這個檔案時，瀏覽器不允許載入主程式。請改用網站的網址開啟。'],
     webgl: ['瀏覽器無法開啟 3D 畫面', '瀏覽器目前沒有提供 3D 繪圖（WebGL）。請先把瀏覽器完全關閉再重新開啟；還是不行的話，到瀏覽器設定搜尋「圖形加速」並打開，或換一個瀏覽器。'],
-    lost: ['3D 畫面中斷了', '顯示卡暫時停止了這個頁面的繪圖。通常幾秒內會自動恢復；沒有恢復時請重新載入（上傳的圖稿需要重新選擇）。'],
+    lost: ['3D 畫面中斷了', '顯示卡暫時停止了這個頁面的繪圖。通常幾秒內會自動恢復；沒有恢復時請重新載入，內容會自動接續。'],
     load: ['程式沒有載入完整', '有檔案下載失敗，可能是網路不穩或被瀏覽器外掛擋住。請重新載入。'],
     slow: ['還在載入', '網路較慢時需要多等一下；一直沒有出現畫面的話請重新載入。'],
-    error: ['啟動時發生錯誤', '請先重新載入；還是一樣的話，按「清除場景設定」再試一次。'],
+    error: ['啟動時發生錯誤', '請先重新載入；還是一樣的話，按「清除保存的設定」再試一次（自動保存的圖稿也會清掉）。'],
   };
   function hide() { if (box) box.remove(); box = null; }
   function show(kind, detail) {
@@ -32,8 +32,8 @@ window.proofroomBoot = (() => {
       again.onclick = () => location.reload();
       row.append(again);
       if (kind === 'error') {
-        const reset = el('button', 'btn ghost', '清除場景設定');
-        reset.onclick = () => { try { PREFS.forEach((k) => localStorage.removeItem(k)); } catch (e) { /* 無法存取 */ } location.reload(); };
+        const reset = el('button', 'btn ghost', '清除保存的設定');
+        reset.onclick = () => { try { PREFS.forEach((k) => localStorage.removeItem(k)); indexedDB.deleteDatabase('proofroom'); } catch (e) { /* 無法存取 */ } location.reload(); };
         row.append(reset);
       }
       box.append(el('b', '', TEXT[kind][0]), el('p', '', TEXT[kind][1]), row);
@@ -86,6 +86,18 @@ window.proofroomBoot = (() => {
       <button id="tab-die" role="tab" aria-selected="false">展開圖</button>
     </div>
     <div class="actions">
+      <button id="btn-undo" class="tool" title="復原（Ctrl／⌘ + Z）" aria-label="復原" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4L3.5 7.5 7 11M4 7.5h7.5a4.5 4.5 0 010 9H8"/></svg></button>
+      <button id="btn-redo" class="tool" title="重做（Ctrl／⌘ + Shift + Z）" aria-label="重做" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13 4l3.5 3.5L13 11M16 7.5H8.5a4.5 4.5 0 000 9H12"/></svg></button>
+      <details class="proj-menu" id="proj-menu">
+        <summary class="btn ghost">專案</summary>
+        <div class="proj-pop">
+          <button id="proj-open" type="button"><b>開啟專案檔</b><small>接續之前存下來的內容</small></button>
+          <button id="proj-save" type="button" data-download><b>儲存專案檔</b><small>設定與圖稿存成一個檔案，可以給同事</small></button>
+          <button id="proj-reset" type="button"><b>重新開始</b><small>清除圖稿與設定</small></button>
+          <p id="save-note" role="status">內容會自動保存在這個瀏覽器，下次打開會接續。</p>
+        </div>
+      </details>
+      <input type="file" id="proj-file" accept=".proofroom,application/json" hidden aria-label="開啟專案檔">
       <div class="dl-wrap" data-download>
         <button id="btn-svg" class="btn ghost" aria-haspopup="true">下載刀模 SVG</button>
         <div class="dl-pop svg-pop" id="svg-pop" hidden></div>
@@ -121,6 +133,8 @@ window.proofroomBoot = (() => {
         <label class="check hs"><input type="checkbox" id="sweep"> 自動掃光</label>
       </div>
     </div>
+    <div class="drop-zone" id="drop-zone" hidden><b></b><small>PDF、AI、PNG、JPG、SVG，或 .proofroom 專案檔</small></div>
+    <div class="toast" id="toast" role="status" hidden></div>
     <div class="busy" id="busy" hidden><span></span>產生材質中</div>
     <div class="photo-frame" id="photo-frame" hidden><i></i><i></i><i></i><i></i></div>
     <div class="frame-tag" id="frame-tag" hidden></div>
@@ -252,10 +266,10 @@ window.proofroomBoot = (() => {
 
     <section class="sec" id="sec-art">
       <h2><span class="n">03 / ARTWORK</span>圖稿</h2>
-      <p class="lead">上傳各部件的印刷圖稿（可拖放）。沒有上傳的部件會顯示範例，方便先確認效果。</p>
+      <p class="lead">上傳各部件的印刷圖稿，也可以直接把檔案拖到右邊的畫面。沒有上傳的部件會顯示範例。</p>
       <div class="uploads" id="uploads"></div>
       <label class="check"><input type="checkbox" id="bleed" checked> 上傳的檔案含 3 mm 出血</label>
-      <p class="hint">格式：PNG 或 JPG（RGB 色彩），建議 300 dpi；PNG 的透明處會露出紙色。可下載刀模 SVG 當底圖，比例不符時會拉伸對齊。</p>
+      <p class="hint">格式：PDF、AI（存檔時勾選 PDF 相容）、PNG、JPG 或 SVG。點陣圖建議 300 dpi；透明的地方會露出紙色。CMYK 檔在畫面上是近似色。可下載刀模 SVG 當底圖。</p>
     </section>
 
     <section class="sec" id="sec-finish">
