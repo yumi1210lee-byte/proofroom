@@ -370,6 +370,7 @@ input[type="range"]:hover { border-color: var(--ink-2); }
 }
 /* 列印：只印規格單，白底黑字 */
 @media print {
+  .sheet-dlg::backdrop { background: none; backdrop-filter: none; }
   body > *:not(.sheet-dlg) { display: none !important; }
   html, body { background: #fff; height: auto; overflow: visible; }
   .sheet-dlg, .sheet-dlg * { color: #111 !important; background: none !important; }
