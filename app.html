@@ -136,6 +136,14 @@ window.proofroomBoot = (() => {
         <label class="check hs"><input type="checkbox" id="sweep"> 自動掃光</label>
       </div>
     </div>
+    <!-- 自訂刀模頁還沒放刀模時的上傳區 -->
+    <div class="own-start" id="own-start" hidden>
+      <svg viewBox="0 0 120 96" aria-hidden="true"><path d="M38 22h44v10l16 4v28l-16 4v10H38V68l-16-4V36l16-4z"/><path class="fold" d="M38 32v36M82 32v36M38 32h44M38 68h44"/><path class="mk" d="M60 60V41M52 49l8-8 8 8"/></svg>
+      <h2><span class="fine">把刀模檔拖進來</span><span class="touch">上傳刀模檔</span></h2>
+      <p>盒子、提袋、吊牌、異形卡都可以。支援 PDF、AI、SVG。</p>
+      <div class="os-btns"><button class="btn" id="own-pick">選擇檔案</button><button class="btn ghost" id="own-sample">先用範例試試</button></div>
+      <p class="hint" id="own-std">還沒有刀模？<a class="link">用公版盒型</a>輸入尺寸就會展開。</p>
+    </div>
     <div class="drop-zone" id="drop-zone" hidden><b></b><small>PDF、AI、PNG、JPG、SVG，或 .proofroom 專案檔</small></div>
     <div class="toast" id="toast" role="status" hidden></div>
     <div class="busy" id="busy" hidden><span></span>產生材質中</div>
@@ -144,7 +152,7 @@ window.proofroomBoot = (() => {
   </main>
 
   <nav class="rail" id="rail" aria-label="設定步驟">
-    <button data-step="sec-product"><i>01</i><span><b>品項與尺寸</b><small id="sum-product"></small></span></button>
+    <button data-step="sec-product"><i>01</i><span><b id="rail-product">品項與尺寸</b><small id="sum-product"></small></span></button>
     <button data-step="sec-paper"><i>02</i><span><b>紙材</b><small id="sum-paper"></small></span></button>
     <button data-step="sec-art"><i>03</i><span><b>圖稿</b><small id="sum-art"></small></span></button>
     <button data-step="sec-finish"><i>04</i><span><b>後加工</b><small id="sum-finish"></small></span></button>
@@ -216,20 +224,28 @@ window.proofroomBoot = (() => {
     </section>
 
     <section class="sec" id="sec-product">
-      <h2><span class="n">01 / PRODUCT</span>品項與尺寸</h2>
+      <h2><span class="n">01 / PRODUCT</span><span id="t-product">品項與尺寸</span></h2>
       <p class="lead" id="product-lead">先選類別與品項，再調整尺寸與結構選項。紙張、磅數與浪板楞型在下一步「紙材」選。</p>
       <div class="seg cat" id="prod-cat" role="tablist" aria-label="品項類別">
-        <button data-g="print" role="tab">一般印刷</button><button data-g="album" role="tab">專輯包裝</button><button data-g="box" role="tab">刀模包裝</button>
+        <button data-g="print" role="tab">一般印刷</button><button data-g="album" role="tab">專輯包裝</button><button data-g="box" role="tab">刀模包裝</button><button data-g="custom" role="tab">自訂刀模</button>
       </div>
       <div class="chips" id="products-print"></div>
       <div class="chips" id="products-album"></div>
-      <div class="grp-label" id="box-std-label" hidden>公版刀模</div>
       <div class="chips" id="products-box"></div>
+      <p class="hint" id="own-link" hidden>有自己的刀模檔？到<a class="link">自訂刀模</a>上傳。</p>
       <!-- 自訂刀模：上傳自己的刀模檔（js/custom.js、js/diedialog.js） -->
       <div class="custom-die" id="custom-die" hidden>
-        <div class="grp-label">自訂刀模</div>
         <div class="chips" id="products-custom"></div>
-        <p class="hint">上傳有刀線和折線的 PDF、AI 或 SVG，確認線條後就能放圖稿與後加工。目前先看攤平的樣子，折成立體之後開放。</p>
+        <input type="file" id="own-file" hidden aria-label="上傳刀模檔">
+        <div id="own-tips" hidden>
+          <div class="grp-label">檔案這樣準備最準</div>
+          <ul class="tips">
+            <li>刀線和折線用不同的顏色或圖層。</li>
+            <li>用 1:1 的實際尺寸存檔。</li>
+            <li>線條要是向量，點陣圖讀不出來。</li>
+            <li>圖稿可以留在同一個檔案，會先拿掉刀模線再放上去。</li>
+          </ul>
+        </div>
       </div>
       <div class="cur-product" id="cur-product" aria-live="polite"></div>
       <div class="row" id="preset-row">

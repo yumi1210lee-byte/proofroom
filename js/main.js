@@ -22,7 +22,7 @@ import { FILE_EXT, saveLocal, loadLocal, packProject, unpackProject, safeDoc } f
 import { studioEnvironment, studioHDRI } from './studio.js';
 import { CATEGORIES, getCategory, pageCategory, pageHref, fillMenu } from './catalog.js';
 
-// 這一頁的類別（專輯包裝／一般印刷／刀模包裝）：只列出該類別的品項。null = 三個類別同頁（以類別膠囊切換）
+// 這一頁的類別（專輯包裝／一般印刷／刀模包裝／自訂刀模）：只列出該類別的品項。null = 所有類別同頁（以類別膠囊切換）
 const PAGE_CAT = pageCategory();
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -132,7 +132,7 @@ const lamination = () => LAMINATIONS.find((l) => l.id === state.lam);
 const dims = () => (state.dimsBy[state.product] ||= { ...product().dims });
 const thickness = () => product().thick?.(dims()) ?? (state.gsm * paper().bulk) / 1000; // 浪板依楞型，其他依磅數
 // 盒子與站立的折頁立在桌上，不能掛在牆上：牆面場景只對平放的品項有效（偏好設定保留）
-const stands = () => product().group === 'box' || !!product().upright?.(dims());
+const stands = () => ['box', 'custom'].includes(product().group) || !!product().upright?.(dims());
 const onWall = () => state.wall && !stands();
 const hasBackWall = () => state.backWall && stands();
 const sideNames = () => product().sides || ['外側', '內側'];
@@ -2211,14 +2211,14 @@ function applyTextures(r, bySide, w, h) {
 let texTimer = 0;
 // 顯示「產生材質中」直到材質套用完成（期間畫面照常可以操作）
 function texturesUI(opts) {
-  $('#busy').hidden = false;
+  if (!noteTimer) $('#busy').hidden = noDie();
   return regenTextures(opts)
     .catch((e) => { console.error(e); alertInline('材質產生失敗：' + e.message); })
-    .finally(() => { if (!texBusy) $('#busy').hidden = true; invalidate(); });
+    .finally(() => { if (!texBusy && !noteTimer) $('#busy').hidden = true; invalidate(); });
 }
 function scheduleTextures(delay = 40) {
   clearTimeout(texTimer);
-  $('#busy').hidden = false;
+  if (!noteTimer) $('#busy').hidden = noDie();
   texTimer = setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => texturesUI())), delay);
 }
 
@@ -2320,18 +2320,19 @@ function hasAlpha(img) {
 
 /* ---------- 1 品項 ---------- */
 
-// 品項分兩層：先選類別（一般印刷／專輯包裝／刀模包裝），只列出該類別的品項；預設為目前品項所屬的類別。
+// 品項分兩層：先選類別（一般印刷／專輯包裝／刀模包裝／自訂刀模），只列出該類別的品項；預設為目前品項所屬的類別。
 // 類別頁（album.html 等）固定為該頁的類別，類別膠囊隱藏，改由頁首的類別選單切換頁面
 let productCat = PAGE_CAT?.id || null;
 function renderProducts() {
   productCat ||= product().group;
   for (const b of $('#prod-cat').children) b.setAttribute('aria-pressed', String(b.dataset.g === productCat));
-  for (const g of ['print', 'album', 'box']) {
+  for (const g of ['print', 'album', 'box', 'custom']) {
     const box = $(`#products-${g}`);
     box.hidden = g !== productCat;
+    if (g === 'custom') continue; // 見 renderOwn
     box.innerHTML = '';
     let kind = null;
-    for (const P of PRODUCTS.filter((p) => p.group === g && !p.own)) {
+    for (const P of PRODUCTS.filter((p) => p.group === g)) {
       if (P.kind && P.kind !== kind) { kind = P.kind; box.append(el('div', { class: 'chip-kind' }, { ...BOX_KINDS, sheet: '單張', fold: '折頁', env: '信封・紅包袋' }[kind])); } // 盒型依主要材質分組
       box.append(el('button', { class: 'chip', 'aria-pressed': String(P.id === state.product), onclick: () => selectProduct(P.id) }, `<b>${P.name}</b><small>${P.sub}</small>`));
     }
@@ -2339,9 +2340,9 @@ function renderProducts() {
   // 分隔線下標示目前的品項：切換類別只是瀏覽，下方的尺寸與選項仍屬於這個品項
   const P = product();
   const other = P.group !== productCat ? `<em>屬於${getCategory(P.group).name}</em>` : '';
-  $('#cur-product').innerHTML = `<small>目前品項</small><b>${P.name}</b>${other}`;
-  // 刀模包裝：現有盒型歸在「公版刀模」，下方是自訂刀模
-  $('#box-std-label').hidden = $('#custom-die').hidden = productCat !== 'box';
+  $('#cur-product').innerHTML = P.own ? `<small>目前刀模</small><b>${fmt(dims().w)} × ${fmt(dims().h)} mm</b>${other}` : `<small>目前品項</small><b>${P.name}</b>${other}`;
+  $('#own-link').hidden = PAGE_CAT?.id !== 'box' || !!window.__PROOFROOM_ARTIFACT__; // 公版沒有合適的盒型時，指到自訂刀模
+  $('#custom-die').hidden = productCat !== 'custom';
   renderOwn();
 }
 
@@ -2349,16 +2350,25 @@ function renderProducts() {
 
 // 復原之後可能換回另一份刀模，形狀不同就不能拿目前開啟的檔案來調整
 const ownSig = (d) => [(d.w / d.h).toFixed(2), d.rings.map((r) => r.length), d.folds.length].join();
+const noDie = () => !!product().own && !!dims().blank; // 自訂刀模頁還沒放刀模
 let ownDie = null; // 這次開啟的刀模檔與線條用途；重新整理後就沒有了，要改線條得重新上傳
 function renderOwn() {
   const box = $('#products-custom'), d = state.dimsBy.custom;
   box.innerHTML = '';
-  if (d) box.append(el('button', { class: 'chip', 'aria-pressed': String(state.product === 'custom'), onclick: () => { if (state.product !== 'custom') selectProduct('custom'); } }, `<b>我的刀模</b><small>${fmt(d.w)} × ${fmt(d.h)} mm</small>`));
-  const up = el('label', { class: 'chip up-die' }, d ? '<b>換一個檔案</b><small>PDF・AI・SVG</small>' : '<b>上傳刀模檔</b><small>PDF・AI・SVG</small>');
-  const input = el('input', { type: 'file', accept: DIE_ACCEPT, 'aria-label': '上傳刀模檔' });
-  input.addEventListener('change', () => { const f = input.files[0]; input.value = ''; if (f) openOwn(f); });
-  up.append(input); box.append(up);
-  if (!d) box.append(el('button', { class: 'chip', onclick: () => openOwn(sampleDie()) }, '<b>先試試範例</b><small>枕頭盒</small>'));
+  const have = d && !d.blank;
+  if (have && !PAGE_CAT) box.append(el('button', { class: 'chip', 'aria-pressed': String(state.product === 'custom'), onclick: () => { if (state.product !== 'custom') selectProduct('custom'); } }, `<b>我的刀模</b><small>${fmt(d.w)} × ${fmt(d.h)} mm</small>`));
+  box.append(el('button', { class: 'chip up-die', onclick: () => $('#own-file').click() }, `<b>${have ? '換一個檔案' : '上傳刀模檔'}</b><small>PDF・AI・SVG</small>`));
+  if (!have || PAGE_CAT) box.append(el('button', { class: 'chip', onclick: () => openOwn(sampleDie()) }, `<b>${have ? '載入範例' : '先用範例試試'}</b><small>枕頭盒</small>`));
+  syncNoDie();
+}
+// 自訂刀模頁一開始沒有東西可看：畫面換成上傳區，後面的步驟等放了刀模才能用
+function syncNoDie() {
+  const no = noDie(), was = document.body.classList.contains('no-die');
+  document.body.classList.toggle('no-die', no);
+  $('#own-start').hidden = $('#own-tips').hidden = !no;
+  for (const b of document.querySelectorAll('.rail [data-step]:not([data-step="sec-product"]), .viewtabs button, #btn-svg, #proj-save')) b.disabled = no;
+  if (PAGE_CAT?.id === 'custom') $('#product-lead').textContent = no ? '上傳自己的刀模檔，確認刀線與折線後，就能換紙材、放圖稿與後加工。' : '尺寸照檔案；要縮放時改展開寬，高度會等比例調整。目前先看攤平的樣子，折成立體之後開放。';
+  if (no && !was) { if (state.view !== '3d') setTab('3d'); showStep('sec-product'); }
 }
 // 讀刀模檔 → 確認線條 → 換成這個刀模。file 為 null：重新調整目前這一份的線條
 async function openOwn(file) {
@@ -2371,7 +2381,7 @@ async function openOwn(file) {
     const art = r.art ? await (busy('取出檔案裡的圖稿中'), r.art()) : null;
     state.dimsBy.custom = r.dims;
     if (art) { state.art.out = art; hideDemo('out'); }
-    productCat = 'box';
+    productCat = 'custom';
     selectProduct('custom');
     touch();
   } catch (e) { busy(); console.warn(e); alertInline(/[\u4e00-\u9fff]/.test(e.message) ? e.message : '這個檔案的內容無法分析，請另存成 PDF 或 SVG 再試一次。'); }
@@ -2381,6 +2391,11 @@ function bindOwn() {
   box.addEventListener('dragover', (e) => { if (has(e)) { e.preventDefault(); box.classList.add('drag'); } });
   box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('drag'); });
   box.addEventListener('drop', (e) => { box.classList.remove('drag'); const f = e.dataTransfer?.files[0]; if (f) { e.preventDefault(); openOwn(f); } });
+  const pick = $('#own-file');
+  pick.accept = DIE_ACCEPT;
+  pick.addEventListener('change', () => { const f = pick.files[0]; pick.value = ''; if (f) openOwn(f); });
+  $('#own-pick').addEventListener('click', () => pick.click());
+  $('#own-sample').addEventListener('click', () => openOwn(sampleDie()));
   $('#own-lines').addEventListener('click', () => openOwn(null));
   $('#own-w').addEventListener('change', (e) => {
     const v = clamp(parseFloat(e.target.value) || dims().w, 15, 2500);
@@ -2394,6 +2409,12 @@ function setupPageCategory() {
   const art = window.__PROOFROOM_ARTIFACT__; // 單頁託管（artifact）沒有其他頁面可連
   if (art) $('#brand-home').removeAttribute('href');
   if (!PAGE_CAT) return;
+  if (PAGE_CAT.id === 'custom') {
+    $('#t-product').textContent = $('#rail-product').textContent = STEP_OF.product = STEP_OF.dimsBy = '刀模與尺寸';
+  }
+  $('#own-link a').href = pageHref('custom');
+  $('#own-std a').href = pageHref('box');
+  $('#own-std').hidden = !!art;
   document.title = `Proofroom 打樣室・${PAGE_CAT.name}`;
   $('#prod-cat').hidden = true;
   $('#product-lead').textContent = '選擇品項，再調整尺寸與結構選項。紙張、磅數與浪板楞型在下一步「紙材」選。';
@@ -2444,7 +2465,7 @@ function syncProductUI() {
     $(`#dim-${f}`).value = d[f] ?? '';
   }
   $('#dims').hidden = fields.length === 0;
-  $('#own-size').hidden = !P.own;
+  $('#own-size').hidden = !P.own || !!d.blank;
   if (P.own) { $('#own-w').value = fmt(d.w); $('#own-lines').hidden = ownDie?.sig !== ownSig(d); }
   renderOptions();
   const pre = $('#preset');
@@ -2880,7 +2901,8 @@ function hideDemo(slot) {
     toast(`範例的${demo.map(finishShort).join('、')}已先隱藏，到「後加工」可以換成自己的遮罩檔`, ['顯示範例加工', () => { for (const L of demo) L.visible = true; renderLayers(); scheduleTextures(); touch(); }]);
   }
 }
-const busy = (text) => { const b = $('#busy'); b.hidden = !text; b.lastChild.textContent = text || '產生材質中'; };
+let noteTimer = 0; // 正在顯示錯誤訊息：材質算完時不要一起關掉
+const busy = (text) => { clearTimeout(noteTimer); noteTimer = 0; const b = $('#busy'); b.firstChild.style.display = ''; b.hidden = !text; b.lastChild.textContent = text || '產生材質中'; };
 
 function afterArt(slot) {
   renderUploads();
@@ -2898,11 +2920,12 @@ function afterArt(slot) {
 }
 
 function alertInline(msg) {
+  clearTimeout(noteTimer);
   const b = $('#busy');
   b.hidden = false;
   b.lastChild.textContent = msg;
   b.firstChild.style.display = 'none';
-  setTimeout(() => { b.hidden = true; b.lastChild.textContent = '產生材質中'; b.firstChild.style.display = ''; }, 3200);
+  noteTimer = setTimeout(() => { noteTimer = 0; b.hidden = true; b.lastChild.textContent = '產生材質中'; b.firstChild.style.display = ''; }, 3200);
 }
 
 /* ---------- 4 後加工 ---------- */
@@ -3543,7 +3566,7 @@ function syncRanges() {
 function updateRail() {
   syncRanges();
   const d = dims(), P = product();
-  $('#sum-product').textContent = P.name + (d.shape === 'circle' ? `・圓形 ⌀${fmt(d.w)}` : d.w && d.h ? `・${d.shape === 'ellipse' ? '橢圓 ' : ''}${fmt(d.w)}×${d.d ? fmt(d.d) + '×' : ''}${fmt(d.h)}` : '');
+  $('#sum-product').textContent = noDie() ? '尚未上傳' : P.name + (d.shape === 'circle' ? `・圓形 ⌀${fmt(d.w)}` : d.w && d.h ? `・${d.shape === 'ellipse' ? '橢圓 ' : ''}${fmt(d.w)}×${d.d ? fmt(d.d) + '×' : ''}${fmt(d.h)}` : '');
   $('#sum-paper').textContent = `${paper().name}・${P.thick?.(d) ? `${d.flute} 楞浪板` : `${state.gsm} g`}`;
   const ups = ['out', 'in', 'disc'].filter((k) => state.art[k]).length + Object.keys(state.art).filter((k) => k.includes(':') && state.art[k]).length + state.art.spreads.filter(Boolean).length;
   $('#sum-art').textContent = ups ? `已上傳 ${ups} 個檔案` : '使用範例圖稿';
@@ -3721,7 +3744,7 @@ function toast(msg, action, ms = action ? 8000 : 3600) {
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
-// 會記錄的設定。場景偏好（SCENE_KEYS）三個類別共用、另外保存在 localStorage，自動保存時不重複還原
+// 會記錄的設定。場景偏好（SCENE_KEYS）各類別共用、另外保存在 localStorage，自動保存時不重複還原
 const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep'];
 const assets = new Map(); // 圖稿代號 → 圖稿；復原時不必重新讀檔
 const assetId = (a) => {
@@ -3904,7 +3927,7 @@ function noteLast(doc) {
   try {
     const last = JSON.parse(localStorage.getItem('proofroom-last') || '{}'), base = JSON.parse(history.base);
     const plain = (d) => JSON.stringify({ ...d, memo: 0, video: 0, dimsBy: d.dimsBy[d.product], ...Object.fromEntries(SCENE_KEYS.map((k) => [k, 0])) });
-    if (plain(doc) === plain(base)) delete last[PAGE_CAT.id]; // 剛重新開始，沒有可以接續的內容
+    if (plain(doc) === plain(base) || noDie()) delete last[PAGE_CAT.id]; // 剛重新開始，沒有可以接續的內容
     else last[PAGE_CAT.id] = { title: $('#sum-product').textContent, time: Date.now() };
     localStorage.setItem('proofroom-last', JSON.stringify(last));
   } catch { /* 無法存取時主頁就不顯示 */ }
@@ -3926,6 +3949,7 @@ async function saveNow() {
 }
 
 async function exportProject() {
+  if (noDie()) return;
   commit();
   const doc = JSON.parse(history.cur), d = dims();
   const url = URL.createObjectURL(await packProject(product().group, doc, filesOf(doc)));
@@ -3998,8 +4022,9 @@ function bindStageDrop() {
   stage.addEventListener('dragover', (e) => {
     if (!hasFile(e)) return;
     e.preventDefault();
-    const { g, side } = slot();
-    zone.firstElementChild.textContent = `放開後套用到${g.name}${g.outOnly ? '' : sideNames()[side === 'out' ? 0 : 1]}`;
+    const { g, side } = slot(), no = noDie();
+    zone.firstElementChild.textContent = no ? '放開後讀取刀模' : `放開後套用到${g.name}${g.outOnly ? '' : sideNames()[side === 'out' ? 0 : 1]}`;
+    zone.lastElementChild.textContent = `${no ? 'PDF、AI、SVG' : 'PDF、AI、PNG、JPG、SVG'}，或 .proofroom 專案檔`;
     zone.hidden = false;
   });
   stage.addEventListener('dragleave', (e) => { if (!stage.contains(e.relatedTarget)) zone.hidden = true; });
@@ -4009,6 +4034,7 @@ function bindStageDrop() {
     if (!f) return;
     e.preventDefault();
     if (f.name.endsWith(FILE_EXT)) { importProject(f); return; }
+    if (noDie()) { openOwn(f); return; }
     const { g, side } = slot();
     setArt(artKey(side, g.id), f);
   });
@@ -4893,7 +4919,11 @@ function useMaterial() {
   if (!history.cur) return;
   const names = [];
   if (pap) {
-    if (!papersFor(product()).includes(pap)) selectProduct(PRODUCTS.find((P) => (!PAGE_CAT || P.group === PAGE_CAT.id) && papersFor(P).includes(pap)).id);
+    if (!papersFor(product()).includes(pap)) {
+      const P = PRODUCTS.find((q) => (!PAGE_CAT || q.group === PAGE_CAT.id) && papersFor(q).includes(pap));
+      if (!P) return; // 這個類別沒有這種紙
+      selectProduct(P.id);
+    }
     state.paper = pap.id; state.paperColor = null;
     if (!state.lamSet) state.lam = 'none';
     names.push(pap.name);
@@ -4936,11 +4966,11 @@ async function init() {
   if (restored) {
     applyWallMode(); renderProducts(); syncProductUI(); syncControls(); refreshDisc(); syncCore();
     rebuildLayout(true);
-    toast('已接續上次的內容', ['重新開始', resetProject]);
+    if (!noDie()) toast('已接續上次的內容', ['重新開始', resetProject]);
   } else {
     selectProduct(state.product);
     try {
-      if (!localStorage.getItem('proofroom-hello')) {
+      if (!noDie() && !localStorage.getItem('proofroom-hello')) {
         const touchy = matchMedia('(pointer: coarse)').matches;
         toast(touchy ? '單指拖曳旋轉、兩指縮放。從下方的步驟開始設定' : '拖曳旋轉、滾輪縮放。把圖稿檔案拖進畫面就能套用', null, 9000);
         localStorage.setItem('proofroom-hello', '1');

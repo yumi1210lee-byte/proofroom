@@ -1,9 +1,9 @@
 // 網站本身直接用原始碼上線（GitHub Pages），不需要打包。
 // 這支工具另外產生不需本機伺服器、雙擊即可開啟的離線單檔（dist/ 不進版控）：
-//   node tools/build.mjs                 → dist/index.html（主頁）＋ dist/album.html、print.html、box.html（各工作台）、check.html（檔案檢查）、materials.html（材質室）
+//   node tools/build.mjs                 → dist/index.html（主頁）＋ dist/album.html、print.html、box.html、custom.html（各工作台）、check.html（檔案檢查）、materials.html（材質室）
 //   node tools/build.mjs --fragment out [--category album]
 //                                        → 只輸出單一工作台的 <body> 片段（給會自動補上 <html>/<head> 的託管環境）；
-//                                          不帶 --category 時三個類別同頁，以類別膠囊切換
+//                                          不帶 --category 時所有類別同頁，以類別膠囊切換
 import fs from 'node:fs';
 import path from 'node:path';
 

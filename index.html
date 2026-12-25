@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Proofroom 打樣室</title>
-<meta name="description" content="紙張、印刷與後加工的線上打樣工具：專輯包裝、一般印刷、刀模包裝，即時看 3D 效果，下載刀模與商品照。">
+<meta name="description" content="紙張、印刷與後加工的線上打樣工具：專輯包裝、一般印刷、刀模包裝與自訂刀模，即時看 3D 效果，下載刀模與商品照。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23141414'/%3E%3Cg fill='none' stroke='%23f2f0ea' stroke-width='1.6'%3E%3Ccircle cx='12' cy='12' r='5.5'/%3E%3Cpath d='M12 3v18M3 12h18'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='2.4' fill='%23e4572e'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="css/hub.css">
 </head>
 <body class="hub">
-<!-- 主頁：依印刷物分成三個工作台。開發版連到 app.html?c=…，打包時改成 album.html 等獨立頁面 -->
+<!-- 主頁：依印刷物分成四個工作台。開發版連到 app.html?c=…，打包時改成 album.html 等獨立頁面 -->
 <div class="hub-wrap">
   <header class="hub-top">
     <div class="brand">
@@ -84,13 +84,32 @@
         </svg>
       </div>
       <h2>刀模包裝<small>Die-cut</small></h2>
-      <p>公版盒型輸入寬、深、高即自動展開刀模，八種常用盒型可打開、闔上，換擺放方式。也可以上傳自己的刀模，放上圖稿看效果。</p>
-      <ul class="hc-items"><li>反插盒</li><li>上插下扣盒</li><li>糊底盒</li><li>吊盒</li><li>手提盒</li><li>天地盒</li><li>飛機盒</li><li>A 型盒</li><li>自訂刀模</li></ul>
+      <p>公版盒型輸入寬、深、高即自動展開刀模，八種常用盒型可打開、闔上，換擺放方式。</p>
+      <ul class="hc-items"><li>反插盒</li><li>上插下扣盒</li><li>糊底盒</li><li>吊盒</li><li>手提盒</li><li>天地盒</li><li>飛機盒</li><li>A 型盒</li></ul>
       <p class="hc-last" data-last="box" hidden></p>
+      <span class="btn ghost hc-cta">進入工作台<i aria-hidden="true">→</i></span>
+    </a>
+
+    <a class="hub-card" href="app.html?c=custom">
+      <div class="hc-head"><span class="n">04 / CUSTOM</span></div>
+      <div class="hc-art">
+        <svg viewBox="0 0 240 150" aria-hidden="true">
+          <!-- 上傳的異形刀模：外形、折線與開孔 -->
+          <path class="cover" d="M84 46H156V60L182 68V96L156 104V122H84V104L58 96V68L84 60ZM84 46Q88 24 120 24T156 46"/>
+          <path class="fold" d="M84 60V104M156 60V104M84 46H156M84 60H156M84 104H156"/>
+          <circle cx="120" cy="35" r="4"/>
+          <path class="up" d="M120 94V71M111 80l9-9 9 9"/>
+        </svg>
+      </div>
+      <h2>自訂刀模<small>Custom</small></h2>
+      <p>上傳自己的刀模檔，自動分出刀線與折線，確認後就能換紙材、放圖稿、加後加工。目前先看攤平的樣子。</p>
+      <ul class="hc-items"><li>盒子</li><li>提袋</li><li>吊牌</li><li>異形卡</li><li>PDF</li><li>AI</li><li>SVG</li></ul>
+      <p class="hc-last" data-last="custom" hidden></p>
       <span class="btn ghost hc-cta">進入工作台<i aria-hidden="true">→</i></span>
     </a>
   </nav>
 
+  <h2 class="hub-sec">工具</h2>
   <nav class="hub-tools" aria-label="工具">
     <a class="hub-tool" href="check.html">
       <svg viewBox="0 0 96 64" aria-hidden="true"><!-- 文件、裁切標記與檢查記號 -->

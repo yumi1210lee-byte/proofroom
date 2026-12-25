@@ -551,8 +551,8 @@ function creases(d, z, sx) {
 }
 
 export const CUSTOM = {
-  id: 'custom', group: 'box', own: true, name: '自訂刀模', sub: '上傳自己的刀模', gsm: 350, fields: [],
-  dims: { w: 100, h: 100, rings: [[0, 0, 100, 0, 100, 100, 0, 100]], holes: [], folds: [], slits: [], panels: [[0, 0, 100, 100]] },
+  id: 'custom', group: 'custom', own: true, name: '自訂刀模', sub: '上傳自己的刀模', gsm: 350, fields: [],
+  dims: { blank: 1, w: 100, h: 100, rings: [[0, 0, 100, 0, 100, 100, 0, 100]], holes: [], folds: [], slits: [], panels: [[0, 0, 100, 100]] },
   layout(d) {
     const pieces = d.rings.map((r, i) => {
       const poly = pairs(r), [x0, y0, x1, y1] = bboxOf(poly);

@@ -1,9 +1,10 @@
-// 類別（工作台）：主頁的三張卡片、各頁的標題與頁首的類別選單都依這份清單。
+// 類別（工作台）：主頁的卡片、各頁的標題與頁首的類別選單都依這份清單。
 // 不引用 three.js，主頁也能直接使用。group 對應 products.js 各品項的 group。
 export const CATEGORIES = [
   { id: 'album', name: '專輯包裝', en: 'Album Packaging', page: 'album.html', lead: '黑膠封套、CD 紙套、Digipak 與寶麗盒的公版結構。' },
   { id: 'print', name: '一般印刷', en: 'General Print', page: 'print.html', lead: '名片、明信片、海報等平面印刷品，以及對折、包折、彈簧折、開門折、觀音折等折頁，還有邀請卡信封與紅包袋。' },
-  { id: 'box', name: '刀模包裝', en: 'Die-cut Packaging', page: 'box.html', lead: '公版盒型依尺寸展開刀模，也可以上傳自己的刀模。' },
+  { id: 'box', name: '刀模包裝', en: 'Die-cut Packaging', page: 'box.html', lead: '公版盒型依尺寸展開刀模。' },
+  { id: 'custom', name: '自訂刀模', en: 'Custom Dieline', page: 'custom.html', lead: '上傳自己的刀模檔，放上圖稿與後加工看效果。' },
 ];
 
 // 不做打樣的兩個工具頁：和工作台並列在選單與主頁
@@ -15,7 +16,7 @@ export const TOOLS = [
 export const getCategory = (id) => CATEGORIES.find((c) => c.id === id) || null;
 
 // 目前頁面的類別：打包版直接寫在頁面裡（window.__PROOFROOM_CATEGORY__），
-// 開發版用網址參數（app.html?c=album）。都沒有時為 null：三個類別同頁，以類別膠囊切換
+// 開發版用網址參數（app.html?c=album）。都沒有時為 null：所有類別同頁，以類別膠囊切換
 export function pageCategory() {
   const baked = typeof window !== 'undefined' && window.__PROOFROOM_CATEGORY__;
   if (baked) return getCategory(baked);
@@ -26,7 +27,7 @@ export function pageCategory() {
 export const pageHref = (id) => (typeof window !== 'undefined' && (window.__PROOFROOM_CATEGORY__ || window.__PROOFROOM_DIST__) ? getCategory(id).page : `app.html?c=${id}`);
 export const HUB_HREF = 'index.html';
 
-// 頁首的切換選單：三個工作台、兩個工具頁與主頁。cur 是目前頁面的 id
+// 頁首的切換選單：各工作台、兩個工具頁與主頁。cur 是目前頁面的 id
 export function fillMenu(cur) {
   const menu = document.getElementById('cat-menu'), all = [...CATEGORIES, ...TOOLS], now = all.find((c) => c.id === cur);
   menu.hidden = false;
