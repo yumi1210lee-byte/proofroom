@@ -134,6 +134,14 @@ function inkOf(sp, v) {
   return o;
 }
 
+// 漸層的平均顏色：把各段頭尾的顏色平均（圖層清單的色塊與判斷底色用）
+function meanInk(d, sp) {
+  const l = [], walk = (o, n) => { const f = dictOf(o); if (o instanceof L.PDFArray) { const v = o.asArray().map((_, i) => dictOf(o.lookup(i))); if (v.length > 1 && v.length === sp.n) { const c = v.map((q) => [nums(get(q, 'C0'))?.[0] ?? 0, nums(get(q, 'C1'))?.[0] ?? 1]); l.push(c.map((q) => q[0]), c.map((q) => q[1])); } else v.forEach((q) => q && walk(q, n + 1)); return; } if (!f || n > 4) return; const c0 = nums(get(f, 'C0')), c1 = nums(get(f, 'C1')), k = get(f, 'Functions'); if (c0?.length === sp.n) l.push(c0); if (c1?.length === sp.n) l.push(c1); if (k instanceof L.PDFArray) for (let i = 0; i < k.size(); i++) walk(k.lookup(i), n + 1); };
+  try { walk(d.lookup(N('Function')), 0); } catch { return undefined; }
+  return l.length ? inkOf(sp, l[0].map((_, i) => l.reduce((s, c) => s + c[i], 0) / l.length)) : undefined;
+}
+const latin = (b) => { let s = ''; for (const v of b) s += String.fromCharCode(v); return s; };
+
 /* ---------- 1. 讀出頁面上的物件 ---------- */
 
 const mul = (a, b) => [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]];
@@ -206,6 +214,8 @@ function inspectPage(page, hidden, drop = null) {
     const kill = []; let at = null;
     let g = g0, stack = [], path = null, cur = null, from = null, geo = [], clipNext = false, tm = null, tlm = null, off = 0;
     const marks = [], tag = (v) => { const t = { layer: layers.at(-1) || null }; if (v?.length && (segs += v.length) < 1600000) t.geo = v; return t; };
+    // 文字、圖片、漸層要不要拿掉。文字不能整段刪，後面的字會跟著移位，改成隱形的文字
+    const lose = (n0, how) => { if (drop && items.slice(n0).some(drop)) kill.push(how === 'text' ? [at.start, at.end, `3 Tr ${latin(bytes.subarray(at.start, at.end))} ${g.tr} Tr`] : [at.start, at.end, '']); };
     const color = (c) => c.ink || (c.ink = seen(inkOf(c.sp, c.v)));
     const grow = (x, y) => { path ||= [1e9, 1e9, -1e9, -1e9, 0]; const X = g.m[0] * x + g.m[2] * y + g.m[4], Y = g.m[1] * x + g.m[3] * y + g.m[5]; if (X < path[0]) path[0] = X; if (Y < path[1]) path[1] = Y; if (X > path[2]) path[2] = X; if (Y > path[3]) path[3] = Y; path[4]++; cur = [X, Y]; };
     // 線條的實際走向（刀線、折線要用），曲線切成短線段
@@ -251,14 +261,14 @@ function inspectPage(page, hidden, drop = null) {
       if (ink && !off && g.tr !== 3 && g.tr !== 7) {
         const outline = g.tr % 4 === 1, c = color(outline ? g.s : g.f);
         fonts.set(g.font.name, { emb: g.font.emb, n: (fonts.get(g.font.name)?.n || 0) + 1 });
-        push({ t: 'text', box: cross(boxOf(M, 0, g.rise - 0.2 * g.fs, w, g.rise + 0.72 * g.fs), g.clip), ink: c, size, font: g.font, op: g.op, n });
+        push({ ...tag(), t: 'text', box: cross(boxOf(M, 0, g.rise - 0.2 * g.fs, w, g.rise + 0.72 * g.fs), g.clip), ink: c, size, font: g.font, op: g.op, n });
       }
       tm = mul([1, 0, 0, 1, w, 0], tm);
     };
     const nl = (x, y) => { tlm = mul([1, 0, 0, 1, x, y], tlm || [1, 0, 0, 1, 0, 0]); tm = tlm; };
     const setC = (k, sp, v) => { g[k] = { sp, v }; };
     const comps = (a) => a.filter((x) => typeof x === 'number');
-    const image = (d, sp, w, h) => { const b = boxOf(g.m, 0, 0, 1, 1), W = Math.hypot(g.m[0], g.m[1]), H = Math.hypot(g.m[2], g.m[3]); push({ t: 'image', box: cross(b, g.clip), sp, w, h, dpi: Math.min(w / (W / 72 || 1), h / (H / 72 || 1)), ink: sp ? null : color(g.f) }); };
+    const image = (d, sp, w, h) => { const b = boxOf(g.m, 0, 0, 1, 1), W = Math.hypot(g.m[0], g.m[1]), H = Math.hypot(g.m[2], g.m[3]); push({ ...tag(), t: 'image', box: cross(b, g.clip), sp, w, h, dpi: Math.min(w / (W / 72 || 1), h / (H / 72 || 1)), ink: sp ? null : color(g.f) }); };
     for (at of readOps(bytes)) {
       const { op, args: a } = at;
       if (--budget < 0) break;
@@ -303,22 +313,22 @@ function inspectPage(page, hidden, drop = null) {
         case 'T*': nl(0, -g.tl); break;
         case 'TL': g.tl = a[0]; break; case 'Tc': g.tc = a[0]; break; case 'Tw': g.tw = a[0]; break;
         case 'Tz': g.tz = a[0] / 100; break; case 'Ts': g.rise = a[0]; break; case 'Tr': g.tr = a[0]; break;
-        case 'Tj': show(a[0]); break;
-        case "'": nl(0, -g.tl); show(a[0]); break;
-        case '"': g.tw = a[0]; g.tc = a[1]; nl(0, -g.tl); show(a[2]); break;
-        case 'TJ': for (const s of a[0] || []) { if (typeof s === 'number') { if (tm) tm = mul([1, 0, 0, 1, (-s / 1000) * g.fs * g.tz, 0], tm); } else show(s); } break;
+        case 'Tj': { const n0 = items.length; show(a[0]); lose(n0, 'text'); break; }
+        case "'": { const n0 = items.length; nl(0, -g.tl); show(a[0]); lose(n0, 'text'); break; }
+        case '"': g.tw = a[0]; g.tc = a[1]; { const n0 = items.length; nl(0, -g.tl); show(a[2]); lose(n0, 'text'); } break;
+        case 'TJ': { const n0 = items.length; for (const s of a[0] || []) { if (typeof s === 'number') { if (tm) tm = mul([1, 0, 0, 1, (-s / 1000) * g.fs * g.tz, 0], tm); } else show(s); } lose(n0, 'text'); break; }
         case 'BMC': case 'BDC': { const o = op === 'BDC' && a[0]?.name === 'OC' ? dictOf(get(res, 'Properties'))?.get(N(a[1]?.name || '-')) : null, h = !!o && isHidden(o), nm = o && layerName(o); marks.push([h, nm]); if (h) off++; if (nm) layers.push(nm); break; }
         case 'EMC': { const e = marks.pop(); if (e?.[0]) off--; if (e?.[1]) layers.pop(); break; }
-        case 'sh': if (!off) { const d = dictOf(get(get(res, 'Shading'), a[0]?.name)), sp = d && spaceOf(d.lookup(N('ColorSpace')), res); if (sp?.inks) for (const x of sp.inks) if (x[0] === '+') spots.add(x.slice(1)); if (d) push({ t: 'shade', box: g.clip.slice(), sp }); } break;
-        case 'BI': { const d = a[0], cs = d.CS || d.ColorSpace, mask = d.IM === true || d.ImageMask === true; if (!off) image(null, mask || !cs ? null : spaceOf(cs, res), d.W || d.Width || 1, d.H || d.Height || 1); break; }
+        case 'sh': if (!off) { const d = dictOf(get(get(res, 'Shading'), a[0]?.name)), sp = d && spaceOf(d.lookup(N('ColorSpace')), res); if (sp?.inks) for (const x of sp.inks) if (x[0] === '+') spots.add(x.slice(1)); if (d) { const n0 = items.length; push({ ...tag(), t: 'shade', box: g.clip.slice(), sp, ink: sp?.kind && meanInk(d, sp) }); lose(n0); } } break;
+        case 'BI': { const d = a[0], cs = d.CS || d.ColorSpace, mask = d.IM === true || d.ImageMask === true; if (!off) image(null, mask || !cs ? null : spaceOf(cs, res), d.W || d.Width || 1, d.H || d.Height || 1); break; } // 內嵌圖片不拿掉
         case 'Do': {
           const x = get(get(res, 'XObject'), a[0]?.name), d = dictOf(x);
           if (!d || off || isHidden(d.get(N('OC')))) break;
           if (nameOf(get(d, 'Subtype')) === 'Image') {
-            const mask = get(d, 'ImageMask') === L.PDFBool.True, cs = d.lookup(N('ColorSpace'));
+            const n0 = items.length, mask = get(d, 'ImageMask') === L.PDFBool.True, cs = d.lookup(N('ColorSpace'));
             const sp = mask ? null : cs ? spaceOf(cs, res) : SPACES.rgb, base = sp?.kind === 'indexed' ? sp.base : sp;
             if (base?.inks) for (const s of base.inks) if (s[0] === '+') spots.add(s.slice(1));
-            image(d, base, numOf(get(d, 'Width')) || 1, numOf(get(d, 'Height')) || 1);
+            image(d, base, numOf(get(d, 'Width')) || 1, numOf(get(d, 'Height')) || 1); lose(n0);
           } else if (depth < 12) {
             const m = nums(get(d, 'Matrix')) || [1, 0, 0, 1, 0, 0], bb = nums(get(d, 'BBox')), G = { ...g, m: mul(m, g.m) };
             if (bb) G.clip = cross(g.clip, boxOf(G.m, bb[0], bb[1], bb[2], bb[3])) || [0, 0, 0, 0];
@@ -331,8 +341,8 @@ function inspectPage(page, hidden, drop = null) {
       }
     }
     if (kill.length && save) {
-      const out = [], enc = new TextEncoder(); let from = 0;
-      for (const [s, e, op] of kill) { out.push(bytes.subarray(from, s), enc.encode(`${op}\n`)); from = e; }
+      const out = []; let from = 0;
+      for (const [s, e, op] of kill) { out.push(bytes.subarray(from, s), Uint8Array.from(`${op}\n`, (c) => c.charCodeAt(0))); from = e; }
       out.push(bytes.subarray(from));
       const all = new Uint8Array(out.reduce((n, p) => n + p.length, 0)); let k = 0;
       for (const p of out) { all.set(p, k); k += p.length; }

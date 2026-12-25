@@ -3,6 +3,7 @@
 // 所以先看名稱，沒有名稱再看幾何關係（外圍封閉的是刀線、裡面兩端接到刀線的是折線），判斷結果都可以由使用者更改。
 // 座標是 PDF 的 pt；區域判斷用一張約 0.25 mm 的格子圖
 import { MM, cross, mm } from './preflight.js';
+import { partNamed } from './layers.js';
 
 const NAME = {
   fold: /fold|crease|scor(e|ing)|perf|折|摺|壓線|壓痕|騎縫|撕/i,
@@ -26,6 +27,7 @@ function colorOf(k) {
 // 一個物件屬於哪一組線；不是線條就回傳 null
 export function groupKey(o, c = null) {
   if (!o.geo || !(o.t === 'line' ? o.lw < 3.5 : o.thin) || !o.ink || o.ink.none || o.ink.all) return null;
+  if (partNamed(o.layer) && !named(o.layer)) return null; // 白墨、打凸、標示這些圖層裡的線不是刀模
   c ||= colorOf(o.ink);
   return c.white ? null : [c.label, o.dash ? 'd' : 's', named(o.layer) ? o.layer : ''].join('|');
 }
@@ -145,7 +147,17 @@ function guess(groups, info) {
       if (score && (!best || score > best.score)) best = { score, cut: c.g, fold: f };
     }
   }
-  if (best) { set(best.cut, 'cut'); set(best.fold, 'fold'); return { role, sure: false }; }
+  if (best) {
+    set(best.cut, 'cut'); set(best.fold, 'fold');
+    // 另一個顏色的折線（反折線常用不同顏色）：純色、那個圖層只有線條，而且每一段都在成品裡面、兩端接在刀線上
+    const near = distance(closed.find((c) => c.g === best.cut).r, best.cut.segs), reg = closed.find((c) => c.g === best.cut).r, mixed = new Set(info.items.filter((o) => o.layer && o.t !== 'line').map((o) => o.layer));
+    for (const f of cand) {
+      if (f === best.cut || f === best.fold || !(f.pure || f.spot) || f.items.some((o) => !o.layer || mixed.has(o.layer))) continue;
+      const long = f.segs.filter((s) => s[4] > 4 * MM), end = long.reduce((n, s) => n + (near(s[0], s[1]) < 0.8 * MM) + (near(s[2], s[3]) < 0.8 * MM), 0);
+      if (long.length && end > long.length * 1.7 && long.every((s) => reg.at((s[0] + s[2]) / 2, (s[1] + s[3]) / 2) === 3)) set(f, 'fold');
+    }
+    return { role, sure: false };
+  }
   // 刀線與折線同色（或只有刀線）：外圍有一圈出血線，或是用不會拿來印的純色畫出外形與裡面的折線
   for (const c of closed) {
     const { cut, fold } = split(c.g.segs, c.r); const odd = c.r.share < 0.97, inner = total(fold) >= 30 * MM; // odd：外形不是單純的矩形

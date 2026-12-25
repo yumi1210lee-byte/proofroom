@@ -218,6 +218,9 @@ details.adv > .adv-body { display: grid; gap: 10px; margin-top: 12px; }
 .own-fold { display: grid; gap: 10px; }
 .own-fold .grp-label { margin-bottom: 0; }
 .seg.two { display: grid; grid-template-columns: 1fr 1fr; }
+.seg.two.three { grid-template-columns: 1fr 1fr 1fr; }
+.fold-lid { margin-top: 10px; }
+.fold-lid output { font-size: 13px; text-align: right; color: var(--muted); }
 .seg.two button { padding: 6px 2px; font-size: 13px; }
 .fold-map { display: grid; place-items: center; padding: 10px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--stage); }
 .fold-map svg { display: block; width: 100%; max-height: 240px; }
@@ -265,6 +268,10 @@ details.adv > .adv-body { display: grid; gap: 10px; margin-top: 12px; }
 .dd-lines { display: grid; gap: 6px; margin-top: 8px; }
 .dd-line { display: grid; grid-template-columns: 30px minmax(0, 1fr) 128px; gap: 10px; align-items: center; padding: 4px 6px; margin: 0 -6px; border-radius: 8px; }
 .dd-line:hover, .dd-line:focus-within { background: var(--panel-2); }
+.dd-line > i { width: 20px; height: 20px; justify-self: center; border-radius: 6px; border: 1px solid var(--line-2); }
+.dd-parts .dd-line { grid-template-columns: 30px minmax(0, 1fr) 150px; }
+.dd-parts .row { margin-top: 10px; }
+.dd-parts > .hint { margin-top: 8px; }
 .dd-line svg { width: 30px; height: 10px; border-radius: 3px; background: #e9e7e1; }
 .dd-line path { stroke-width: 2; }
 .dd-line label { font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

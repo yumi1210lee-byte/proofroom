@@ -6,7 +6,8 @@ import { openFile, MM } from './preflight.js';
 import { aiToPdf } from './aifile.js';
 import { openPdfData, loadArt } from './artwork.js';
 import { findDie, groupKey } from './diecheck.js';
-import { canFold, foldSheet, frontOf, isThick, posedAs, POSE } from './foldup.js';
+import { partsOf, partOf, partNamed } from './layers.js';
+import { canFold, foldSheet, frontOf, isBook, isThick, posedAs, POSE } from './foldup.js';
 import { Net, TOL, inRing, bboxOf, innerPoint } from './net.js';
 
 /* ---------- 線條整理 ---------- */
@@ -128,6 +129,13 @@ function longOnes(l, walls) {
   l.forEach((s, i) => { const k = root(id[i][0]); if (!by.has(k) && (edge(s[0], s[1]) || edge(s[2], s[3]))) by.add(k); });
   return l.filter((_, i) => { const k = root(id[i][0]), n = sum.get(k); return n > 25 || (n > 3 && by.has(k)); });
 }
+// 零星的碎線丟掉；圓角是許多短線段接成的，要看整條的長度
+function notCrumbs(l) {
+  const net = new Net(0.08), id = l.map((s) => [net.at(s[0], s[1]), net.at(s[2], s[3])]), up = net.x.map((_, i) => i), root = (v) => { while (up[v] !== v) v = up[v] = up[up[v]]; return v; }, sum = new Map();
+  for (const [a, b] of id) up[root(a)] = root(b);
+  l.forEach((s, i) => { const k = root(id[i][0]); sum.set(k, (sum.get(k) || 0) + len(s)); });
+  return l.filter((_, i) => sum.get(root(id[i][0])) > 0.8);
+}
 // 折線與沒有封閉的刀線只留在紙張裡面的部分；再用折線把紙張分成一片一片（安排範例圖案用；折立體的分片在 foldup.js）
 function foldsOf({ rings, holes }, slits, fold, tol) {
   const edge = (r) => r.map((p, i) => { const q = r[(i + 1) % r.length]; return [p[0], p[1], q[0], q[1], 1]; });
@@ -136,7 +144,7 @@ function foldsOf({ rings, holes }, slits, fold, tol) {
   const lines = joinDashes(fold).slice(0, 4000);
   const pick = (net, kind) => [...net.edges.values()].filter((e) => e.kind === kind).map((e) => [net.x[e.a], net.y[e.a], net.x[e.b], net.y[e.b]]).filter((s) => paper((s[0] + s[2]) / 2, (s[1] + s[3]) / 2));
   const net = new Net(tol).add([...walls, ...slits.map((s) => [...s, 2]), ...lines.map((s) => [...s, 3])]);
-  const folds = longOnes(joinDashes(pick(net, 3), 0.3), [...walls, ...slits]), cuts = joinDashes(pick(net, 2), 0.05).filter((s) => len(s) > 0.8);
+  const folds = longOnes(joinDashes(pick(net, 3), 0.3), [...walls, ...slits]), cuts = notCrumbs(joinDashes(pick(net, 2), 0.05));
   // 折線常常差一點才碰到刀線，往兩端延長一些再分片
   const grow = folds.map((s) => { const l = len(s), k = l > 4 ? 2 / l : 0, dx = (s[2] - s[0]) * k, dy = (s[3] - s[1]) * k; return [s[0] - dx, s[1] - dy, s[2] + dx, s[3] + dy, 3]; });
   const cell = new Net().add([...walls, ...cuts.map((s) => [...s, 2]), ...grow]);
@@ -156,11 +164,11 @@ export async function openDie(file) {
   if (ext === 'dxf') throw say('目前還不支援 DXF，請先轉存成 PDF 或 SVG 再上傳。');
   if (/%PDF-/.test(head)) {
     const ai = await aiToPdf(file), d = await openFile(ai?.file || file);
-    return { name: file.name, count: d.count, missing: ai?.missing || null, page: (i) => ({ info: d.inspect(i), real: true }), art: (i, die, box) => pdfArt(d, i, die, box, file.name) };
+    return { name: file.name, count: d.count, missing: ai?.missing || null, page: (i) => ({ info: d.inspect(i), real: true }), art: (i, die, box, parts) => splitArt((drop, mask, nm) => pdfArt(d, i, drop, mask, box, nm), die, parts, file.name) };
   }
   if (ext === 'svg' || /<svg[\s>]/i.test(head)) {
     const s = await openSvg(file);
-    return { name: file.name, count: 1, page: () => s, art: (i, die, box) => svgArt(s, die, box, file.name) };
+    return { name: file.name, count: 1, page: () => s, art: (i, die, box, parts) => splitArt((drop, mask, nm) => svgArt(s, drop, mask, box, nm), die, parts, file.name) };
   }
   if (ext === 'ai' || ext === 'eps') throw say(ext === 'ai' ? '這個 AI 檔沒有 PDF 內容。請在 Illustrator 另存時勾選「建立 PDF 相容檔案」，或存成 PDF、SVG。' : '瀏覽器讀不到 EPS，請存成 PDF 或 SVG 再上傳。');
   throw say('刀模要用向量檔（PDF、AI 或 SVG）才讀得到線條；圖片檔請在「圖稿」步驟上傳。');
@@ -172,14 +180,17 @@ function viewOf(info) {
   return { 0: (x, y) => [(x - x0) * k, (y1 - y) * k], 90: (x, y) => [(y - y0) * k, (x - x0) * k], 180: (x, y) => [(x1 - x) * k, (y - y0) * k], 270: (x, y) => [(y1 - y) * k, (x1 - x) * k] }[info.rotate || 0];
 }
 // 一頁的線條與外形；roles 是使用者改過的用途
-export function readDie(src, i, roles = {}) {
+// uses：使用者改過的圖層用途 { 圖層: 代號 }（見 layers.js）
+export function readDie(src, i, roles = {}, uses = {}) {
   const { info, real } = src.page(i), T = viewOf(info), go = (l) => l.map((s) => [...T(s[0], s[1]), ...T(s[2], s[3])]);
   let die = findDie(info, roles), auto = null;
   if (die && !die.on && !Object.keys(roles).length) { auto = guessDie(die.groups, go); if (auto) die = findDie(info, auto); }
   else if (die?.on && !Object.keys(roles).length) { auto = splitMix(die.groups, go); if (auto) die = findDie(info, auto); }
-  if (!die) return { info, real, die: null, groups: [], shape: shapeOf([], []) };
+  if (!die) return { info, real, die: null, groups: [], parts: { list: [] }, shape: shapeOf([], []) };
   const groups = die.groups.map((g) => ({ ...g, lines: go(g.segs) })), mix = groups.some((g) => g.role === 'mix') ? freeLoops(go(die.cut), go(die.fold)) : [go(die.cut), go(die.fold)], shape = shapeOf(...mix, snapOf(die));
-  return { info, real, die, auto, groups, shape, art: hasArt(info, die, T, shape) };
+  const b = die.box, e = 2 * MM, line = lineTest(die), parts = shape.ok && die.hits ? partsOf(info.items, { inside: die.hits, covers: (q) => q[0] <= b[0] + e && q[1] <= b[1] + e && q[2] >= b[2] - e && q[3] >= b[3] - e, skip: line }) : { list: [] };
+  for (const p of parts.list) p.role = uses[p.key] || p.role;
+  return { info, real, die, auto, groups, shape, parts, art: hasArt(info, die, T, shape, parts) };
 }
 // 檔案檢查那邊沒把握就不判斷；這裡使用者會自己確認，所以猜得積極一點：圍得起來的當刀線，紙張裡面的當折線
 function guessDie(groups, go) {
@@ -229,8 +240,9 @@ function snapOf(die) {
   return l.length && n > die.cut.length * 0.3 ? Math.min(0.8, Math.max(TOL, l[Math.floor(l.length * 0.8)] * 1.7)) : TOL;
 }
 // 檔案裡有沒有圖稿：成品範圍裡有一定面積的底色或圖片
-function hasArt(info, die, T, shape) {
+function hasArt(info, die, T, shape, parts) {
   if (!shape.ok || !die.items) return false;
+  if (parts.list.some((p) => p.role !== 'art' && p.role !== 'none')) return true; // 有白墨或加工的圖層
   const l = info.items.filter((o) => !die.items.has(o) && ['fill', 'image', 'shade'].includes(o.t) && !o.thin && o.box && !o.ink?.white).map((o) => { const a = T(o.box[0], o.box[1]), b = T(o.box[2], o.box[3]); return [Math.min(a[0], b[0]) - shape.box[0], Math.min(a[1], b[1]) - shape.box[1], Math.max(a[0], b[0]) - shape.box[0], Math.max(a[1], b[1]) - shape.box[1]]; });
   let n = 0, k = 0;
   if (l.length) for (let i = 0; i < 24; i++) for (let j = 0; j < 24; j++) { const x = ((i + 0.5) / 24) * shape.w, y = ((j + 0.5) / 24) * shape.h; if (!shape.rings.some((r) => inRing(r, x, y))) continue; n++; if (l.some((b) => x > b[0] && x < b[2] && y > b[1] && y < b[3])) k++; }
@@ -239,24 +251,40 @@ function hasArt(info, die, T, shape) {
 
 /* ---------- 檔案裡的圖稿：拿掉刀模線後單獨轉成圖 ---------- */
 
-const drops = (die) => { const s = new Set([...die.groups.filter((g) => g.role !== 'none').map((g) => g.key), ...(die.guides || []).map((g) => g.key)]); return (o) => s.has(groupKey(o)); };
+const lineTest = (die) => { const s = new Set([...die.groups.filter((g) => g.role !== 'none').map((g) => g.key), ...(die.guides || []).map((g) => g.key)]); return (o) => s.has(groupKey(o)); };
 const PAD = 3; // 四周多帶 3 mm 出血
 const toPNG = (c) => new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(say('圖稿太大，瀏覽器無法處理。'))), 'image/png'));
 // box：外形在頁面上的位置（mm，看到的方向）
-async function pdfArt(doc, i, die, box, name) {
-  const pdf = await openPdfData(await doc.without(i, drops(die))), pg = await pdf.getPage(1), w = box[2] - box[0] + 2 * PAD, h = box[3] - box[1] + 2 * PAD;
-  const s = Math.min(300 / 25.4, 6000 / Math.max(w, h), Math.sqrt(16e6 / (w * h))), scale = s / MM, c = document.createElement('canvas');
+// 照圖層的用途各轉一張：回傳 { art, white, layers: [{ type, name, img }] }。白墨與加工只看範圍，一律轉成黑色
+async function splitArt(cut, die, parts, name) {
+  const line = lineTest(die), of = new Map(parts.list.map((p) => [p.key, p.role])), role = (o) => of.get(partOf(o)) || 'art', out = { art: null, white: null, layers: [] };
+  for (const r of new Set(['art', ...of.values()])) {
+    if (r === 'none') continue;
+    const names = parts.list.filter((p) => p.role === r).map((p) => p.name || '未命名圖層'); if (!names.length && of.size) continue;
+    const img = await cut((o) => line(o) || role(o) !== r, r !== 'art', r === 'art' ? name : `${names.join('＋')}（${name}）`);
+    if (r === 'art') out.art = img; else if (r === 'white') out.white = img; else out.layers.push({ type: r, name: names.join('＋'), img });
+  }
+  return out;
+}
+const blacken = (c) => { const g = c.getContext('2d'); g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height); g.restore(); };
+async function pdfArt(doc, i, drop, mask, box, name) {
+  const pdf = await openPdfData(await doc.without(i, drop)), pg = await pdf.getPage(1), w = box[2] - box[0] + 2 * PAD, h = box[3] - box[1] + 2 * PAD;
+  const s = Math.min(300 / 25.4, 6000 / Math.max(w, h), Math.sqrt((mask ? 9e6 : 16e6) / (w * h))), scale = s / MM, c = document.createElement('canvas');
   c.width = Math.round(w * s); c.height = Math.round(h * s);
   await pg.render({ canvasContext: c.getContext('2d'), viewport: pg.getViewport({ scale, offsetX: -(box[0] - PAD) * s, offsetY: -(box[1] - PAD) * s }), background: 'rgba(0,0,0,0)' }).promise;
+  if (mask) blacken(c);
   const blob = await toPNG(c); c.width = c.height = 0; pdf.destroy();
   return { ...(await loadArt(new File([blob], name, { type: 'image/png' }))), vector: true, phys: { w, h } };
 }
-async function svgArt(src, die, box, name) {
-  const root = parseSvg(src.text), drop = drops(die), w = box[2] - box[0] + 2 * PAD, h = box[3] - box[1] + 2 * PAD;
+async function svgArt(src, drop, mask, box, name) {
+  const root = parseSvg(src.text), w = box[2] - box[0] + 2 * PAD, h = box[3] - box[1] + 2 * PAD;
   for (const o of src.info.items) if (o.n !== undefined && drop(o)) root.querySelector(`[data-pr="${o.n}"]`)?.remove();
   root.setAttribute('viewBox', [src.vb[0] + (box[0] - PAD) / src.k, src.vb[1] + (box[1] - PAD) / src.k, w / src.k, h / src.k].join(' '));
   root.setAttribute('width', w); root.setAttribute('height', h); root.setAttribute('preserveAspectRatio', 'none');
-  return { ...(await loadArt(new File([new XMLSerializer().serializeToString(root)], name, { type: 'image/svg+xml' }))), phys: { w, h } };
+  const a = await loadArt(new File([new XMLSerializer().serializeToString(root)], name, { type: 'image/svg+xml' }));
+  if (!mask) return { ...a, phys: { w, h } };
+  const c = document.createElement('canvas'); c.width = a.img.naturalWidth; c.height = a.img.naturalHeight; c.getContext('2d').drawImage(a.img, 0, 0); blacken(c);
+  return { ...(await loadArt(new File([await toPNG(c)], name, { type: 'image/png' }))), vector: true, phys: { w, h } };
 }
 
 /* ---------- SVG ---------- */
@@ -301,15 +329,16 @@ async function openSvg(file) {
     for (const e of root.querySelectorAll('path,line,polyline,polygon,rect,circle,ellipse,image,text')) {
       if (e.closest(SKIP) || n > 30000) continue;
       const cs = view.getComputedStyle(e); if (cs.display === 'none') continue;
-      let op = 1, hid = false, layer = null;
+      let op = 1, hid = false, layer = null, any = null;
       for (let q = e; q && q !== root; q = q.parentNode) {
         const s = q === e ? cs : view.getComputedStyle(q); if (s.display === 'none') hid = true; op *= parseFloat(s.opacity) || 0;
-        for (const a of [q.getAttribute('inkscape:label'), q.getAttribute('data-name'), q.id, q.getAttribute('class')]) if (a && !layer && groupKey.named(clean(a))) layer = clean(a);
+        for (const a of [q.getAttribute('inkscape:label'), q.getAttribute('data-name'), q.id, q.getAttribute('class')]) if (a && !layer && (groupKey.named(clean(a)) || partNamed(clean(a)))) layer = clean(a);
+        if (q.nodeName === 'g') any = clean(q.getAttribute('inkscape:label') || q.getAttribute('data-name') || q.id || '') || any; // 都認不出來時用最外層群組的名字
       }
       if (hid || op < 0.02) continue;
       const M = inv.multiply(e.getScreenCTM()), P = (x, y) => [(M.a * x + M.c * y + M.e - vb[0]) * k * MM, H - (M.b * x + M.d * y + M.f - vb[1]) * k * MM];
       e.setAttribute('data-pr', n);
-      const base = { n: n++, layer, op: true, a: 1 };
+      const base = { n: n++, layer: layer || any, op: true, a: 1 };
       if (e.nodeName === 'image' || e.nodeName === 'text') { const b = e.getBBox(), a = P(b.x, b.y), c = P(b.x + b.width, b.y + b.height); items.push({ ...base, t: e.nodeName, box: boxOf([a, c]), ink: { rgb: [0, 0, 0] } }); continue; }
       const geo = []; let b = [1e9, 1e9, -1e9, -1e9];
       flatten(e, (x1, y1, x2, y2) => { const a = P(x1, y1), c = P(x2, y2); geo.push(a[0], a[1], c[0], c[1]); b = [Math.min(b[0], a[0], c[0]), Math.min(b[1], a[1], c[1]), Math.max(b[2], a[0], c[0]), Math.max(b[3], a[1], c[1])]; });
@@ -465,6 +494,7 @@ function creases(d, lines, t) {
 export const CUSTOM = {
   id: 'custom', group: 'custom', own: true, name: '自訂刀模', sub: '上傳自己的刀模', gsm: 350, fields: [], open: 0,
   bulky: isThick, // 折好的盒子不疊起來，在桌面上排開
+  book: isBook, // 書型盒的封面可以翻開
   foldable: canFold, // 有折線才有「折起／攤平」
   upright: (d, open = 0) => open < 0.9 && canFold(d) && posedAs(d) === 'stand',
   dims: { blank: 1, w: 100, h: 100, rings: [[0, 0, 100, 0, 100, 100, 0, 100]], holes: [], folds: [], slits: [], panels: [[0, 0, 100, 100]] },
@@ -478,7 +508,7 @@ export const CUSTOM = {
   build(k) {
     const g = new THREE.Group(), { d, t } = k;
     if (canFold(d)) {
-      const { group, still } = foldSheet(d, t, k.mats, 1 - k.open, { pose: posedAs(d), turn: d.turn || 0 });
+      const { group, still } = foldSheet(d, t, k.mats, 1 - k.open, { pose: posedAs(d), turn: d.turn || 0, lid: k.lid || 0 });
       if (still.length) group.add(creases(d, still, t));
       return group;
     }

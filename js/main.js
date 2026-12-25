@@ -15,6 +15,7 @@ import { PAPERS, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES
 import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
+import { PART_ROLES } from './layers.js';
 import { DIE_ACCEPT, sampleDie, validDie, rescale, foldsLike } from './custom.js';
 import { foldPanel } from './foldui.js';
 import { askDie } from './diedialog.js';
@@ -100,6 +101,7 @@ const state = {
   light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, backWall: false, wallGap: 0.6, wallColor: null, mount: 'clips', hangGap: 0.18, frameTone: 'black',
   spreadSaved: null, // 「歌本攤開」構圖暫時改掉的設定，換回其他構圖時還原
   view: '3d', dieSide: 'out', dieArt: true, dieFinish: true, dieSafe: true,
+  lid: 0, // 書型盒的封面打開幾度（0 = 闔上）
   bkOpen: 1, // 可翻開的歌本翻開多少（0 = 闔上，1 = 攤平在「攤開頁面」）
   bkFan: 0.6, // 翻開途中其他頁面跟著散開的程度
   // 影片：動畫、鏡頭運動、速度、影格率、首尾相接、自動取景
@@ -128,7 +130,7 @@ const canOpen = () => product().open !== undefined && (!product().foldable || pr
 const paper = () => PAPERS.find((p) => p.id === state.paper);
 // 這個品項可以選的紙：紅包袋用紅包專用紙（紙的原色當底），另外留模造紙給紅色用印的；其他品項不列紅包紙
 const papersFor = (P) => (P.redPaper ? [...PAPERS.filter((p) => p.red), PAPERS.find((p) => p.id === 'uncoated')] : PAPERS.filter((p) => !p.red));
-const whiteMode = () => state.white[state.paper] || paper().white || 'none';
+const whiteMode = () => state.white[state.paper] || (paper().white && Object.values(state.whiteArt).some(Boolean) ? 'upload' : paper().white) || 'none'; // 已經有白墨圖層的，換到別種紙也照用
 // 切邊與沒有印刷的紙面：銀箔卡是白卡紙芯
 const coreColor = () => paper().core || state.paperColor || paper().color;
 const lamination = () => LAMINATIONS.find((l) => l.id === state.lam);
@@ -677,7 +679,7 @@ function rebuildGeometry(frame, recenter = frame) {
   syncCore();
   syncPageSlider();
   const k = {
-    d: dims(), t, open: state.open, discOut: state.disc, bkOpen: state.bkOpen, bkFan: state.bkFan, discLift: anim.discLift, pageArt, labelTex, discTex,
+    d: dims(), t, open: state.open, lid: state.lid, discOut: state.disc, bkOpen: state.bkOpen, bkFan: state.bkFan, discLift: anim.discLift, pageArt, labelTex, discTex,
     plainMat: mats.plain, pageMat: mats.page, paperMat: mats.paperPlain,
     layout, mats,
     // 展開圖貼圖的寬度（px）：依即將產生的材質解析度計算，不讀目前的貼圖（換版面時暫時是 1 px 的素色紙）
@@ -697,7 +699,7 @@ function rebuildGeometry(frame, recenter = frame) {
     flipper.rotation[upright ? 'z' : 'y'] = flipped ? Math.PI : 0;
     // 裱框掛在牆上時，唱片／光碟收在封套裡
     const framed = onWall() && state.mount.startsWith('frame');
-    flipper.add(P.build({ ...k, flipped, onWall: onWall(), open: ov.open ?? k.open, discOut: ov.disc ?? (framed ? 0 : k.discOut), bkOpen: ov.bkOpen ?? k.bkOpen, discLift: ov.lift ?? k.discLift }));
+    flipper.add(P.build({ ...k, flipped, onWall: onWall(), open: ov.open ?? k.open, lid: ov.lid ?? k.lid, discOut: ov.disc ?? (framed ? 0 : k.discOut), bkOpen: ov.bkOpen ?? k.bkOpen, discLift: ov.lift ?? k.discLift }));
     const placed = flipped && !upright ? settle(flipper) : flipper;
     return onWall() && !upright ? mountOnWall(placed) : placed;
   };
@@ -824,7 +826,7 @@ function compositionsFor(P, d) {
 }
 function allCompositions(P, d) {
   const list = [['single', '單品（依目前的開合與視角）'], ['pair', '正反面並排'], ['diag', '對角雙件']];
-  if (canOpen()) list.push(['openClosed', `${P.own ? '折起＋攤平' : '闔上＋打開'}（${onFeet(P, d) ? '並排' : '對角'}）`]);
+  if (canOpen()) list.push(['openClosed', `${P.book?.(d) ? '闔上＋翻開封面' : P.own ? '折起＋攤平' : '闔上＋打開'}（${onFeet(P, d) ? '並排' : '對角'}）`]);
   if (P.disc !== undefined) list.push(['reveal', '唱片／光碟抽出一半'], ['revealPair', '一件收好＋一件抽出（並排）']);
   if (P.id === 'digipak' && d.booklet !== 'none') list.push(['spread', '歌本攤開（黏貼式，參考圖）']);
   const up = onFeet(P, d); // 立著的盒子不疊起來，改成在桌面上排開
@@ -1033,6 +1035,11 @@ function arrange(root, instance, comp) {
       break;
     }
     case 'openClosed': {
+      if (product().book?.(dims())) { // 書型盒：封面往左翻，翻開的放左邊才不會擋到闔上的
+        const a = { open: 0, lid: 0 }, b = { open: 0, lid: state.lid > 20 ? state.lid : 120 }, wa = measure(a).w, wb = measure(b).w, g = wa * 0.16;
+        put(b, -(wa + g) / 2, 0); put(a, (wb + g) / 2, 0);
+        break;
+      }
       // 依闔上與全開各自的佔地錯開，上下間距至少兩者半高相加再留一點空，打開的蓋子不會壓到另一件
       const closed = measure({ open: 0 }), opened = measure({ open: 1 });
       if (up) {
@@ -2383,28 +2390,50 @@ async function openOwn(file) {
     const r = await askDie(file, file ? null : ownDie, () => busy());
     if (!r) return;
     ownDie = { ...r.state, sig: ownSig(r.dims) };
-    const art = r.art ? await (busy('取出檔案裡的圖稿中'), r.art()) : null;
+    const got = r.art ? await (busy('取出檔案裡的圖稿中'), r.art()) : null;
     const was = file ? null : dims();
     state.dimsBy.custom = was && !was.blank ? { ...r.dims, ...foldsLike(was, r.dims.w / was.w) } : r.dims; // 只調整線條時，折法照舊
-    if (art) { state.art.out = art; hideDemo('out'); }
+    if (!was) { state.lid = 0; if (!got) dropFileArt(); }
+    const news = got && putFileArt(got, !!was);
     productCat = 'custom';
     selectProduct('custom');
+    renderPapers(); renderWhite(); renderLayers(); updateSheetInfo(); updateRail();
     if (canOpen()) foldTo(0, 1); // 先看到展開圖，再折起來
     touch();
+    if (news) toast(`已依圖層放上${news}`);
   } catch (e) { busy(); console.warn(e); alertInline(/[\u4e00-\u9fff]/.test(e.message) ? e.message : '這個檔案的內容無法分析，請另存成 PDF 或 SVG 再試一次。'); }
+}
+// 上一份刀模檔帶進來的白墨與加工，位置是配合那份刀模的
+function dropFileArt() {
+  state.layers = state.layers.filter((L) => L.from !== 'die');
+  delete state.whiteArt.out;
+}
+// 檔案裡的圖稿、白墨與後加工各就各位。有白墨或加工圖層時回傳說明文字
+function putFileArt({ art, white, layers, paper: pid }, again) {
+  if (art) state.art.out = art;
+  const old = again ? state.layers.filter((L) => L.from === 'die') : []; // 重新調整線條時，調過的加工參數留著
+  dropFileArt();
+  if (!white && !layers.length) { if (art) hideDemo('out'); return ''; }
+  state.layers = state.layers.filter((L) => L.src !== 'sample' || TRIMS.includes(L.type)); // 檔案有自己的加工，範例的不留
+  for (const { type, img, name } of layers) { const L = newLayer(type, { src: 'upload', img, imgName: name, from: 'die' }), was = old.find((q) => q.type === type); if (was) Object.assign(L.params, was.params); state.layers.push(L); }
+  if (white) state.whiteArt.out = white;
+  const pap = PAPERS.find((p) => p.id === pid), l = [white && '白墨', ...layers.map((q) => PART_ROLES[q.type])].filter(Boolean);
+  if (pap && pap.id !== state.paper) { state.paper = pap.id; state.paperColor = null; $('#paper-color').value = pap.color; if (!state.lamSet) $('#lam').value = state.lam = 'none'; l.push(`紙材換成${pap.name}`); }
+  if (white && paper().white) state.white[state.paper] = 'upload';
+  return l.join('、');
 }
 // 折起（0）或攤平（1）的過程。形狀變化很大，鏡頭邊折邊調整遠近；從正上方看時順便轉到斜的角度
 let folding = 0;
-function foldTo(to, from = state.open) {
+function foldTo(to, from = state.open, lid = state.lid) {
   if (anim.active) stopAnim();
   endTween();
   const id = (folding = performance.now()), dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1500;
   const at = () => camera.position.clone().sub(controls.target).normalize(), d0 = at(), d1 = to < 0.5 && d0.y > 0.9 ? new THREE.Vector3(...VIEWS.three).normalize() : null;
-  let last = at();
+  let last = at(); const lid0 = state.lid;
   const step = (now) => {
     if (folding !== id) return;
     const u = dur ? clamp((now - id) / dur, 0, 1) : 1, e = u * u * (3 - 2 * u);
-    state.open = from + (to - from) * e; $('#open').value = state.open;
+    state.open = from + (to - from) * e; state.lid = lid0 + (lid - lid0) * e; $('#open').value = state.open;
     rebuildGeometry(false);
     if (last && at().distanceTo(last) < 1e-3) { // 過程中使用者自己轉了畫面，就不再動鏡頭
       if (d1) camera.position.copy(controls.target).add(d0.clone().lerp(d1, e).normalize().multiplyScalar(camera.position.distanceTo(controls.target)));
@@ -2421,7 +2450,8 @@ function fitFold(done) {
   const o = frameOverflow(pts, 0.96); if (o > 1 || (done && o < 0.55)) reframeKeep();
 }
 const ownFold = foldPanel($('#own-fold'), {
-  dims, open: () => state.open, fold: (to) => foldTo(to),
+  dims, open: () => state.open, fold: (to, lid) => foldTo(to, state.open, lid),
+  lid: () => state.lid, setLid: (v) => { state.lid = v; if (state.open > 0) { state.open = 0; $('#open').value = 0; } rebuildGeometry(false); fitFold(); touch(); },
   change: (kind) => {
     renderOwnFold();
     if (kind === 'pose') syncCompList();
@@ -3476,7 +3506,7 @@ function renderPhotoComps() {
     `${compIcon(k, up)}<span>${n.split('（')[0]}</span>`)));
   const notes = {
     spread: '已自動切換為「不附托盤、歌本可翻開、靠近書背」，外盒與歌本攤平。要展示的跨頁在「品項與尺寸」的「攤開頁面」選，各跨頁圖稿在「圖稿」上傳。',
-    openClosed: product().own ? `${up ? '左邊' : '左上'}折起、${up ? '右邊' : '右下'}攤平。` : up ? `左邊闔上、右邊打開${product().group === 'print' ? '；打開多少用畫面下方的「開合」調整' : ''}。` : '左上為闔上、右下為完全打開。',
+    openClosed: product().book?.(dims()) ? '左邊翻開封面、右邊闔上；翻開的角度照「刀模與尺寸」的「封面打開」。' : product().own ? `${up ? '左邊' : '左上'}折起、${up ? '右邊' : '右下'}攤平。` : up ? `左邊闔上、右邊打開${product().group === 'print' ? '；打開多少用畫面下方的「開合」調整' : ''}。` : '左上為闔上、右下為完全打開。',
     fan: up ? '多件圍成弧形、朝向中央；太近時會自動往外移，不會重疊。' : '多件相同的品項，適合展示整套或限定版。',
     stagger: up ? '多件一前一後斜向排開；太近時會自動往外移，不會重疊。' : '多件斜向錯開排成一列，預設正反交錯，一次看到兩面。',
     stack: '一疊卡片加一張展示卡，常用於名片。疊在下面的都是正面朝上、闔上的狀態。',
@@ -3796,7 +3826,7 @@ function toast(msg, action, ms = action ? 8000 : 3600) {
 }
 
 // 會記錄的設定。場景偏好（SCENE_KEYS）各類別共用、另外保存在 localStorage，自動保存時不重複還原
-const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep'];
+const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'lid', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep'];
 const assets = new Map(); // 圖稿代號 → 圖稿；復原時不必重新讀檔
 const assetId = (a) => {
   a._id ||= `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -4241,6 +4271,7 @@ function animCaps() {
   const P = product(), d = dims();
   return {
     open: canOpen(),
+    cover: !!P.book?.(d),
     disc: P.disc !== undefined,
     lift: P.id === 'digipak' && d.tray !== 'none', // 從托盤取出光碟
     booklet: P.id === 'digipak' && bookletOpens(d),
@@ -4249,6 +4280,7 @@ function animCaps() {
 }
 const ANIMS = {
   show: { name: '完整展示（依序打開、取出）', ok: (c) => c.open || c.disc || c.lift },
+  cover: { name: '翻開封面', ok: (c) => c.cover },
   open: { name: '打開與闔上', ok: (c) => c.open },
   takeout: { name: '取出光碟／唱片', ok: (c) => c.disc || c.lift },
   turn: { name: '360° 轉台', ok: () => true },
@@ -4262,18 +4294,21 @@ const ANIM_DISC = 1; // 唱片／光碟抽出的位置（滑桿最右：抽出�
 function buildAnim(id) {
   const c = animCaps(), P = product();
   const openTo = c.lift ? 1 : ANIM_OPEN[P.id] ?? 1; // 取出托盤上的光碟前要先完全攤平
-  const base = { open: state.open, disc: state.disc, bkOpen: state.bkOpen, lift: 0, turn: 0, flip: 0, sweep: 0 };
-  const closed = { ...base, open: c.open ? 0 : base.open, disc: 0, bkOpen: c.booklet ? 0 : base.bkOpen };
+  const base = { open: state.open, lid: state.lid, disc: state.disc, bkOpen: state.bkOpen, lift: 0, turn: 0, flip: 0, sweep: 0 };
+  const closed = { ...base, open: c.open ? 0 : base.open, lid: 0, disc: 0, bkOpen: c.booklet ? 0 : base.bkOpen };
   switch (id) {
     case 'show': {
       const steps = [{ hold: 0.6 }];
-      if (c.open) steps.push({ set: { open: openTo }, dur: 2.0, hold: 0.4 });
+      if (c.cover) steps.push({ set: { lid: 120 }, dur: 2.2, hold: 0.4 });
+      else if (c.open) steps.push({ set: { open: openTo }, dur: 2.0, hold: 0.4 });
       if (c.disc) steps.push({ set: { disc: ANIM_DISC }, dur: 2.4, hold: 0.4 });
       if (c.lift) steps.push({ set: { lift: 1 }, dur: 2.6, hold: 0.4 });
       if (c.booklet) steps.push({ set: { bkOpen: 1 }, dur: 2.4, hold: 0.4 });
       steps.push({ hold: 1.2 });
       return timeline(closed, steps);
     }
+    case 'cover':
+      return timeline({ ...base, open: 0, lid: 0 }, [{ hold: 0.6 }, { set: { lid: 120 }, dur: 2.2, hold: 1.4 }]);
     case 'open': {
       // 可翻開的歌本：外盒打開時歌本保持闔上，外盒完全攤平後歌本才翻開（倒回時先闔上歌本再闔上外盒）
       if (c.booklet) {
@@ -4326,7 +4361,7 @@ function makeSession() {
 // 把動畫狀態套到場景：需要時重建模型，再套上整件的旋轉／翻面姿勢與光源掃動
 function applyAnim(p, { contact = true } = {}) {
   let rebuild = !productObj;
-  for (const k of ['open', 'disc', 'bkOpen']) if (Math.abs(state[k] - p[k]) > 1e-4) { state[k] = p[k]; rebuild = true; }
+  for (const k of ['open', 'lid', 'disc', 'bkOpen']) if (Math.abs(state[k] - p[k]) > 1e-4) { state[k] = p[k]; rebuild = true; }
   if (Math.abs(anim.discLift - p.lift) > 1e-4) { anim.discLift = p.lift; rebuild = true; }
   if (rebuild) { anim.applying = true; rebuildGeometry(false); anim.applying = false; }
   const key = `${p.turn.toFixed(3)},${p.flip.toFixed(4)}`;
@@ -4497,7 +4532,7 @@ function applyCam(k) {
 function startAnim() {
   stopAnim();
   const ses = makeSession();
-  const snap = { open: state.open, disc: state.disc, bkOpen: state.bkOpen, pos: camera.position.clone(), target: controls.target.clone() };
+  const snap = { open: state.open, lid: state.lid, disc: state.disc, bkOpen: state.bkOpen, pos: camera.position.clone(), target: controls.target.clone() };
   anim.active = { ...ses, snap };
   anim.pivot = bounds.getCenter(new THREE.Vector3());
   anim.poseKey = '';
@@ -4505,10 +4540,10 @@ function startAnim() {
   const states = [];
   for (let i = 0; i <= 8; i++) {
     const p = ses.at((ses.dur * i) / 8);
-    const st = { open: p.open, disc: p.disc, bkOpen: p.bkOpen, lift: p.lift };
+    const st = { open: p.open, lid: p.lid, disc: p.disc, bkOpen: p.bkOpen, lift: p.lift };
     if (!states.some((q) => Object.keys(st).every((k) => Math.abs(q[k] - st[k]) < 1e-3))) states.push(st);
   }
-  anim.layout = { states, ref: { open: snap.open, disc: snap.disc, bkOpen: snap.bkOpen, lift: 0 }, puts: [], measures: {} };
+  anim.layout = { states, ref: { open: snap.open, lid: snap.lid, disc: snap.disc, bkOpen: snap.bkOpen, lift: 0 }, puts: [], measures: {} };
   // 取景：取樣整段動畫（含抽出的唱片、取出的光碟、旋轉），讓取景框容納所有畫面
   if (state.video.fit) {
     const box = new THREE.Box3(), pts = [];
@@ -4537,7 +4572,7 @@ function stopAnim() {
   anim.playing = false;
   if (!a) return;
   anim.active = null; anim.bounds = null; anim.pivot = null; anim.discLift = 0; anim.sweep = 0; anim.camDirty = false; anim.layout = null;
-  state.open = a.snap.open; state.disc = a.snap.disc; state.bkOpen = a.snap.bkOpen;
+  state.open = a.snap.open; state.lid = a.snap.lid; state.disc = a.snap.disc; state.bkOpen = a.snap.bkOpen;
   $('#open').value = state.open; $('#disc').value = state.disc; $('#bkopen').value = state.bkOpen;
   rebuildGeometry(false);
   camera.position.copy(a.snap.pos); controls.target.copy(a.snap.target); controls.update();
@@ -4604,10 +4639,10 @@ function compBlocks(comp, c) {
   const multi = !['single', 'reveal'].includes(comp);
   if (multi) b.flip = '多件構圖翻面會整組一起翻轉';
   if (comp === 'pair') {
-    b.show = b.open = b.takeout = '背面那件是翻過來放的，打開或取出會穿過桌面';
+    b.show = b.open = b.cover = b.takeout = '背面那件是翻過來放的，打開或取出會穿過桌面';
   }
   if (comp === 'openClosed') {
-    b.show = b.open = '這個構圖已固定兩件的開合';
+    b.show = b.open = b.cover = '這個構圖已固定兩件的開合';
     if (c.lift) b.takeout = '從托盤取出光碟需要外盒完全攤平';
   }
   if (comp === 'reveal' || comp === 'revealPair') b.show = b.takeout = '這個構圖已固定唱片／光碟抽出的位置';
@@ -4615,7 +4650,7 @@ function compBlocks(comp, c) {
     b.turn = '掛在牆上轉一整圈會穿過牆面';
     if (!isHung()) b.flip ||= '貼在牆上或裱框時不能翻面';
   }
-  if (comp === 'tile') b.show = b.open = b.takeout = '排得很近，打開或取出會壓到旁邊那件';
+  if (comp === 'tile') b.show = b.open = b.cover = b.takeout = '排得很近，打開或取出會壓到旁邊那件';
   if (comp === 'fan' && c.lift) b.show = b.takeout = '堆疊時從托盤取出的光碟會懸空';
   return b;
 }
@@ -4628,7 +4663,7 @@ function renderVideoAnims() {
   // 使用者最後選的動畫（want）在這個構圖可用時就選回它
   const want = state.video.want || state.video.anim;
   state.video.anim = usable.some(([k]) => k === want) ? want : (usable[0] || list[0])[0];
-  $('#vd-anim').innerHTML = list.map(([k, a]) => `<option value="${k}"${blocks[k] ? ' disabled' : ''}>${a.name}${blocks[k] ? '（此構圖不適用）' : ''}</option>`).join('');
+  $('#vd-anim').innerHTML = list.map(([k, a]) => `<option value="${k}"${blocks[k] ? ' disabled' : ''}>${k === 'open' && product().own ? '攤平與折起' : a.name}${blocks[k] ? '（此構圖不適用）' : ''}</option>`).join('');
   $('#vd-anim').value = state.video.anim;
   updateVideoNote();
   syncVideoUI();

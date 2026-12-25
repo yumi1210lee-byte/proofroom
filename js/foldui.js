@@ -1,16 +1,19 @@
 // 自訂刀模「折立體」的設定：小展開圖上點一片當主面、點折線改角度，另外有擺放方向與折起／攤平。
 // 折法的判斷在 foldup.js；使用者改過的只存差別（主面、改過的折線、擺放），沒改過的一律照自動判斷
-import { planOf, suggestPose, posedAs } from './foldup.js';
+import { planOf, suggestPose, posedAs, isBook } from './foldup.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
 const POSES = [['stand', '站立（主面朝前）'], ['lie', '平放（主面朝上）'], ['down', '平放（主面朝下）']];
+const BOOK_POSES = { stand: '站立（封面朝前）', lie: '平放（封面朝下）', down: '平放（封面朝上）' };
 const deg = (v) => `${v > 0 ? '' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
 
 // host：放在哪裡；dims()：目前的刀模；change(kind)：設定改好了（'pose' 要重新取景）；fold(to)：折起（0）或攤平（1）；open()：目前的開合
-export function foldPanel(host, { dims, change, fold, open }) {
+// 書型盒另外有封面打開的角度：lid() 目前幾度、setLid(deg) 直接改、fold(to, lid) 帶動畫
+export function foldPanel(host, { dims, change, fold, open, lid, setLid }) {
   host.innerHTML = `<div class="grp-label">折立體</div>
-    <div class="seg two" role="group" aria-label="折起或攤平"><button type="button" data-to="0">折起來</button><button type="button" data-to="1">攤平</button></div>
+    <div class="seg two" role="group" aria-label="折起或攤平"><button type="button" data-to="0">折起來</button><button type="button" data-to="0" data-lid="120" hidden>翻開封面</button><button type="button" data-to="1">攤平</button></div>
+    <div class="row fold-lid" hidden><label for="fold-lid">封面打開</label><span class="fold-deg"><input id="fold-lid" type="range" min="0" max="180" step="1"><output></output></span></div>
     <div class="fold-map"></div>
     <p class="hint fold-tip"></p>
     <div class="fold-edit" hidden>
@@ -19,7 +22,7 @@ export function foldPanel(host, { dims, change, fold, open }) {
     </div>
     <div class="row"><label for="fold-pose">擺放</label><span class="fold-pose"><select id="fold-pose">${POSES.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select><button type="button" class="btn ghost sm" data-a="turn" title="換一邊朝上">轉 90°</button></span></div>
     <div class="fold-btns"><button type="button" class="btn ghost sm" data-a="all" title="刀模是從內側看的方向畫的，折起來會變成印刷面在裡面，這時候按這裡">全部反向</button><button type="button" class="btn ghost sm" data-a="auto">恢復自動</button></div>`;
-  const $ = (s) => host.querySelector(s), map = $('.fold-map'), range = $('input[type=range]'), num = $('#fold-deg');
+  const $ = (s) => host.querySelector(s), map = $('.fold-map'), range = $('.fold-edit input[type=range]'), num = $('#fold-deg');
   let sel = null, drawn = null; // sel：選到的折線（中點座標）
 
   const plan = () => planOf(dims());
@@ -63,17 +66,21 @@ export function foldPanel(host, { dims, change, fold, open }) {
   range.addEventListener('input', () => setAngle(+range.value));
   num.addEventListener('change', () => setAngle(parseFloat(num.value)));
   for (const b of host.querySelectorAll('[data-q]')) b.addEventListener('click', () => { const h = hingeAt(); if (h) setAngle(b.dataset.q === 'rev' ? -angleOf(h) : +b.dataset.q); });
-  for (const b of host.querySelectorAll('[data-to]')) b.addEventListener('click', () => fold(+b.dataset.to));
+  for (const b of host.querySelectorAll('[data-to]')) b.addEventListener('click', () => fold(+b.dataset.to, +b.dataset.to ? undefined : +(b.dataset.lid || 0)));
+  $('#fold-lid').addEventListener('input', (e) => { setLid(+e.target.value); sync(); });
   $('#fold-pose').addEventListener('change', (e) => { const d = dims(); if (e.target.value === suggestPose(d)) delete d.pose; else d.pose = e.target.value; change('pose'); });
   $('[data-a=turn]').addEventListener('click', () => { const d = dims(), t = ((d.turn || 0) + 90) % 360; if (t) d.turn = t; else delete d.turn; change('pose'); });
   $('[data-a=all]').addEventListener('click', () => { const d = dims(); if (d.all) delete d.all; else d.all = 1; change('angle'); });
   $('[data-a=auto]').addEventListener('click', () => { const d = dims(); for (const k of ['base', 'bends', 'all', 'pose', 'turn']) delete d[k]; sel = null; change('pose'); });
 
   function sync() {
-    const d = dims(), h = hingeAt(), a = h ? angleOf(h) : 0;
+    const d = dims(), book = isBook(d), h = hingeAt(), a = h ? angleOf(h) : 0;
     if (!h) sel = null;
     draw();
-    for (const b of host.querySelectorAll('[data-to]')) b.setAttribute('aria-pressed', String(b.dataset.to === '1' ? open() > 0.98 : open() < 0.02));
+    for (const b of host.querySelectorAll('[data-to]')) b.setAttribute('aria-pressed', String(b.dataset.to === '1' ? open() > 0.98 : open() < 0.02 && (!book || !!b.dataset.lid === lid() > 1)));
+    host.querySelector('.seg').classList.toggle('three', book); host.querySelector('[data-lid]').hidden = !book; host.querySelector('[data-to="0"]').textContent = book ? '闔上' : '折起來';
+    $('.fold-lid').hidden = !book || open() > 0.98; $('#fold-lid').value = lid(); $('.fold-lid output').textContent = `${Math.round(lid())}°`;
+    POSES.forEach(([v, n], i) => { $('#fold-pose').options[i].textContent = book ? BOOK_POSES[v] : n; });
     $('.fold-edit').hidden = !h;
     $('.fold-tip').textContent = h ? '正的角度往內側折，負的往外側。再點一次折線就取消選取。' : '點一片當主面，其他片會繞著它折。點折線可以改角度、換方向或不折。';
     if (h) { range.value = a; if (document.activeElement !== num) num.value = a; for (const b of host.querySelectorAll('[data-q]')) if (b.dataset.q !== 'rev') b.setAttribute('aria-pressed', String(+b.dataset.q === a)); }
