@@ -509,7 +509,7 @@ function makePlan(d, t, look) {
     const skip = (k, q) => { while (up[k] && k !== base && thin(cells[k]) && up[k].join.kind === 'fold' && Math.abs(up[k].join.u[0] * q.u[1] - up[k].join.u[1] * q.u[0]) < 0.03) k = up[k].from; return k; };
     const outer = skip(from, j), wallJ = up[outer]?.join, root = wallJ && skip(up[outer].from, wallJ), hi = reach(c, j), lo = reach(cells[outer], j), r = hi / lo;
     if (!(vertical && tube.set.has(i)) && root === base && wallJ.kind === 'fold' && Math.abs(wallJ.u[0] * j.u[1] - wallJ.u[1] * j.u[0]) < 0.03 && r > 0.72 && (r < 1.02 || hi - lo < 0.8) && sub[i] < cells[base].area * 0.8 && lo < 0.5 * wide(B, -j.u[1], j.u[0])) return 180;
-    if (vertical && tube.set.has(from) && !tube.set.has(i) && skew > 0.99 && reach(c, j) > 0.9 * reach(p, j) && reach(c, j) > 3 * Math.min(...[...tube.set].map((k) => wide(cells[k], -tube.u[1], tube.u[0])).filter((v) => v > 3))) return 180; // 吊卡：比盒子的厚度長得多，和背板一樣高，是對折貼到背板上的
+    if (vertical && tube.set.has(from) && !tube.set.has(i) && skew > 0.99 && reach(c, j) > 0.9 * reach(p, j) && reach(c, j) > 3 * Math.min(...[...tube.set].map((k) => wide(cells[k], -tube.u[1], tube.u[0])).filter((v, n, l) => v > 3 && l.some((w, m) => m !== n && Math.abs(w / v - 1) < 0.12)))) return 180; // 吊卡：比盒子的厚度長得多，和背板一樣高，是對折貼到背板上的
     if (inner(from)) return -90; // 內牆的翼片往盒子裡面折，不會穿過外牆
     return 90;
   };
