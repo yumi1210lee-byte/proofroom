@@ -11,24 +11,56 @@ export const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 // 前五種是常用紙材，其餘（art）在介面上歸為美術紙材
 // red：紅包專用紙，只出現在紅包袋。紙本身就是紅的，圖案直接印或燙在上面；print 是印在正面的花紋（見 patterns.js）：油墨的顏色、金屬感與粗糙度，both 是兩面都有
 // 有 core 的是單面染紅、背面與切邊為白（依紅包紙商的規格表），其餘整張紙都是紅的
+// 紙的分類（選單與材質室共用）
+export const PAPER_GROUPS = { basic: '常用紙材', board: '卡紙與特殊基材', emboss: '壓紋紙', shine: '珠光與金屬', raw: '素材感', red: '紅包專用紙' };
+// gsm 常見規格、use 適合做什麼、tip 印刷時的提醒：材質室與選單用，實際規格依紙廠為準
 export const PAPERS = [
-  { id: 'coated-gloss', name: '銅版紙', note: '亮面塗佈', color: '#fbfbf9', rough: 0.24, coat: 0.45, detail: 'none', detailStrength: 0, bulk: 0.9, inkDull: 0 },
-  { id: 'coated-matte', name: '雪銅紙', note: '霧面塗佈', color: '#f8f8f5', rough: 0.62, detail: 'coated', detailStrength: 0.03, bulk: 1.0, inkDull: 0.03 },
-  { id: 'uncoated', name: '模造紙', note: '道林・無塗佈', color: '#f6f4ec', rough: 0.88, detail: 'fiber', detailStrength: 0.5, bulk: 1.25, inkDull: 0.14 },
-  { id: 'linen', name: '萊妮紙', note: '細十字布紋', color: '#f5f2ea', rough: 0.86, detail: 'linen', detailStrength: 0.62, bulk: 1.3, inkDull: 0.12, colorVar: 0.09 },
-  { id: 'laid', name: '直紋紙', note: '簾紋', color: '#f1ede2', rough: 0.86, detail: 'laid', detailStrength: 0.9, bulk: 1.3, inkDull: 0.12 },
-  { id: 'kraft', art: true, name: '牛皮紙', note: '未漂白', color: '#b18c68', rough: 0.9, detail: 'kraft', detailStrength: 0.4, bulk: 1.3, inkDull: 0.16, colorVar: 0.2, white: 'whites' },
-  { id: 'black', art: true, name: '黑卡紙', note: '全透黑', color: '#1d1d1f', rough: 0.8, detail: 'fiber', detailStrength: 0.45, bulk: 1.2, inkDull: 0.1, white: 'all' },
-  { id: 'felt', art: true, name: '蛋殼紋', note: '羊毛氈紋', color: '#f4f1e9', rough: 0.9, detail: 'felt', detailStrength: 1.0, bulk: 1.35, inkDull: 0.14 },
-  { id: 'pearl', art: true, name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9 },
-  { id: 'silver', art: true, name: '銀箔卡', note: '白卡裱銀箔', color: '#bcbec1', rough: 0.17, detail: 'foil', detailStrength: 0.055, foil: true, bulk: 1.05, inkDull: 0, metal: 0.7, white: 'whites', core: '#f3f2ee' },
-  { id: 'recycled', art: true, name: '再生紙', note: '含纖維雜點', color: '#e8e2d2', rough: 0.9, detail: 'speck', detailStrength: 0.55, bulk: 1.3, inkDull: 0.16, colorVar: 0.05 },
-  { id: 'red-phoenix', red: true, name: '鳳花紋', note: '金羽紋・背白', color: '#d91c0a', rough: 0.6, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'phoenix', color: '#f08a4e', metal: 0.35, rough: 0.4 } },
-  { id: 'red-maple', red: true, name: '楓葉紋', note: '細線葉片・背白', color: '#d6261c', rough: 0.58, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'maple', color: '#f3957a', metal: 0.3, rough: 0.4 } },
-  { id: 'red-strand', red: true, name: '金絲紋', note: '棉絲紋・背白', color: '#cf1607', rough: 0.68, detail: 'coated', detailStrength: 0.12, bulk: 1.2, inkDull: 0.06, white: 'none', core: '#f3efec', print: { kind: 'strand', color: '#f0ab78', metal: 0.3, rough: 0.42 } },
-  { id: 'red-velvet', red: true, name: '絲絨紋', note: '素面細壓紋', color: '#c61518', rough: 0.74, detail: 'satin', detailStrength: 0.6, bulk: 1.3, inkDull: 0.08, white: 'none' },
-  { id: 'red-star', red: true, name: '滿天星', note: '銀色亮點', color: '#b8172f', rough: 0.68, detail: 'fiber', detailStrength: 0.22, bulk: 1.2, inkDull: 0.06, white: 'none', print: { kind: 'star', color: '#f4e4e2', metal: 0.75, rough: 0.25, both: true } },
-  { id: 'red-linen', red: true, name: '紅萊妮', note: '細十字布紋', color: '#b5142b', rough: 0.8, detail: 'linen', detailStrength: 0.55, bulk: 1.3, inkDull: 0.1, white: 'none', colorVar: 0.06 },
+  // 常用紙材
+  { id: 'coated-gloss', g: 'basic', name: '銅版紙', note: '亮面塗佈', color: '#fbfbf9', rough: 0.24, detail: 'none', detailStrength: 0, bulk: 0.9, inkDull: 0, coat: 0.45, gsm: '80–400 g', use: '海報、型錄、貼紙', tip: '顏色最鮮豔，反光也最明顯；手寫不容易乾。' },
+  { id: 'coated-matte', g: 'basic', name: '雪銅紙', note: '霧面塗佈', color: '#f8f8f5', rough: 0.62, detail: 'coated', detailStrength: 0.03, bulk: 1.0, inkDull: 0.03, gsm: '80–400 g', use: '畫冊、菜單、名片', tip: '深色大底容易留下指紋與刮痕，建議上膜。' },
+  { id: 'uncoated', g: 'basic', name: '模造紙', note: '道林・無塗佈', color: '#f6f4ec', rough: 0.88, detail: 'fiber', detailStrength: 0.5, bulk: 1.25, inkDull: 0.14, gsm: '60–250 g', use: '內頁、信紙、便條', tip: '會吸墨，印出來比螢幕上暗、淡一點，墨量要低。' },
+  { id: 'cream', g: 'basic', name: '米色道林', note: '微黃・好閱讀', color: '#f3ead2', rough: 0.88, detail: 'fiber', detailStrength: 0.5, bulk: 1.3, inkDull: 0.15, gsm: '80–120 g', use: '書籍內頁、筆記本', tip: '白色的地方會是米色，淺色會偏黃。' },
+  { id: 'white-kraft', g: 'basic', name: '白牛皮', note: '漂白・韌性好', color: '#f4f2ea', rough: 0.7, detail: 'kraft', detailStrength: 0.22, bulk: 1.2, inkDull: 0.1, colorVar: 0.03, gsm: '100–120 g', use: '提袋、信封', tip: '纖維長、不容易破，適合要承重的袋子。' },
+  // 卡紙與特殊基材
+  { id: 'art-card', g: 'board', name: '一級卡', note: '亮白・微光澤', color: '#fcfcfb', rough: 0.42, detail: 'coated', detailStrength: 0.03, bulk: 1.12, inkDull: 0.02, coat: 0.12, gsm: '約 250 µm 厚', use: '名片、卡片、書衣', tip: '最普遍的名片紙，挺度好。' },
+  { id: 'ivory', g: 'board', name: '象牙卡', note: '平滑・溫潤', color: '#f7f2e6', rough: 0.72, detail: 'coated', detailStrength: 0.12, bulk: 1.2, inkDull: 0.05, gsm: '250–310 g', use: '名片、喜帖、卡片', tip: '紙色略帶米黃，細字印起來清楚。' },
+  { id: 'grayback', g: 'board', name: '灰銅卡', note: '正面白・背面灰', color: '#f8f8f6', rough: 0.36, detail: 'coated', detailStrength: 0.05, bulk: 1.25, inkDull: 0.03, coat: 0.2, core: '#8f8e8a', duplex: true, gsm: '270–450 g', use: '彩盒、包裝內襯', tip: '背面是灰色的，不適合需要印背面的東西。' },
+  { id: 'black', g: 'board', name: '黑卡紙', note: '全透黑', color: '#1d1d1f', rough: 0.8, detail: 'fiber', detailStrength: 0.45, bulk: 1.2, inkDull: 0.1, white: 'all', under: '黑卡', gsm: '200–350 g', use: '邀請卡、名片、包裝', tip: '一般油墨印不出來，要鋪白墨、燙金或打凸。' },
+  { id: 'synthetic', g: 'board', name: '合成紙', note: '防水・撕不破', color: '#fafafa', rough: 0.5, detail: 'coated', detailStrength: 0.04, bulk: 0.85, inkDull: 0.01, coat: 0.1, gsm: '約 200 g', use: '戶外貼紙、菜單、吊牌', tip: '質感偏塑膠，不能做需要高溫的加工。' },
+  // 壓紋紙
+  { id: 'linen', g: 'emboss', name: '萊妮紙', note: '細十字布紋', color: '#f5f2ea', rough: 0.86, detail: 'linen', detailStrength: 0.62, bulk: 1.3, inkDull: 0.12, colorVar: 0.09, gsm: '120–250 g', use: '名片、信封、邀請卡', tip: '紋路深，滿版的深色會有細小的白點。' },
+  { id: 'laid', g: 'emboss', name: '直紋紙', note: '簾紋', color: '#f1ede2', rough: 0.86, detail: 'laid', detailStrength: 0.9, bulk: 1.3, inkDull: 0.12, gsm: '100–220 g', use: '信紙、證書、喜帖', tip: '細線與紋路同方向時容易斷。' },
+  { id: 'felt', g: 'emboss', name: '蛋殼紋', note: '羊毛氈紋', color: '#f4f1e9', rough: 0.9, detail: 'felt', detailStrength: 1.0, bulk: 1.35, inkDull: 0.14, gsm: '120–300 g', use: '封面、明信片、卡片', tip: '燙金的細字邊緣會跟著紋路起伏。' },
+  { id: 'grid', g: 'emboss', name: '安格紙', note: '方格細紋', color: '#f7f5ee', rough: 0.86, detail: 'grid', detailStrength: 0.7, bulk: 1.3, inkDull: 0.12, gsm: '約 300 g', use: '名片、卡片', tip: '紋路整齊，適合留白多的設計。' },
+  { id: 'ripple', g: 'emboss', name: '細波紙', note: '岩石紋', color: '#f6f4ed', rough: 0.84, detail: 'rock', detailStrength: 0.85, bulk: 1.3, inkDull: 0.12, gsm: '120–220 g', use: '信封、卡片、書衣', tip: '起伏平緩，圖文都還算清楚。' },
+  { id: 'fine', g: 'emboss', name: '細紋紙', note: '淺而不規則', color: '#f7f5ef', rough: 0.85, detail: 'fine', detailStrength: 0.55, bulk: 1.25, inkDull: 0.11, gsm: '約 220 g', use: '名片、邀請卡', tip: '紋路很淺，要斜著光看才明顯。' },
+  { id: 'stone', g: 'emboss', name: '雅紋紙', note: '木石紋', color: '#f5f2ea', rough: 0.86, detail: 'stone', detailStrength: 0.8, bulk: 1.3, inkDull: 0.12, gsm: '約 220 g', use: '卡片、封面', tip: '紋路有方向，正反面排版時留意一致。' },
+  { id: 'watercolor', g: 'emboss', name: '水彩紙', note: '水彩畫紙紋', color: '#f8f6ef', rough: 0.92, detail: 'water', detailStrength: 0.7, bulk: 1.45, inkDull: 0.16, gsm: '約 220 g', use: '插畫、明信片、藝術微噴', tip: '顆粒大，照片的細節會變柔。' },
+  { id: 'streak', g: 'emboss', name: '儷紋紙', note: '斑駁同向條紋', color: '#f6f3ea', rough: 0.84, detail: 'streak', detailStrength: 0.75, bulk: 1.3, inkDull: 0.12, gsm: '216–240 g', use: '喜帖、名片、封套', tip: '條紋有方向，拼版時要注意紙的方向。' },
+  // 珠光與金屬
+  { id: 'pearl', g: 'shine', name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9, gsm: '120–300 g', use: '喜帖、邀請卡', tip: '淺色才看得出珠光，滿版深色會蓋住。' },
+  { id: 'starlight', g: 'shine', name: '星幻紙', note: '珍珠金屬色', color: '#e7e4de', rough: 0.36, detail: 'coated', detailStrength: 0.12, bulk: 1.3, inkDull: 0.05, metal: 0.5, irid: 0.08, pearl: true, pearlT: 0.72, gsm: '約 285 g', use: '名片、卡片', tip: '偏暖的珍珠色，配燙金很搭。' },
+  { id: 'champagne', g: 'shine', name: '彩幻紙', note: '淡鵝黃金屬光', color: '#eee3bf', rough: 0.36, detail: 'coated', detailStrength: 0.1, bulk: 1.15, inkDull: 0.05, metal: 0.5, irid: 0.06, pearl: true, pearlT: 0.5, gsm: '約 220 g', use: '喜帖、邀請卡', tip: '藍色與紫色印上去會偏灰。' },
+  { id: 'lavender', g: 'shine', name: '奇幻紙', note: '淡粉紫金屬光', color: '#e2d3e4', rough: 0.36, detail: 'coated', detailStrength: 0.1, bulk: 1.2, inkDull: 0.05, metal: 0.5, irid: 0.14, pearl: true, pearlT: 1.0, gsm: '約 250 g', use: '卡片、美妝包裝', tip: '紙本身有顏色，膚色與黃色會改變。' },
+  { id: 'dazzle', g: 'shine', name: '炫光紙', note: '反射金黃', color: '#d8b45f', rough: 0.32, detail: 'coated', detailStrength: 0.1, bulk: 1.15, inkDull: 0.05, metal: 0.75, white: 'whites', under: '金色紙面', gsm: '約 250 g', use: '紅包、賀卡、禮盒', tip: '底色深，要鋪白墨顏色才準。' },
+  { id: 'hide', g: 'shine', name: '金綺紙', note: '皮革細紋', color: '#eee8d8', rough: 0.42, detail: 'leather', detailStrength: 0.75, bulk: 1.25, inkDull: 0.07, metal: 0.35, gsm: '約 310 g', use: '名片、證書、封面', tip: '紋路加上光澤，小字建議加粗一點。' },
+  { id: 'willow', g: 'shine', name: '柳葉紙', note: '葉片紋・銀光', color: '#f0ece0', rough: 0.6, detail: 'fiber', detailStrength: 0.25, bulk: 1.2, inkDull: 0.08, print: { kind: 'willow', color: '#dfe0df', metal: 0.75, rough: 0.3, both: true }, gsm: '約 209 g', use: '喜帖、書衣', tip: '葉片在斜光下才會亮起來。' },
+  { id: 'goldleaf', g: 'shine', name: '金陽紙', note: '金箔碎紋', color: '#f1e8d3', rough: 0.82, detail: 'fiber', detailStrength: 0.4, bulk: 1.25, inkDull: 0.12, print: { kind: 'flake', color: '#d9ae52', metal: 0.95, rough: 0.28, both: true }, gsm: '約 120 g', use: '包裝紙、書衣、紅包', tip: '金箔的位置每一張都不同，不會剛好對到圖案。' },
+  { id: 'silver', g: 'shine', name: '銀箔卡', note: '白卡裱銀箔', color: '#bcbec1', rough: 0.17, detail: 'foil', detailStrength: 0.055, bulk: 1.05, inkDull: 0, foil: true, metal: 0.7, white: 'whites', core: '#f3f2ee', under: '銀箔', gsm: '約 300 g', use: '彩盒、卡片', tip: '直接印會有金屬色，要正常的顏色就鋪白墨。' },
+  { id: 'gold', g: 'shine', name: '金箔卡', note: '白卡裱金箔', color: '#cfa450', rough: 0.19, detail: 'foil', detailStrength: 0.055, bulk: 1.05, inkDull: 0, foil: true, metal: 0.72, white: 'whites', core: '#f3f2ee', under: '金箔', gsm: '約 300 g', use: '禮盒、賀卡', tip: '藍、綠印上去會變濁，建議鋪白墨。' },
+  { id: 'laser', g: 'shine', name: '雷射卡', note: '彩虹炫光', color: '#c3c4c9', rough: 0.16, detail: 'foil', detailStrength: 0.045, bulk: 1.05, inkDull: 0, foil: true, metal: 0.72, irid: 0.15, holo: 1, white: 'whites', core: '#f3f2ee', under: '雷射膜', gsm: '約 300 g', use: '卡牌、貼紙、美妝盒', tip: '彩虹會隨角度改變，圖文要夠大、夠深才看得清楚。' },
+  // 素材感
+  { id: 'kraft', g: 'raw', name: '牛皮紙', note: '未漂白', color: '#b18c68', rough: 0.9, detail: 'kraft', detailStrength: 0.4, bulk: 1.3, inkDull: 0.16, colorVar: 0.2, white: 'whites', under: '牛皮紙', gsm: '80–350 g', use: '提袋、紙盒、吊牌', tip: '顏色會變深，白色要用白墨印。' },
+  { id: 'cotton', g: 'raw', name: '棉絮紙', note: '不規則棉絮紋', color: '#cdb797', rough: 0.92, detail: 'cotton', detailStrength: 0.6, bulk: 1.35, inkDull: 0.16, colorVar: 0.13, white: 'whites', under: '棉絮紙', gsm: '約 300 g', use: '名片、吊牌、包裝', tip: '每一張的纖維分布都不一樣。' },
+  { id: 'recycled', g: 'raw', name: '再生紙', note: '含纖維雜點', color: '#e8e2d2', rough: 0.9, detail: 'speck', detailStrength: 0.55, bulk: 1.3, inkDull: 0.16, colorVar: 0.05, gsm: '70–300 g', use: '環保品牌、筆記本', tip: '雜點會出現在淺色與照片的亮部。' },
+  { id: 'cloud', g: 'raw', name: '雲彩紙', note: '流線雲紋', color: '#efeade', rough: 0.86, detail: 'cloud', detailStrength: 0.4, bulk: 1.25, inkDull: 0.13, colorVar: 0.05, gsm: '約 230 g', use: '證書、封面、卡片', tip: '紙色深淺不均，是它的特色。' },
+  // 紅包紙：紙的原色當底，只用在紅包袋
+  { id: 'red-phoenix', g: 'red', red: true, name: '鳳花紋', note: '金羽紋・背白', color: '#d91c0a', rough: 0.6, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'phoenix', color: '#f08a4e', metal: 0.35, rough: 0.4 } },
+  { id: 'red-maple', g: 'red', red: true, name: '楓葉紋', note: '細線葉片・背白', color: '#d6261c', rough: 0.58, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'maple', color: '#f3957a', metal: 0.3, rough: 0.4 } },
+  { id: 'red-strand', g: 'red', red: true, name: '金絲紋', note: '棉絲紋・背白', color: '#cf1607', rough: 0.68, detail: 'coated', detailStrength: 0.12, bulk: 1.2, inkDull: 0.06, white: 'none', core: '#f3efec', print: { kind: 'strand', color: '#f0ab78', metal: 0.3, rough: 0.42 } },
+  { id: 'red-velvet', g: 'red', red: true, name: '絲絨紋', note: '素面細壓紋', color: '#c61518', rough: 0.74, detail: 'satin', detailStrength: 0.6, bulk: 1.3, inkDull: 0.08, white: 'none' },
+  { id: 'red-star', g: 'red', red: true, name: '滿天星', note: '銀色亮點', color: '#b8172f', rough: 0.68, detail: 'fiber', detailStrength: 0.22, bulk: 1.2, inkDull: 0.06, white: 'none', print: { kind: 'star', color: '#f4e4e2', metal: 0.75, rough: 0.25, both: true } },
+  { id: 'red-linen', g: 'red', red: true, name: '紅萊妮', note: '細十字布紋', color: '#b5142b', rough: 0.8, detail: 'linen', detailStrength: 0.55, bulk: 1.3, inkDull: 0.1, white: 'none', colorVar: 0.06 },
 ];
 
 // 白墨底：先印一層不透明的白，再印彩色。沒有鋪白的地方，油墨是半透明的，會透出牛皮、黑卡或銀箔的底
@@ -48,23 +80,55 @@ export const LAMINATIONS = [
 ];
 
 // 箔色以 sRGB 0–1 表示
+// g：分組。irid：薄膜干涉的強度（細碎的彩紋）；holo：雷射箔的彩虹炫光，在著色器裡依角度計算（見 holoChunk）
+// cells：碎點雷射的亮片大小（mm）；clear：透明箔，底下的顏色看得到
+export const FOIL_GROUPS = { gold: '金', silver: '銀與深色', color: '彩色', laser: '雷射' };
 export const FOILS = {
-  gold: { name: '亮金', color: [0.95, 0.77, 0.42], metal: 1, rough: 0.13 },
-  mattegold: { name: '霧金', color: [0.86, 0.7, 0.42], metal: 1, rough: 0.42 },
-  silver: { name: '亮銀', color: [0.94, 0.94, 0.96], metal: 1, rough: 0.12 },
-  mattesilver: { name: '霧銀', color: [0.86, 0.87, 0.89], metal: 1, rough: 0.4 },
-  rosegold: { name: '玫瑰金', color: [0.94, 0.68, 0.6], metal: 1, rough: 0.15 },
-  copper: { name: '古銅', color: [0.82, 0.5, 0.32], metal: 1, rough: 0.2 },
-  red: { name: '亮紅', color: [0.78, 0.1, 0.12], metal: 1, rough: 0.15 },
-  blue: { name: '亮藍', color: [0.2, 0.4, 0.88], metal: 1, rough: 0.15 },
-  green: { name: '亮綠', color: [0.2, 0.62, 0.38], metal: 1, rough: 0.15 },
-  black: { name: '亮黑', color: [0.035, 0.035, 0.04], metal: 0.6, rough: 0.08 },
-  // irid：薄膜干涉的強度（細碎的彩紋）；雷射箔主要的彩虹炫光在著色器裡依角度計算（見 holoChunk）
-  holo: { name: '雷射（鐳射）', color: [0.92, 0.92, 0.95], metal: 1, rough: 0.08, irid: 0.15 },
-  white: { name: '白色色箔', color: [0.96, 0.96, 0.95], metal: 0, rough: 0.45 },
+  gold: { g: 'gold', name: '亮金', color: [0.95, 0.77, 0.42], metal: 1, rough: 0.13 },
+  mattegold: { g: 'gold', name: '霧金', color: [0.86, 0.7, 0.42], metal: 1, rough: 0.42 },
+  champagne: { g: 'gold', name: '香檳金', color: [0.93, 0.83, 0.64], metal: 1, rough: 0.16 },
+  redgold: { g: 'gold', name: '赤金', color: [0.92, 0.62, 0.27], metal: 1, rough: 0.14 },
+  rosegold: { g: 'gold', name: '玫瑰金', color: [0.94, 0.68, 0.6], metal: 1, rough: 0.15 },
+  copper: { g: 'gold', name: '古銅', color: [0.82, 0.5, 0.32], metal: 1, rough: 0.2 },
+  silver: { g: 'silver', name: '亮銀', color: [0.94, 0.94, 0.96], metal: 1, rough: 0.12 },
+  mattesilver: { g: 'silver', name: '霧銀', color: [0.86, 0.87, 0.89], metal: 1, rough: 0.4 },
+  gunmetal: { g: 'silver', name: '槍灰', color: [0.4, 0.41, 0.44], metal: 1, rough: 0.17 },
+  black: { g: 'silver', name: '亮黑', color: [0.035, 0.035, 0.04], metal: 0.6, rough: 0.08 },
+  matteblack: { g: 'silver', name: '霧黑', color: [0.045, 0.045, 0.05], metal: 0.2, rough: 0.5 },
+  white: { g: 'silver', name: '白色色箔', color: [0.96, 0.96, 0.95], metal: 0, rough: 0.45 },
+  pearl: { g: 'silver', name: '珠光白', color: [0.95, 0.94, 0.96], metal: 0.45, rough: 0.26, irid: 0.2 },
+  red: { g: 'color', name: '亮紅', color: [0.78, 0.1, 0.12], metal: 1, rough: 0.15 },
+  pink: { g: 'color', name: '亮粉紅', color: [0.94, 0.45, 0.6], metal: 1, rough: 0.15 },
+  purple: { g: 'color', name: '亮紫', color: [0.5, 0.27, 0.74], metal: 1, rough: 0.15 },
+  blue: { g: 'color', name: '亮藍', color: [0.2, 0.4, 0.88], metal: 1, rough: 0.15 },
+  teal: { g: 'color', name: '湖水綠', color: [0.2, 0.68, 0.7], metal: 1, rough: 0.15 },
+  green: { g: 'color', name: '亮綠', color: [0.2, 0.62, 0.38], metal: 1, rough: 0.15 },
+  brown: { g: 'color', name: '咖啡', color: [0.42, 0.24, 0.15], metal: 1, rough: 0.17 },
+  holo: { g: 'laser', name: '雷射銀', color: [0.92, 0.92, 0.95], metal: 1, rough: 0.08, irid: 0.15, holo: 1 },
+  hologold: { g: 'laser', name: '雷射金', color: [0.95, 0.79, 0.46], metal: 1, rough: 0.09, irid: 0.1, holo: 0.85 },
+  holocell: { g: 'laser', name: '碎點雷射', color: [0.92, 0.92, 0.95], metal: 1, rough: 0.1, irid: 0.12, holo: 1, cells: 1.1 },
+  holoclear: { g: 'laser', name: '透明雷射', color: [0.92, 0.92, 0.95], metal: 0.5, rough: 0.12, irid: 0.12, holo: 1, clear: true },
 };
 
 // 冷燙的底箔：多半燙銀，再把彩色疊印上去
+// 選單裡的色塊（CSS）：金屬是斜向的亮暗，雷射帶一點彩虹
+const css = (c, k = 1) => `rgb(${c.map((v) => Math.round(Math.min(1, v * k + Math.max(0, k - 1) * 0.35) * 255)).join(' ')})`;
+export function foilSwatch(id) {
+  const F = FOILS[id], c = F.color;
+  if (F.cells) return 'conic-gradient(from 20deg at 30% 35%, #dfe6ff, #a9d9d4 15%, #f0d9f2 30%, #9fa6bb 45%, #ffe9c9 60%, #b9c5ee 75%, #e9f7ea 90%, #dfe6ff)';
+  if (F.clear) return 'linear-gradient(135deg, #ffd9ec 0%, #fff 25%, #d5f1ff 50%, #fff 72%, #e8dcff)';
+  if (F.holo) return `linear-gradient(120deg, ${css(c, 1.02)}, #f3b8d9 22%, #bfe6f4 42%, ${css(c)} 56%, #cdeebf 74%, #cdbcf3)`;
+  return F.rough > 0.35 ? `linear-gradient(135deg, ${css(c, 1.06)}, ${css(c, 0.88)})` : `linear-gradient(135deg, ${css(c, 1.18)}, ${css(c, 0.72)} 38%, ${css(c, 1.24)} 56%, ${css(c, 0.66)})`;
+}
+export function paperSwatch(p) {
+  if (p.holo) return foilSwatch('holo');
+  if (p.id === 'gold') return foilSwatch('gold');
+  if (p.foil) return 'linear-gradient(135deg, #f4f6f9, #a9aeb8 38%, #eef1f5 55%, #9aa0ab)';
+  if (p.metal) { const c = hexToRgb(p.color); return `linear-gradient(135deg, ${css(c, 1.05)}, ${css(c, 0.9)} 48%, ${css(c, 1.08)})`; }
+  if (p.print) return `radial-gradient(circle at 30% 30%, ${p.print.color} 0 9%, transparent 10%), radial-gradient(circle at 70% 62%, ${p.print.color} 0 11%, transparent 12%), ${p.color}`;
+  return p.color;
+}
+
 export const COLD_FOILS = ['silver', 'gold', 'holo'];
 // 冷燙上面疊印的顏色
 export const COLD_OVER = { art: '疊印圖稿的彩色', grad: '疊印漸層', solid: '疊印單色', none: '不疊印（原箔色）' };
@@ -100,6 +164,17 @@ function hash2(x, y, seed) {
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   h ^= h >>> 16;
   return (h >>> 0) / 4294967295;
+}
+
+// 碎點雷射：碎玻璃狀的小片，回傳所屬那一片的編號（0.05–1）
+function cellHue(x, y, size) {
+  const cx = Math.floor(x / size), cy = Math.floor(y / size);
+  let best = 1e9, id = 0.5;
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const px = (cx + i + hash2(cx + i, cy + j, 31)) * size - x, py = (cy + j + hash2(cx + i, cy + j, 37)) * size - y, d = px * px + py * py;
+    if (d < best) { best = d; id = hash2(cx + i, cy + j, 41); }
+  }
+  return 0.05 + id * 0.95;
 }
 
 function pnoise(x, y, P, seed) {
@@ -175,7 +250,7 @@ function linenHeight(u, v) {
 function detailHeight(type, TILE) {
   const h = new Float32Array(TILE * TILE);
   const fib = type === 'fiber' || type === 'speck' ? fiberLayer(900, 8, 26, 0.8, 11)
-    : type === 'kraft' ? fiberLayer(9000, 6, 28, 0.9, 23, TILE, 0.3) : null;
+    : type === 'kraft' ? fiberLayer(9000, 6, 28, 0.9, 23, TILE, 0.3) : type === 'cotton' ? fiberLayer(1500, 14, 60, 1.1, 29, TILE) : null;
   for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
     const u = x / TILE, v = y / TILE, i = y * TILE + x;
     let val;
@@ -205,6 +280,43 @@ function detailHeight(type, TILE) {
         const thread = 0.5 + 0.5 * Math.sin(2 * Math.PI * 80 * u + fbm(u, v, 12, 2, 43) * 2);
         val = rib * 0.75 + thread * rib * 0.15 + fbm(u, v, 64, 2, 44) * 0.12; break;
       }
+      case 'grid': { // 安格紙：整齊的小方格
+        const p = u * 40, q = v * 40, a = Math.abs(Math.sin(Math.PI * p)), b = Math.abs(Math.sin(Math.PI * q));
+        val = Math.min(1, Math.pow(a * b, 0.45) * 1.15) * (0.75 + 0.25 * hash2(Math.floor(p), Math.floor(q), 5)) * 0.7 + fbm(u, v, 96, 2, 14) * 0.2; break;
+      }
+      case 'rock': { // 細波紙：像岩石表面的平緩稜線
+        const wx = pnoise(u * 10, v * 10, 10, 21) * 1.4, r = 1 - Math.abs(pnoise(u * 16 + wx, v * 16 - wx, 16, 22) * 2 - 1), r2 = 1 - Math.abs(pnoise(u * 36, v * 36 + wx, 36, 23) * 2 - 1);
+        val = r * 0.75 + r2 * 0.4 + fbm(u, v, 96, 2, 24) * 0.2; break;
+      }
+      case 'fine': { // 細紋紙：很短、不連續的淺紋
+        const a = pnoise(u * 26, v * 104, 26, 31), b = pnoise(u * 34, v * 136, 34, 32);
+        val = ramp(a, 0.35, 0.8) * 0.55 + b * 0.35 + fbm(u, v, 128, 2, 33) * 0.2; break;
+      }
+      case 'stone': { // 雅紋紙：木紋般有方向、又帶石頭的顆粒
+        const g = pnoise(u * 7, v * 7, 7, 61) * 2.2, a = 1 - Math.abs(pnoise(u * 9 + g, v * 54, 9, 62) * 2 - 1);
+        val = Math.pow(a, 2) * 0.9 + fbm(u, v, 48, 3, 63) * 0.55; break;
+      }
+      case 'water': { // 水彩紙：1 mm 上下、大小不一的圓鈍顆粒
+        const a = pnoise(u * 22 + pnoise(u * 9, v * 9, 9, 71) * 1.5, v * 22, 22, 72), b = pnoise(u * 38, v * 38, 38, 73);
+        val = ramp(a, 0.2, 0.75) * 0.9 + ramp(b, 0.25, 0.8) * 0.45 + fbm(u, v, 96, 2, 74) * 0.25; break;
+      }
+      case 'streak': { // 儷紋紙：同方向、時有時無的條紋
+        const p = v * 66 + (pnoise(u * 6, v * 12, 6, 91) - 0.5) * 0.7, on = ramp(pnoise(u * 9, 0.5, 9, 92 + ((Math.floor(p) + 66) % 66) * 13), 0.3, 0.68);
+        val = Math.pow(Math.sin(Math.PI * (p - Math.floor(p))), 1.4) * (0.15 + 0.85 * on) * 0.85 + fbm(u, v, 96, 2, 93) * 0.25; break;
+      }
+      case 'leather': { // 金綺紙：皮革的細裂紋（找最近的兩個種子點，中間就是溝）
+        const G = 30, px = u * G, py = v * G, cx = Math.floor(px), cy = Math.floor(py);
+        let d1 = 9, d2 = 9;
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+          const kx = (cx + ox + G) % G, ky = (cy + oy + G) % G, dx = cx + ox + hash2(kx, ky, 101) - px, dy = cy + oy + hash2(kx, ky, 102) - py, d = Math.sqrt(dx * dx + dy * dy);
+          if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+        }
+        val = ramp(d2 - d1, 0, 0.34) * 0.8 + fbm(u, v, 128, 2, 103) * 0.12; break;
+      }
+      case 'cotton': // 棉絮紙：成團的長纖維
+        val = fib[i] * 0.75 + fbm(u, v, 12, 3, 111) * 0.35 + fbm(u, v, 96, 2, 112) * 0.35; break;
+      case 'cloud': // 雲彩紙：表面平滑，主要是紙色的深淺
+        val = fbm(u, v, 48, 3, 121) * 0.5 + fbm(u, v, 128, 2, 122) * 0.25; break;
       case 'satin': { // 絲絨紋（紅包紙）：很細、略斜的短橫紋，像緞面的織理
         const s = v * 100 + u * 30 + (pnoise(u * 20, v * 20, 20, 81) - 0.5) * 1.6;
         val = (0.5 + 0.5 * Math.sin(2 * Math.PI * s)) * (0.25 + 0.75 * pnoise(u * 60, v * 60, 60, 82)) * 0.55 + pnoise(u * 160, v * 160, 160, 83) * 0.25; break;
@@ -221,9 +333,21 @@ function detailHeight(type, TILE) {
 
 // 紙色深淺：牛皮紙是深淺交雜的細纖維，再生紙有雜點，萊妮紙凹處較暗。沒有時回傳 null
 function detailShade(type, h, TILE) {
-  if (type !== 'kraft' && type !== 'speck' && type !== 'linen') return null;
+  if (!['kraft', 'speck', 'linen', 'cotton', 'cloud'].includes(type)) return null;
   const out = new Float32Array(TILE * TILE);
   if (type === 'linen') { for (let i = 0; i < out.length; i++) out[i] = (h[i] - 0.4) * 2; return out; }
+  if (type === 'cloud') { // 順著同一個方向流動的雲紋
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+      const u = x / TILE, v = y / TILE, g = fbm(u, v, 3, 2, 131) * 2.4;
+      out[y * TILE + x] = (ramp(pnoise(u * 3 + g, v * 9 + g * 0.6, 3, 132), 0.2, 0.8) - 0.5) * 2.4 + (fbm(u, v, 48, 2, 133) - 0.5) * 0.7;
+    }
+    return out;
+  }
+  if (type === 'cotton') {
+    const lite = fiberLayer(1500, 14, 60, 1.1, 29, TILE), deep = fiberLayer(900, 10, 46, 1, 83, TILE);
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) out[y * TILE + x] = (fbm(x / TILE, y / TILE, 8, 3, 141) - 0.5) * 1.6 + lite[y * TILE + x] * 2 - deep[y * TILE + x] * 2.2;
+    return out;
+  }
   const kraft = type === 'kraft';
   const light = kraft && fiberLayer(9000, 6, 28, 0.9, 23, TILE, 0.3), dark = kraft && fiberLayer(7000, 5, 24, 0.9, 71, TILE, 0.3);
   const fleck = kraft && fiberLayer(150, 5, 22, 1.5, 137, TILE, 0.3); // 少數深色的木質碎屑
@@ -407,6 +531,7 @@ export function composeSideData(o) {
   const coat = new Float32Array(N), coatR = new Float32Array(N);
   const irid = new Float32Array(N), detail = new Float32Array(N);
   const holo = new Float32Array(N); // 雷射箔的比例（彩虹條紋只出現在雷射箔上）
+  const facet = new Float32Array(N); // 碎點雷射：每一片亮片自己的角度（0 = 不是）
   const height = new Float32Array(N);
   const mirror = new Float32Array(N); // 冷燙箔的比例（著色器裡加上棚燈的光帶）
   const tone = new Float32Array(N).fill(1); // 紙色深淺透出來的比例（白墨與箔蓋住的地方看不到）
@@ -445,7 +570,7 @@ export function composeSideData(o) {
       }
       col[i * 3] = r; col[i * 3 + 1] = g; col[i * 3 + 2] = b;
       const ro = pt ? baseRough + (Math.min(pt.rough, baseRough) - baseRough) * q : baseRough;
-      rough[i] = ro + (Math.max(baseRough, Math.min(baseRough + 0.3, 0.62)) - ro) * k; metal[i] = me; irid[i] = (paper.irid || 0) * (1 - k); tone[i] = 1 - k;
+      rough[i] = ro + (Math.max(baseRough, Math.min(baseRough + 0.3, 0.62)) - ro) * k; metal[i] = me; irid[i] = (paper.irid || 0) * (1 - k); tone[i] = 1 - k; if (paper.holo) holo[i] = paper.holo * (1 - k);
       coat[i] = baseCoat; coatR[i] = baseCoatR; detail[i] = detailBase * (1 - 0.35 * k);
     }
   }
@@ -476,7 +601,7 @@ export function composeSideData(o) {
         metal[i] += (F.metal * (1 - 0.6 * (1 - Math.max(r, g, b))) - metal[i]) * a; // 濃重的深色會遮住金屬光
         rough[i] += (Fr - rough[i]) * a;
         irid[i] += ((F.irid || 0) - irid[i]) * a;
-        holo[i] += ((F.irid ? 1 : 0) - holo[i]) * a;
+        holo[i] += ((F.holo || 0) - holo[i]) * a;
         tone[i] *= 1 - a;
         detail[i] *= 1 - 0.55 * a; mirror[i] += (1 - mirror[i]) * a;
       }
@@ -486,14 +611,16 @@ export function composeSideData(o) {
       const imp = flat ? blur(m, w, h, 0.12 * ppm) : raise ? foilRelief(L, w, h, ppm) : null; // 打凸、打凹的起伏在 reliefHeight
       for (let i = 0; i < N; i++) {
         const a = m[i]; if (a <= 0.002) continue;
-        col[i * 3] += (F.color[0] - col[i * 3]) * a;
-        col[i * 3 + 1] += (F.color[1] - col[i * 3 + 1]) * a;
-        col[i * 3 + 2] += (F.color[2] - col[i * 3 + 2]) * a;
+        const ca = F.clear ? a * 0.12 : a; // 透明箔只有一層淡淡的銀光
+        col[i * 3] += (F.color[0] - col[i * 3]) * ca;
+        col[i * 3 + 1] += (F.color[1] - col[i * 3 + 1]) * ca;
+        col[i * 3 + 2] += (F.color[2] - col[i * 3 + 2]) * ca;
+        if (F.cells) facet[i] = a > 0.4 ? cellHue(i % w, (i / w) | 0, F.cells * ppm) : 0; else if (a > 0.4) facet[i] = 0;
         metal[i] += (F.metal - metal[i]) * a;
         rough[i] += (F.rough - rough[i]) * a;
         coat[i] *= 1 - a; mirror[i] *= 1 - a;
         irid[i] += ((F.irid || 0) - irid[i]) * a;
-        holo[i] += ((F.irid ? 1 : 0) - holo[i]) * a;
+        holo[i] += ((F.holo || 0) - holo[i]) * a;
         detail[i] *= 1 - (raise ? 0.95 : flat ? 0.65 : 0.8) * a; // 厚膜會把紙紋填平
         tone[i] *= 1 - a;
         if (imp) height[i] += imp[i] * (flat ? -0.04 : 1);
@@ -565,9 +692,9 @@ export function composeSideData(o) {
         // 薄膜厚度：雷射箔用斜向條紋產生彩虹；珠光紙是均勻的雲母塗層，只有細微的顆粒變化（柔和的珠光，不會出現波浪紋）
         const band = 0.5 + 0.5 * Math.sin((x + y * 0.6) / ppm * 0.9 + Math.sin(y / ppm * 0.35) * 2);
         const mica = (paper.pearlT ?? 0.38) + (hash2(x, y, 17) - 0.5) * 0.08;
-        iridU[j + 1] = (mica + (band - mica) * holo[i]) * 255;
+        iridU[j + 1] = (mica + (band - mica) * (paper.holo ? 0 : holo[i])) * 255; // 整張都是雷射膜時不加條紋，彩虹由著色器決定
         iridU[j + 2] = clamp(holo[i]) * 255; // 雷射箔範圍（著色器裡加上隨角度變化的彩虹炫光）
-        iridU[j + 3] = 255;
+        iridU[j + 3] = facet[i] ? 255 - facet[i] * 255 : paper.holo ? 252 : 255; // 255 = 一般雷射箔，252 = 整張雷射膜的紙
       }
       const xl = x > 0 ? i - 1 : i, xr = x < w - 1 ? i + 1 : i;
       const dx = (height[xr] - height[xl]) * ppm / ((xr - xl) || 1) * nk;
@@ -623,7 +750,7 @@ export function composeBoth(job) {
 // 瀏覽器不允許時回傳 null，由呼叫端改在主執行緒計算
 export function createTextureWorker() {
   try {
-    const fns = [hash2, boxPass, blur, mirrorX, edgeDistance, foilRelief, reliefHeight, composeSideData, composeBoth];
+    const fns = [hash2, cellHue, boxPass, blur, mirrorX, edgeDistance, foilRelief, reliefHeight, composeSideData, composeBoth];
     const src = [
       `const clamp = ${clamp.toString()};`,
       `const FOILS = ${JSON.stringify(FOILS)};`,
@@ -691,7 +818,8 @@ if ( detailWave > 0.0 ) {
 const holoChunk = `
 #ifdef USE_IRIDESCENCEMAP
 {
-  float hb = texture2D( iridescenceMap, vIridescenceMapUv ).b;
+  vec4 ht = texture2D( iridescenceMap, vIridescenceMapUv );
+  float hb = ht.b, cell = 1.0 - ht.a;
   if ( hb > 0.004 ) {
     vec3 spec = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
     float L = dot( spec, vec3( 0.2126, 0.7152, 0.0722 ) );
@@ -699,6 +827,17 @@ const holoChunk = `
     float nv = dot( normalize( vNormal ), normalize( vViewPosition ) );
     vec2 p = vViewPosition.xy;
     float hue = nv * 1.1 + p.x * 0.6 - p.y * 0.4 + 0.12 * sin( p.x * 2.1 + p.y * 1.3 );
+    if ( cell > 0.005 && cell <= 0.03 ) { // 整張雷射膜：面積大，彩虹斜斜地排過去，較暗的地方也看得到
+      hue = nv * 1.6 + p.x * 1.5 - p.y * 0.9 + 0.10 * sin( p.x * 2.6 + p.y * 1.9 );
+      w = smoothstep( 0.04, 0.7, L );
+    }
+    if ( cell > 0.03 ) { // 碎點：每一片朝不同方向，轉動時各自亮起來
+      float f = 0.5 + 0.5 * cos( 6.28318 * ( cell * 7.0 + nv * 5.0 + p.x * 1.7 - p.y * 1.3 ) );
+      hue += cell * 1.6;
+      w = max( w, 0.75 * f );
+      spec *= 0.55 + 1.1 * f * f;
+      outgoingLight += ( reflectedLight.directSpecular + reflectedLight.indirectSpecular ) * ( -0.45 + 1.1 * f * f ) * hb;
+    }
     vec3 rb = 0.5 + 0.5 * cos( 6.28318 * ( hue + vec3( 0.0, 0.33, 0.67 ) ) );
     vec3 tint = mix( vec3( 1.0 ), rb * 1.3 + 0.1, 0.55 * w );
     // 銀底偏一點冷紫（雷射箔常見的底色）

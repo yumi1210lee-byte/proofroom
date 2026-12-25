@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Proofroom 打樣室・材質室</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Montserrat:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/tools.css">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three-0.170.0/build/three.module.min.js",
+  "three/addons/": "./vendor/three-0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<!-- 材質室：翻看紙張、箔色、上膜與加工的樣卡。介面與 3D 都在 js/materials.js，材質資料與工作台共用 js/textures.js -->
+<div class="app tool-app mat-app">
+  <header class="topbar">
+    <div class="brand">
+      <a class="brand-home" href="index.html" title="回到主頁">
+        <svg class="reg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><path d="M12 1.5v21M1.5 12h21"/><circle cx="12" cy="12" r="2.6" class="fill"/></svg>
+        <span class="brand-name">Proofroom</span>
+      </a>
+      <details class="cat-menu" id="cat-menu" hidden>
+        <summary><span id="cat-cur"></span><svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></summary>
+        <nav class="cat-pop" id="cat-pop" aria-label="切換頁面"></nav>
+      </details>
+    </div>
+    <div class="viewtabs" id="kinds" role="tablist" aria-label="材質種類"></div>
+  </header>
+
+  <main class="side" id="side"><div id="list" class="mat-list"></div></main>
+
+  <section class="stage mat-stage" id="stage">
+    <div class="mat-view" id="view" aria-label="樣卡，拖曳可以轉動"></div>
+    <div class="mat-names" id="names"></div>
+    <div class="mat-tools" id="tools"></div>
+    <div class="mat-info" id="info" aria-live="polite"></div>
+    <div id="busy" class="busy" hidden><span></span>產生樣卡中</div>
+    <p class="mat-fail" id="fail" hidden>這個瀏覽器無法顯示 3D 樣卡。請更新瀏覽器，或開啟硬體加速後再試一次。</p>
+  </section>
+</div>
+<script type="module" src="js/materials.js"></script>
+</body>
+</html>

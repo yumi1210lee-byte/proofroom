@@ -28,17 +28,19 @@ function loadPdfLib() {
   return pdfLib;
 }
 
-const docs = new WeakMap(); // 同一個檔案換頁時不必重新解析
-async function openPdf(file) {
-  if (docs.has(file)) return docs.get(file);
+// data：PDF 的內容（ArrayBuffer 或 Uint8Array）
+export async function openPdfData(data) {
   const { lib, base } = await loadPdfLib();
   try {
-    const doc = await lib.getDocument({ data: await file.arrayBuffer(), cMapUrl: `${base}cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}standard_fonts/`, isEvalSupported: false }).promise;
-    docs.set(file, doc);
-    return doc;
+    return await lib.getDocument({ data, cMapUrl: `${base}cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}standard_fonts/`, isEvalSupported: false }).promise;
   } catch (e) {
     throw new Error(e?.name === 'PasswordException' ? '這份 PDF 有密碼保護，請先解除再上傳。' : '無法讀取這份 PDF，檔案可能損壞。');
   }
+}
+const docs = new WeakMap(); // 同一個檔案換頁時不必重新解析
+async function openPdf(file) {
+  if (!docs.has(file)) docs.set(file, await openPdfData(await file.arrayBuffer()));
+  return docs.get(file);
 }
 export async function loadPdfPage(file, page = 1) {
   const doc = await openPdf(file);

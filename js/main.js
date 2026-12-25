@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
@@ -12,13 +11,14 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves } from './products.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
 import { PUNCH_DIAS, PUNCH_POS, OVAL_POS, ROUND_R, ROUND_MIN, applyTrim, holeSpots, gapRange, fitRadius } from './trim.js';
-import { PAPERS, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { PAPERS, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
 import { ART_ACCEPT, FITS, loadArt, loadPdfPage, reviveArt, drawArt, checkArt } from './artwork.js';
 import { FILE_EXT, saveLocal, loadLocal, packProject, unpackProject, safeDoc } from './project.js';
-import { CATEGORIES, getCategory, pageCategory, pageHref, HUB_HREF } from './catalog.js';
+import { studioEnvironment, studioHDRI } from './studio.js';
+import { CATEGORIES, getCategory, pageCategory, pageHref, fillMenu } from './catalog.js';
 
 // 這一頁的類別（專輯包裝／一般印刷／刀模包裝）：只列出該類別的品項。null = 三個類別同頁（以類別膠囊切換）
 const PAGE_CAT = pageCategory();
@@ -95,7 +95,6 @@ const state = {
     newLayer('emboss', { params: { depth: 0.35, soft: 0.6 } }),
   ],
   light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, backWall: false, wallGap: 0.6, wallColor: null, mount: 'clips', hangGap: 0.18, frameTone: 'black',
-  spec: { qty: 0, print: null, note: '' }, // 規格單上自己填的欄位
   spreadSaved: null, // 「歌本攤開」構圖暫時改掉的設定，換回其他構圖時還原
   view: '3d', dieSide: 'out', dieArt: true, dieFinish: true, dieSafe: true,
   bkOpen: 1, // 可翻開的歌本翻開多少（0 = 闔上，1 = 攤平在「攤開頁面」）
@@ -259,61 +258,11 @@ function setRoll(a) {
   invalidate();
 }
 
-// 攝影棚環境：頂部大柔光箱 + 左側長條燈 + 右側補光 + 後方輪廓光，提供燙金與亮面的反射
-function studioEnvironment() {
-  const env = new THREE.Scene();
-  const geo = new THREE.SphereGeometry(20, 48, 24);
-  const colors = [];
-  const pos = geo.attributes.position;
-  const top = new THREE.Color(0x8a8d92), bottom = new THREE.Color(0x2c2d30), c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const t = THREE.MathUtils.smoothstep(pos.getY(i) / 20, -0.3, 0.9);
-    c.copy(bottom).lerp(top, t);
-    colors.push(c.r, c.g, c.b);
-  }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  env.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true })));
-  const panel = (w, h, power, x, y, z) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(power, power, power * 0.98), side: THREE.DoubleSide }));
-    m.position.set(x, y, z);
-    m.lookAt(0, 0, 0);
-    env.add(m);
-  };
-  panel(15, 11, 2.4, -3.6, 9, 4.8); // 主柔光箱（與主光同方位）：面積大、亮度低，反光較柔
-  panel(3, 9, 1.5, -11, 3.5, -1); // 左側長條燈
-  panel(2.2, 6, 1.4, 11, 3, 2); // 右側補光
-  panel(10, 1.4, 1.8, 0, 5, -11); // 後方輪廓光
-  return env;
-}
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envs = { studio: pmrem.fromScene(studioEnvironment(), 0.035).texture, hdri: null };
 scene.environment = envs.studio;
 
-// 真實攝影棚 HDRI（Poly Haven「studio_kontrast_04」，CC0），縮成 1024×512 以減少載入量
-async function loadHDRI() {
-  let buf;
-  const embedded = document.getElementById('asset-studio-env');
-  if (embedded) {
-    const bin = atob(embedded.textContent.trim());
-    const u8 = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-    buf = u8.buffer;
-  } else {
-    const res = await fetch('models/studio-env.hdr');
-    if (!res.ok) throw new Error('找不到 HDRI');
-    buf = await res.arrayBuffer();
-  }
-  const loader = new RGBELoader();
-  const d = loader.parse(buf);
-  const tex = new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat, d.type);
-  tex.colorSpace = THREE.LinearSRGBColorSpace;
-  tex.mapping = THREE.EquirectangularReflectionMapping;
-  tex.magFilter = tex.minFilter = THREE.LinearFilter;
-  tex.flipY = true;
-  tex.needsUpdate = true;
-  envs.hdri = pmrem.fromEquirectangular(tex).texture;
-  tex.dispose();
-}
+async function loadHDRI() { envs.hdri = await studioHDRI(pmrem); }
 function applyEnv() {
   scene.environment = state.env === 'hdri' && envs.hdri ? envs.hdri : envs.studio;
   updateLight();
@@ -2181,8 +2130,8 @@ function prepareTextures() {
     bySide[L.side].push({ type: L.type, params, mask: m, id: L.id });
   }
 
-  // 銀箔卡單面裱箔時，內側是白卡；單面染紅的紅包紙，內側是白的
-  const back = pap.core && (pap.red || state.foilSide === 'single') ? { ...pap, metal: 0, foil: false, rough: 0.72, color: pap.core, inkDull: 0.05 } : null;
+  // 箔卡單面裱箔時，內側是白卡；單面染紅的紅包紙，內側是白的；灰銅卡的背面是灰的
+  const back = pap.core && (pap.red || pap.duplex || state.foilSide === 'single') ? { ...pap, metal: 0, irid: 0, holo: 0, coat: 0, foil: false, rough: 0.72, color: pap.core, inkDull: 0.05 } : null;
   const whiteOf = (k) => {
     const mode = whiteMode();
     if (mode === 'none' || !artData[k] || (k === 'in' && back)) return null;
@@ -2403,16 +2352,7 @@ function setupPageCategory() {
   $('#product-lead').textContent = '選擇品項，再調整尺寸與結構選項。紙張、磅數與浪板楞型在下一步「紙材」選。';
   if (art) { $('#brand-sub').textContent = PAGE_CAT.name; return; }
   $('#brand-sub').hidden = true;
-  const menu = $('#cat-menu');
-  menu.hidden = false;
-  $('#cat-cur').textContent = PAGE_CAT.name;
-  $('#cat-pop').innerHTML = CATEGORIES.map((c) => c.id === PAGE_CAT.id
-    ? `<a aria-current="page"><b>${c.name}</b><small>${c.en}</small></a>`
-    : `<a href="${pageHref(c.id)}"><b>${c.name}</b><small>${c.en}</small></a>`).join('') +
-    `<a class="hub" href="${HUB_HREF}"><b>所有類別</b><small>回到主頁</small></a>`;
-  // 點選單外面或按 Esc 時收起
-  document.addEventListener('click', (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
-  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus(); } });
+  fillMenu(PAGE_CAT.id);
 }
 
 function bindProductCat() {
@@ -2599,29 +2539,34 @@ function syncPresetOnly() {
 
 /* ---------- 2 紙材 ---------- */
 
+const paperOpen = {}; // 紙材各組自己展開或收合的狀態
 function renderPapers() {
   const box = $('#papers');
   box.innerHTML = '';
-  let group = '';
   $('#paper-color-row').hidden = !!paper().red; // 紅包紙以原色當底，不用選顏色
-  for (const p of papersFor(product())) {
-    const g = p.red ? '紅包專用紙' : product().redPaper ? '白紙（紅色用印的）' : p.art ? '美術紙材' : '常用紙材';
-    if (g !== group) { group = g; box.append(el('div', { class: 'grp-label' }, g)); }
-    const sw = p.id === 'pearl' ? `linear-gradient(135deg, #f4f1f7, #dfe6ee 45%, #f7eff0)`
-      : p.foil ? 'linear-gradient(135deg, #f4f6f9, #a9aeb8 38%, #eef1f5 55%, #9aa0ab)' : p.color;
-    box.append(el('button', { class: 'paper', 'aria-pressed': String(p.id === state.paper), onclick: () => {
-      state.paper = p.id;
-      state.paperColor = null;
-      $('#paper-color').value = p.color;
-      // 還沒自己選過表面處理時改成不上膜，才看得到紙材本身的紋理與光澤
-      if (!state.lamSet) $('#lam').value = state.lam = 'none';
-      renderPapers();
-      renderWhite();
-      updateSheetInfo();
-      scheduleTextures();
-      rebuildGeometry(false);
-    } }, `<i class="sw" style="background:${sw}"></i><span><b>${p.name}</b><small>${p.note}</small></span>`));
+  const pick = (p) => el('button', { class: 'paper', type: 'button', 'aria-pressed': String(p.id === state.paper), title: p.use ? `適合：${p.use}` : null, onclick: () => {
+    state.paper = p.id;
+    state.paperColor = null;
+    $('#paper-color').value = p.color;
+    // 還沒自己選過表面處理時改成不上膜，才看得到紙材本身的紋理與光澤
+    if (!state.lamSet) $('#lam').value = state.lam = 'none';
+    renderPapers();
+    renderWhite();
+    updateSheetInfo();
+    scheduleTextures();
+    rebuildGeometry(false);
+  } }, `<i class="sw" style="background:${paperSwatch(p)}"></i><span><b>${p.name}</b><small>${p.note}</small></span>`);
+  // 依種類分組、可以收合；選到的那一組一定展開
+  const list = papersFor(product()), red = product().redPaper, groups = [...new Set(list.map((p) => p.g))];
+  for (const g of groups) {
+    const mine = list.filter((p) => p.g === g), has = mine.some((p) => p.id === state.paper);
+    const d = el('details', { class: 'pgrp' }, `<summary>${red && g !== 'red' ? '白紙（紅色用印的）' : PAPER_GROUPS[g]}<small>${mine.length}</small></summary>`), grid = el('div', { class: 'pgrid' });
+    d.open = has || red || (paperOpen[g] ?? g === 'basic');
+    d.addEventListener('toggle', () => { paperOpen[g] = d.open; });
+    grid.append(...mine.map(pick));
+    d.append(grid); box.append(d);
   }
+  if (!window.__PROOFROOM_ARTIFACT__) box.append(el('a', { class: 'link', href: `materials.html?paper=${state.paper}` }, '到材質室近看、比較紙張'));
 }
 
 // 芯紙的顏色；刷邊上色時整個切面都染到，芯紙也一樣
@@ -2641,8 +2586,8 @@ function renderWhite() {
     box.append(r);
   };
   const mode = whiteMode(), names = sideNames(), single = pap.foil && state.foilSide === 'single';
-  const under = pap.red ? '紅紙' : pap.foil ? '銀箔' : pap.id === 'black' ? '黑卡' : '牛皮紙';
-  if (pap.foil) pick('foil-side', '銀箔面', { single: `只有${names[0]}（${names[1]}為白卡）`, both: '雙面' }, state.foilSide, (v) => { state.foilSide = v; renderWhite(); scheduleTextures(); });
+  const under = pap.red ? '紅紙' : pap.under;
+  if (pap.foil) pick('foil-side', '裱箔面', { single: `只有${names[0]}（${names[1]}為白卡）`, both: '雙面' }, state.foilSide, (v) => { state.foilSide = v; renderWhite(); scheduleTextures(); });
   pick('white-mode', '白墨', WHITE_MODES, mode, (v) => { state.white[state.paper] = v; renderWhite(); scheduleTextures(); updateRail(); });
   if (mode !== 'none') box.append(row('白墨濃度', rangeCtl(0.1, 1, 0.05, state.whiteK, (v) => `${Math.round(v * 100)}%`, (v) => { state.whiteK = v; scheduleTextures(); })));
   const hint = {
@@ -3074,6 +3019,16 @@ function layerCard(L) {
     t.innerHTML = [['foil', '平面燙（熱燙）'], ['raisefoil', '立體浮金 / 浮銀'], ['foil3d', '立體燙金 / 燙銀'], ['coldfoil', '冷燙']].map(([k, n]) => `<option value="${k}" ${k === L.type ? 'selected' : ''}>${n}</option>`).join('');
     body.append(row('工法', t));
   }
+  // 箔色用色票選：一眼看得到顏色，名稱寫在上面
+  const foilGrid = () => {
+    const box = el('div', { class: 'foils', role: 'group', 'aria-label': '箔色' });
+    for (const [g, name] of Object.entries(FOIL_GROUPS)) {
+      const r = el('div', { class: 'foil-row' }, `<small>${name}</small>`);
+      for (const [k, f] of Object.entries(FOILS).filter(([, q]) => q.g === g)) r.append(el('button', { type: 'button', class: 'foil', style: `background:${foilSwatch(k)}`, title: f.name, 'aria-label': f.name, 'aria-pressed': String(k === p.foil), onclick: () => { p.foil = k; refresh(); } }));
+      box.append(r);
+    }
+    body.append(el('div', { class: 'row' }, `<label>箔色</label><b class="foil-name">${FOILS[p.foil].name}</b>`), box);
+  };
   const height = (label, lo, hi) => body.append(row(label, rangeCtl(lo, hi, 0.01, p.depth, (v) => `${v.toFixed(2)} mm`, (v) => { p.depth = v; scheduleTextures(); })));
   if (L.type === 'raisefoil') {
     pick('顏色', 'foil', RAISE_FOILS.map((k) => [k, { gold: '浮金', silver: '浮銀' }[k]]));
@@ -3081,7 +3036,7 @@ function layerCard(L) {
     body.append(el('p', { class: 'hint' }, '金箔或銀箔鋪在一層厚膜上，圖案整片浮起、表面圓潤。不會壓到紙，背面平整。'));
   } else if (L.type === 'foil3d') {
     pick('作法', 'way', Object.entries(FOIL3D_WAYS).map(([k, v]) => [k, v.name]), () => { p.depth = FOIL3D_WAYS[p.way].depth; });
-    pick('箔色', 'foil', Object.entries(FOILS).map(([k, f]) => [k, f.name]));
+    foilGrid();
     pick('造型', 'shape', [['flat', p.way === 'down' ? '平底（邊緣陡）' : '平台（邊緣立起）'], ['round', p.way === 'down' ? '圓弧（中間最深）' : '圓弧（中間隆起）']]);
     height(p.way === 'down' ? '深度' : '高度', 0.1, 0.8);
     body.append(el('p', { class: 'hint' }, `用公母模壓出來，背面同一個位置會${p.way === 'up' ? '凹下去' : '凸起來'}，避免放小字。建議 300 g 以上的紙，太細的線條浮凸不明顯。`));
@@ -3100,9 +3055,7 @@ function layerCard(L) {
     if (p.over === 'grad') pick('方向', 'dir', [['d', '斜向'], ['h', '左到右'], ['v', '上到下']]);
     body.append(el('p', { class: 'hint' }, '先貼箔再印彩色，沒有壓痕，可以做彩色金屬和漸層；圖稿白色的地方會露出箔的原色。適合銅版紙、雪銅紙等表面平滑的紙，吸墨或紋路深的紙不容易附著。'));
   } else if (L.type === 'foil') {
-    const s = el('select', { 'aria-label': '箔色', onchange: (e) => { p.foil = e.target.value; refresh(); } });
-    s.innerHTML = Object.entries(FOILS).map(([k, f]) => `<option value="${k}" ${k === p.foil ? 'selected' : ''}>${f.name}</option>`).join('');
-    body.append(row('箔色', s));
+    foilGrid();
   } else if (L.type === 'spotuv') {
     body.append(row('厚度', rangeCtl(0, 1, 0.05, p.raised, (v) => (v < 0.05 ? '一般' : v < 0.6 ? '中' : '厚版立體'), (v) => { p.raised = v; scheduleTextures(); })));
   } else if (L.type === 'glitter') {
@@ -3717,7 +3670,7 @@ function toast(msg, action, ms = action ? 8000 : 3600) {
 }
 
 // 會記錄的設定。場景偏好（SCENE_KEYS）三個類別共用、另外保存在 localStorage，自動保存時不重複還原
-const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep', 'spec'];
+const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep'];
 const assets = new Map(); // 圖稿代號 → 圖稿；復原時不必重新讀檔
 const assetId = (a) => {
   a._id ||= `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -3751,7 +3704,7 @@ function adopt(doc, { scene = true } = {}) {
   const merge = (def, v) => (v && typeof v === 'object' ? { ...def, ...Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k in def) || def[k] === null || x === null || same(def[k], x))) } : def);
   for (const k of [...DOC_KEYS, ...(scene ? SCENE_KEYS : [])]) {
     const v = doc[k];
-    if (v === undefined || ['product', 'dimsBy', 'photo', 'video', 'spec'].includes(k)) continue;
+    if (v === undefined || ['product', 'dimsBy', 'photo', 'video'].includes(k)) continue;
     if (state[k] == null || v === null || same(state[k], v)) state[k] = v;
   }
   state.product = P.id;
@@ -3760,8 +3713,6 @@ function adopt(doc, { scene = true } = {}) {
   state.photo = merge(state.photo, doc.photo);
   state.photo.cp = merge({}, doc.photo?.cp);
   state.video = merge(state.video, doc.video);
-  state.spec = merge(state.spec, doc.spec);
-  if (!PRINT_WAYS[state.spec.print]) state.spec.print = null;
   if (!PHOTO_SIZES[state.photo.size]) state.photo.size = 'ig45';
   if (!papersFor(P).some((p) => p.id === state.paper)) { state.paper = papersFor(P)[0].id; state.paperColor = null; }
   if (!LAMINATIONS.some((l) => l.id === state.lam)) state.lam = 'none';
@@ -3805,7 +3756,7 @@ function applyScene() {
 }
 
 // 換成另一份記錄並更新畫面；只重算有變的部分
-const STEP_OF = { product: '品項與尺寸', dimsBy: '品項與尺寸', gsm: '紙材', paper: '紙材', paperColor: '紙材', lam: '紙材', white: '紙材', whiteK: '紙材', whiteArt: '紙材', foilSide: '紙材', edgeOn: '紙材', edgeColor: '紙材', art: '圖稿', spreads: '圖稿', bleed: '圖稿', discBase: '圖稿', layers: '後加工', photo: '構圖與輸出', video: '影片設定', open: '開合', disc: '取出光碟', flip: '翻面', spec: '規格單' };
+const STEP_OF = { product: '品項與尺寸', dimsBy: '品項與尺寸', gsm: '紙材', paper: '紙材', paperColor: '紙材', lam: '紙材', white: '紙材', whiteK: '紙材', whiteArt: '紙材', foilSide: '紙材', edgeOn: '紙材', edgeColor: '紙材', art: '圖稿', spreads: '圖稿', bleed: '圖稿', discBase: '圖稿', layers: '後加工', photo: '構圖與輸出', video: '影片設定', open: '開合', disc: '取出光碟', flip: '翻面' };
 function applySnap(next, prev) {
   if (anim.active) stopAnim();
   const a = JSON.parse(prev), b = JSON.parse(next);
@@ -4024,130 +3975,6 @@ async function restoreLocal() {
     await addFiles(rec.doc, rec.files);
     return adopt(rec.doc, { scene: false });
   } catch (e) { console.warn('無法讀取上次的內容', e); return false; }
-}
-
-/* ---------- 規格單與送印前檢查 ---------- */
-
-const PRINT_WAYS = { '4-4': '雙面彩色（4/4）', '4-0': '單面彩色（4/0）', '4-1': '正面彩色、背面單色（4/1）', '1-1': '雙面單色（1/1）', '1-0': '單面單色（1/0）' };
-// 還沒選過時：盒子內側通常不印，其他品項雙面印
-const printWay = () => state.spec.print || (product().group === 'box' || product().redPaper ? '4-0' : '4-4');
-function specRows() {
-  const P = product(), d = dims(), board = !!P.thick?.(d), rows = [];
-  const size = d.shape === 'circle' ? `圓形 ⌀${fmt(d.w)} mm` : d.w && d.h ? `${d.shape === 'ellipse' ? '橢圓形 ' : ''}${[d.w, d.h, d.d].filter((v) => v).map(fmt).join(' × ')} mm（寬 × 高${d.d ? ' × 深' : ''}）` : '';
-  rows.push(['品項', P.name]);
-  if (size) rows.push(['完成尺寸', size]);
-  for (const g of artGroups()) {
-    if (artGroups().length === 1 && fmt(g.rect.w) === fmt(d.w || 0) && fmt(g.rect.h) === fmt(d.h || 0)) rows.push(['含出血尺寸', `${fmt(g.rect.w + 2 * BLEED)} × ${fmt(g.rect.h + 2 * BLEED)} mm`]);
-    else rows.push([`${artGroups().length > 1 ? g.name : ''}展開尺寸`, `${fmt(g.rect.w)} × ${fmt(g.rect.h)} mm（含出血 ${fmt(g.rect.w + 2 * BLEED)} × ${fmt(g.rect.h + 2 * BLEED)}）`]);
-  }
-  // 結構選項：直接沿用「品項與尺寸」裡看得到的欄位
-  for (const o of P.options || []) {
-    if (!o.choices || (o.when && !o.when(d)) || ['pose', 'shape', 'bkView', 'bkAt', 'bkAlign'].includes(o.key)) continue;
-    const list = typeof o.choices === 'function' ? o.choices(d) : o.choices, hit = list.find(([v]) => String(v) === String(d[o.key]));
-    if (hit) rows.push([o.label, hit[1]]);
-  }
-  rows.push(['紙材', `${paper().name}${board ? '' : ` ${state.gsm} g/m²`}${state.paperColor ? `（紙色 ${state.paperColor}）` : ''}，厚約 ${thickness().toFixed(2)} mm`]);
-  rows.push(['印刷', PRINT_WAYS[printWay()]]);
-  if (paper().white && whiteMode() !== 'none') rows.push(['白墨', `${WHITE_MODES[whiteMode()]}${state.whiteK < 1 ? `，濃度 ${Math.round(state.whiteK * 100)}%` : ''}`]);
-  rows.push(['表面處理', lamination().name]);
-  if (state.edgeOn) rows.push(['刷邊', state.edgeColor]);
-  const fin = state.layers.filter((L) => L.visible && !(TRIMS.includes(L.type) && trimOff(L)));
-  rows.push(['後加工', fin.length ? fin.map((L) => (TRIMS.includes(L.type) ? `${finishShort(L)}（${layerSub(L)}${L.type === 'punch' && L.params.pos !== 'c' ? `，離邊 ${fmt(L.params.edge)} mm` : ''}）` : `${layerTitle(L)}（${sideNames()[L.side === 'out' ? 0 : 1]}）`)).join('\n') : '無']);
-  if (state.spec.qty) rows.push(['數量', String(state.spec.qty)]);
-  if (state.spec.note) rows.push(['備註', state.spec.note]);
-  return rows;
-}
-
-// 加工範圍佔展開圖的比例、有沒有壓在折線上（用已經算好的遮罩，不重新計算）
-function maskFacts(L) {
-  const m = lastMasks[L.side]?.find((q) => q.id === L.id)?.mask, { w, h } = surfaces;
-  if (!m || m.length !== w * h) return { area: 0, onFold: false };
-  let n = 0, k = 0;
-  for (let i = 0; i < m.length; i += 7) { k++; if (m[i] > 0.5) n++; }
-  const at = (x, y) => m[Math.min(h - 1, Math.max(0, Math.round((y / layout.H) * h))) * w + Math.min(w - 1, Math.max(0, Math.round((x / layout.W) * w)))] > 0.5;
-  const onFold = layout.folds.some((f) => {
-    const x = (v) => (L.side === 'in' ? layout.W - v : v);
-    for (let t = 0.01; t < 1; t += 0.02) if (at(x(f.x1 + (f.x2 - f.x1) * t), f.y1 + (f.y2 - f.y1) * t)) return true;
-    return false;
-  });
-  return { area: n / k, onFold };
-}
-// 每一項：[程度, 說明, 前往的步驟]；warn＝印之前要處理，note＝提醒
-function specChecks() {
-  const out = [], names = sideNames(), oneSide = printWay().endsWith('0');
-  for (const g of artGroups()) for (const side of g.outOnly || oneSide ? ['out'] : ['out', 'in']) {
-    const a = state.art[artKey(side, g.id)], t = `${g.name}${g.outOnly ? '' : names[side === 'out' ? 0 : 1]}`;
-    if (!a) { out.push(['note', `${t}還沒有上傳圖稿，畫面上是範例`, 'sec-art']); continue; }
-    const c = checkSlot(a, g);
-    for (const m of c.msgs) out.push([c.level, `${t}：${m}`, 'sec-art']);
-  }
-  if (!state.bleed && Object.values(state.art).some((a) => a?.img)) out.push(['warn', '圖稿設定為不含出血；滿版的顏色要往外多做 3 mm，裁切才不會露白', 'sec-art']);
-  const on = state.layers.filter((L) => L.visible && !TRIMS.includes(L.type));
-  for (const L of on) {
-    if (L.src === 'sample') out.push(['warn', `${layerTitle(L)}還在用範例遮罩，請換成自己的遮罩檔`, 'sec-finish']);
-    else if (L.src === 'upload' && !L.img) out.push(['warn', `${layerTitle(L)}還沒有選擇遮罩檔`, 'sec-finish']);
-    if (L.src === 'sample' || !FOIL_TYPES.includes(L.type)) continue;
-    const f = maskFacts(L);
-    if (f.area > 0.5) out.push(['warn', `${layerTitle(L)}的面積約佔 ${Math.round(f.area * 100)}%，大面積燙箔容易起泡，建議控制在一半以內`, 'sec-finish']);
-    if (f.onFold) out.push(['note', `${layerTitle(L)}壓在折線上，折的時候可能裂開`, 'sec-finish']);
-  }
-  if (on.some((L) => L.type === 'spotuv') && ['none', 'gloss', 'varnish'].includes(state.lam)) out.push(['note', '局部光通常搭配霧膜或觸感膜，亮面和底的對比才明顯', 'sec-paper']);
-  if (layout.folds.length && !product().thick?.(dims()) && state.gsm >= 200 && product().group !== 'album') out.push(['note', `${state.gsm} g 的紙要折，請印刷廠先壓線，折線才不會裂開`, 'sec-paper']);
-  if (paper().white && whiteMode() === 'none') out.push(['note', `${paper().name}沒有鋪白墨，圖稿的淺色會透出紙的顏色`, 'sec-paper']);
-  if (state.product === 'digipak' && dims().s < digipakNeeds(dims())) out.push(['warn', `書背太窄，托盤加歌本需要 ${digipakNeeds(dims())} mm`, 'sec-product']);
-  if (on.some((L) => FOIL_TYPES.includes(L.type))) out.push(['tip', '燙箔的線條建議 0.2 mm 以上、文字 8 pt 以上；遮罩要是純黑，不能有漸層。各廠標準不同，送印前請確認']);
-  return out.sort((a, b) => ['warn', 'note', 'tip'].indexOf(a[0]) - ['warn', 'note', 'tip'].indexOf(b[0]));
-}
-function renderSpec() {
-  $('#spec-rows').innerHTML = specRows().filter(([k]) => !['數量', '備註', '印刷'].includes(k)).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v).replace(/\n/g, '<br>')}</dd></div>`).join('');
-  const list = specChecks(), n = list.filter((c) => c[0] === 'warn').length, box = $('#spec-checks');
-  $('#spec-state').textContent = n ? `${n} 項需要處理` : list.some((c) => c[0] === 'note') ? '沒有必須修正的問題，以下供參考' : '檢查完成，沒有發現問題';
-  $('#spec-state').className = `chk ${n ? 'warn' : list.some((c) => c[0] === 'note') ? 'note' : 'ok'}`;
-  $('#spec-state').prepend(el('i', { 'aria-hidden': 'true' }));
-  box.replaceChildren(...list.map(([lv, t, to]) => {
-    const li = el('li', { class: `chk ${lv}` }, `<i aria-hidden="true"></i><span>${esc(t)}</span>`);
-    if (to) li.lastChild.append(' ', el('button', { class: 'link', type: 'button', onclick: () => { $('#spec').close(); document.querySelector(`.rail [data-step="${to}"]`).click(); } }, '前往'));
-    return li;
-  }));
-}
-const specText = () => [`【印刷規格】${new Date().toLocaleDateString('zh-TW')}`, ...specRows().map(([k, v]) => `${k}：${v.replace(/\n/g, '、')}`), `出血：四邊各 ${BLEED} mm`].join('\n');
-async function copyText(t) {
-  try { await navigator.clipboard.writeText(t); return true; } catch { /* 沒有權限時改用選取複製 */ }
-  const a = el('textarea', { style: 'position:fixed;opacity:0' });
-  a.value = t; $('#spec').append(a); a.select();
-  const ok = document.execCommand('copy');
-  a.remove();
-  return ok;
-}
-function bindSpec() {
-  const dlg = $('#spec'), qty = $('#spec-qty'), way = $('#spec-print'), note = $('#spec-note');
-  way.innerHTML = Object.entries(PRINT_WAYS).map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
-  $('#btn-spec').addEventListener('click', () => {
-    qty.value = state.spec.qty || ''; way.value = printWay(); note.value = state.spec.note;
-    renderSpec();
-    // 規格單上的小圖：直接用目前畫面，不另外算圖
-    renderFrame();
-    const src = renderer.domElement, c = blankCanvas(720, Math.round((720 * src.height) / src.width));
-    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
-    $('#spec-img').src = c.toDataURL('image/jpeg', 0.86);
-    dlg.showModal();
-  });
-  qty.addEventListener('input', () => { state.spec.qty = clamp(Math.round(+qty.value || 0), 0, 1e7); });
-  way.addEventListener('change', () => { state.spec.print = way.value; renderSpec(); });
-  note.addEventListener('input', () => { state.spec.note = note.value.slice(0, 500); });
-  $('#spec-close').addEventListener('click', () => dlg.close());
-  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // 點視窗外面關閉
-  $('#spec-copy').addEventListener('click', async (e) => {
-    const b = e.currentTarget, ok = await copyText(specText());
-    b.textContent = ok ? '已複製' : '無法複製，請改用列印';
-    setTimeout(() => { b.textContent = '複製文字'; }, 1800);
-  });
-  $('#spec-pdf').addEventListener('click', () => {
-    note.style.height = `${note.scrollHeight}px`; // 列印時備註完整顯示
-    const t = document.title; document.title = `印刷規格-${product().name}`; // 存成 PDF 時的預設檔名
-    print();
-    document.title = t; note.style.height = '';
-  });
 }
 
 /* ---------- 環境光遮蔽（縫隙與接觸處的自然暗部） ---------- */
@@ -5004,6 +4831,37 @@ function refreshSampleFonts() {
   }).catch(() => { /* 字型載入失敗時維持系統字型 */ });
 }
 
+// 從材質室按「拿去打樣」過來：網址帶著紙、箔、上膜或加工，套用成一步可以復原的變更，再把網址清乾淨
+function useMaterial() {
+  const q = new URLSearchParams(location.search), pap = PAPERS.find((p) => p.id === q.get('paper')), foil = q.get('foil'), lam = q.get('lam'), fin = q.get('finish');
+  if (!['paper', 'foil', 'lam', 'finish'].some((k) => q.has(k))) return;
+  for (const k of ['paper', 'foil', 'lam', 'finish']) q.delete(k);
+  try { window.history.replaceState(null, '', `${location.pathname}${q.size ? `?${q}` : ''}`); } catch { /* 離線檔不能改網址 */ }
+  if (!history.cur) return;
+  const names = [];
+  if (pap) {
+    if (!papersFor(product()).includes(pap)) selectProduct(PRODUCTS.find((P) => (!PAGE_CAT || P.group === PAGE_CAT.id) && papersFor(P).includes(pap)).id);
+    state.paper = pap.id; state.paperColor = null;
+    if (!state.lamSet) state.lam = 'none';
+    names.push(pap.name);
+  }
+  if (LAMINATIONS.some((l) => l.id === lam)) { state.lam = lam; state.lamSet = true; names.push(lamination().name); }
+  if (FOILS[foil]) {
+    const L = state.layers.find((x) => x.type === 'foil') || (state.layers.push(newLayer('foil')), state.layers.at(-1));
+    L.params.foil = foil; L.visible = true; names.push(FOILS[foil].name);
+  }
+  if (FINISHES[fin] && !(TRIMS.includes(fin) && !product().trim)) {
+    if (!state.layers.some((x) => x.type === fin)) state.layers.push(newLayer(fin));
+    names.push(FINISHES[fin].name);
+  }
+  if (!names.length) return;
+  syncControls(); renderPapers(); renderWhite(); renderLayers(); updateSheetInfo(); updateRail();
+  if (TRIMS.includes(fin)) retrim(); else { scheduleTextures(); rebuildGeometry(false); }
+  document.querySelector(`[data-step="${foil || fin ? 'sec-finish' : 'sec-paper'}"]`)?.click();
+  commit();
+  toast(`已套用：${names.join('、')}`, ['復原', undo]);
+}
+
 async function init() {
   loadScenePrefs();
   const P0 = product(); // 和剛選好第一個品項時相同的初始值
@@ -5016,7 +4874,7 @@ async function init() {
   refreshSampleFonts();
   setBackground();
   setupPageCategory();
-  bindProductCat(); bindDims(); bindPaper(); bindLayers(); bindScene(); bindTop(); bindPhoto(); bindVideo(); bindProject(); bindSpec(); bindSteps();
+  bindProductCat(); bindDims(); bindPaper(); bindLayers(); bindScene(); bindTop(); bindPhoto(); bindVideo(); bindProject(); bindSteps();
   renderPapers();
   composeDisc();
   new ResizeObserver(resize).observe($('#stage'));
@@ -5040,6 +4898,7 @@ async function init() {
   // 第一個畫面出來之後才開始記錄復原與自動保存
   requestAnimationFrame(() => setTimeout(() => { history.cur = savedDoc = snapshot(); syncHistory(); try { localStorage.removeItem(BOOT_KEY); } catch { /* 無法存取 */ } }, 300));
   requestAnimationFrame(loop);
+  setTimeout(useMaterial, 700);
   // 閒置時預先產生各紙材的紙紋（每種第一次用到時要畫上千條纖維），之後第一次切換紙材也不會停頓
   const idle = window.requestIdleCallback || ((f) => setTimeout(() => f({ timeRemaining: () => 50 }), 200));
   const kinds = [...new Set([...PAPERS.map((p) => p.detail), ...Object.values(TABLES).map((t) => t.detail).filter(Boolean)])];

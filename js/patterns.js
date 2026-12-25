@@ -96,6 +96,29 @@ const DRAW = {
       c.beginPath(); c.arc(rnd() * W, rnd() * H, r, 0, TAU); c.fill();
     }
   },
+  // 柳葉紋：細長的葉片，中間一條葉脈，方向大致相近
+  willow(c, W, H, rnd) {
+    c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 0.14;
+    scatter(W, H, 6.2, rnd, (x, y) => {
+      const l = 3.2 + rnd() * 2.6, b = l * (0.13 + rnd() * 0.06);
+      c.save(); c.translate(x, y); c.rotate(-0.9 + (rnd() - 0.5) * 1.5);
+      c.globalAlpha = 0.3 + rnd() * 0.5;
+      c.beginPath(); c.moveTo(-l, 0); c.quadraticCurveTo(0, -b * 2, l, 0); c.quadraticCurveTo(0, b * 2, -l, 0); c.fill();
+      c.globalAlpha = 0.6; c.beginPath(); c.moveTo(-l * 0.9, 0); c.lineTo(l * 0.8, 0); c.stroke();
+      c.restore();
+    });
+  },
+  // 金箔碎紋：不規則的箔片，加上很細的金粉
+  flake(c, W, H, rnd) {
+    c.fillStyle = '#fff';
+    scatter(W, H, 11, rnd, (x, y) => {
+      const r = 0.35 + Math.pow(rnd(), 3) * 2.2, n = 6 + Math.floor(rnd() * 4), sq = 0.45 + rnd() * 0.5, a = rnd() * TAU;
+      c.globalAlpha = 0.8 + rnd() * 0.2; c.beginPath();
+      for (let i = 0; i < n; i++) { const t = (i / n) * TAU, q = r * (0.45 + rnd() * 0.75), u = Math.cos(t) * q, v = Math.sin(t) * q * sq; c.lineTo(x + u * Math.cos(a) - v * Math.sin(a), y + u * Math.sin(a) + v * Math.cos(a)); }
+      c.fill();
+    });
+    for (let i = 0, n = W * H * 0.09; i < n; i++) { c.globalAlpha = 0.35 + rnd() * 0.6; c.beginPath(); c.arc(rnd() * W, rnd() * H, 0.05 + rnd() * 0.09, 0, TAU); c.fill(); }
+  },
 };
 
 // 回傳每個像素的花紋濃度（0–255）；W、H 為展開圖的尺寸（mm），w、h 為像素

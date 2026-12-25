@@ -6,6 +6,12 @@ export const CATEGORIES = [
   { id: 'box', name: '刀模包裝', en: 'Die-cut Packaging', page: 'box.html', lead: '公版盒型依尺寸展開刀模；自訂刀模開發中。' },
 ];
 
+// 不做打樣的兩個工具頁：和工作台並列在選單與主頁
+export const TOOLS = [
+  { id: 'check', name: '檔案檢查', en: 'Preflight', page: 'check.html', lead: '上傳要印的檔案，檢查出血、四色黑、墨量與圖片解析度。' },
+  { id: 'materials', name: '材質室', en: 'Material Library', page: 'materials.html', lead: '翻看與比較紙張、箔色、上膜與後加工。' },
+];
+
 export const getCategory = (id) => CATEGORIES.find((c) => c.id === id) || null;
 
 // 目前頁面的類別：打包版直接寫在頁面裡（window.__PROOFROOM_CATEGORY__），
@@ -17,5 +23,18 @@ export function pageCategory() {
 }
 
 // 各類別頁的網址：打包版是同資料夾的獨立檔案，開發版是 app.html 加參數
-export const pageHref = (id) => (typeof window !== 'undefined' && window.__PROOFROOM_CATEGORY__ ? getCategory(id).page : `app.html?c=${id}`);
+export const pageHref = (id) => (typeof window !== 'undefined' && (window.__PROOFROOM_CATEGORY__ || window.__PROOFROOM_DIST__) ? getCategory(id).page : `app.html?c=${id}`);
 export const HUB_HREF = 'index.html';
+
+// 頁首的切換選單：三個工作台、兩個工具頁與主頁。cur 是目前頁面的 id
+export function fillMenu(cur) {
+  const menu = document.getElementById('cat-menu'), all = [...CATEGORIES, ...TOOLS], now = all.find((c) => c.id === cur);
+  menu.hidden = false;
+  document.getElementById('cat-cur').textContent = now.name;
+  const item = (c, href) => (c.id === cur ? `<a aria-current="page"><b>${c.name}</b><small>${c.en}</small></a>` : `<a href="${href}"><b>${c.name}</b><small>${c.en}</small></a>`);
+  document.getElementById('cat-pop').innerHTML = CATEGORIES.map((c) => item(c, pageHref(c.id))).join('') + '<hr>' + TOOLS.map((c) => item(c, c.page)).join('')
+    + `<a class="hub" href="${HUB_HREF}"><b>主頁</b><small>Home</small></a>`;
+  // 點選單外面或按 Esc 時收起
+  document.addEventListener('click', (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus(); } });
+}
