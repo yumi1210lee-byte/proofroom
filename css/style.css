@@ -240,6 +240,9 @@ details.adv > .adv-body { display: grid; gap: 10px; margin-top: 12px; }
 .fold-tip { margin: 0; }
 .fold-deg { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 10px; align-items: center; }
 .fold-deg .num { grid-template-columns: minmax(0, 1fr) auto; }
+.fold-kind select { width: 100%; min-width: 0; }
+#fold-kind-tip { margin: 6px 0 12px; }
+#fold-kind-tip.ask { color: var(--ink); padding-left: 10px; border-left: 2px solid var(--danger); }
 .fold-pose { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .fold-pose select { flex: 1; min-width: 0; }
 .fold-pose .btn { flex: none; }

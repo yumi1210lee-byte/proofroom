@@ -7,7 +7,7 @@ import { aiToPdf } from './aifile.js';
 import { openPdfData, loadArt } from './artwork.js';
 import { findDie, groupKey } from './diecheck.js';
 import { partsOf, partOf, partNamed } from './layers.js';
-import { canFold, foldSheet, frontOf, isBook, isThick, lidOf, lidAtStart, posedAs, POSE } from './foldup.js';
+import { canFold, foldSheet, frontOf, isBook, isThick, KINDS, lidOf, lidAtStart, posedAs, POSE } from './foldup.js';
 import { blisters, FILLS } from './blister.js';
 import { Net, TOL, inRing, bboxOf, innerPoint } from './net.js';
 
@@ -454,10 +454,10 @@ export function foldsLike(d, k = 1) {
   const o = {}, m = (v) => round(v * k);
   if (d.base) o.base = d.base.map(m);
   if (d.bends) o.bends = d.bends.map(([x, y, a]) => [m(x), m(y), a]);
-  for (const q of ['all', 'pose', 'turn', 'fill', 'tint']) if (d[q]) o[q] = d[q];
+  for (const q of ['kind', 'all', 'pose', 'turn', 'fill', 'tint']) if (d[q]) o[q] = d[q];
   return o;
 }
-const okFold = (d) => { const n = (l, c) => Array.isArray(l) && l.length === c && l.every(Number.isFinite); return (d.base === undefined || n(d.base, 2)) && (d.bends === undefined || (Array.isArray(d.bends) && d.bends.length <= 600 && d.bends.every((q) => n(q, 3) && Math.abs(q[2]) <= 180))) && (d.all === undefined || d.all === 1) && (d.pose === undefined || POSE.includes(d.pose)) && (d.fill === undefined || Object.hasOwn(FILLS, d.fill)) && (d.tint === undefined || /^#[0-9a-f]{6}$/i.test(d.tint)) && (d.turn === undefined || [90, 180, 270].includes(d.turn)); };
+const okFold = (d) => { const n = (l, c) => Array.isArray(l) && l.length === c && l.every(Number.isFinite); return (d.base === undefined || n(d.base, 2)) && (d.bends === undefined || (Array.isArray(d.bends) && d.bends.length <= 600 && d.bends.every((q) => n(q, 3) && Math.abs(q[2]) <= 180))) && (d.all === undefined || d.all === 1) && (d.kind === undefined || Object.hasOwn(KINDS, d.kind)) && (d.pose === undefined || POSE.includes(d.pose)) && (d.fill === undefined || Object.hasOwn(FILLS, d.fill)) && (d.tint === undefined || /^#[0-9a-f]{6}$/i.test(d.tint)) && (d.turn === undefined || [90, 180, 270].includes(d.turn)); };
 // 專案檔可能是別人給的：形狀不對就當作沒有刀模
 export function validDie(d) {
   const ok = (l, n) => Array.isArray(l) && l.length <= 6000 && l.every((q) => Array.isArray(q) && (n ? q.length === n : q.length >= 6 && q.length <= 60000) && q.every((v) => Number.isFinite(v) && Math.abs(v) <= SIZE[1] * 1.1));

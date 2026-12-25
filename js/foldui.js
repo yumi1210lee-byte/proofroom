@@ -1,18 +1,21 @@
 // 自訂刀模「折立體」的設定：小展開圖上點一片當主面、點折線改角度，另外有擺放方向與折起／攤平。
 // 折法的判斷在 foldup.js；使用者改過的只存差別（主面、改過的折線、擺放），沒改過的一律照自動判斷
-import { planOf, suggestPose, posedAs, isBook, lidOf } from './foldup.js';
+import { planOf, suggestPose, posedAs, isBook, lidOf, KINDS, kindsOf, guessOf } from './foldup.js';
 import { pocketsOf, fillOf, autoFill, FILLS, FILL_COLOR } from './blister.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
 const POSES = [['stand', '站立（主面朝前）'], ['lie', '平放（主面朝上）'], ['down', '平放（主面朝下）']];
 const BOOK_POSES = { stand: '站立（封面朝前）', lie: '平放（封面朝下）', down: '平放（封面朝上）' };
+const EDITS = ['base', 'bends', 'all', 'pose', 'turn'];
 const deg = (v) => `${v > 0 ? '' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
 
 // host：放在哪裡；dims()：目前的刀模；change(kind)：設定改好了（'pose' 要重新取景）；fold(to)：折起（0）或攤平（1）；open()：目前的開合
 // 書型盒另外有封面打開的角度：lid() 目前幾度、setLid(deg) 直接改、fold(to, lid) 帶動畫
 export function foldPanel(host, { dims, change, fold, open, lid, setLid }) {
   host.innerHTML = `<div class="grp-label">折立體</div>
+    <div class="row fold-kind"><label for="fold-kind">盒型</label><select id="fold-kind" aria-describedby="fold-kind-tip"></select></div>
+    <p class="hint" id="fold-kind-tip"></p>
     <div class="seg two" role="group" aria-label="折起或攤平"><button type="button" data-to="0">折起來</button><button type="button" data-to="0" data-lid hidden>翻開封面</button><button type="button" data-to="1">攤平</button></div>
     <div class="row fold-lid" hidden><label for="fold-lid">封面打開</label><span class="fold-deg"><input id="fold-lid" type="range" min="0" max="180" step="1"><output></output></span></div>
     <div class="fold-map"></div>
@@ -32,7 +35,7 @@ export function foldPanel(host, { dims, change, fold, open, lid, setLid }) {
   const angleOf = (h) => (dims().all ? -h.angle : h.angle) || 0;
 
   function draw() {
-    const d = dims(), P = plan(), key = JSON.stringify([d.w, d.h, d.base, d.bends, d.all, sel]), keep = map.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+    const d = dims(), P = plan(), key = JSON.stringify([d.w, d.h, d.base, d.bends, d.all, d.kind, sel]), keep = map.contains(document.activeElement) ? document.activeElement.dataset.k : null;
     if (drawn?.key === key && drawn.rings === d.rings) return;
     drawn = { key, rings: d.rings };
     const pad = Math.max(d.w, d.h) * 0.02, s = svgEl('svg', { viewBox: `${-pad} ${-pad} ${d.w + pad * 2} ${d.h + pad * 2}`, role: 'group', 'aria-label': '展開圖：選主面與折線' });
@@ -70,14 +73,27 @@ export function foldPanel(host, { dims, change, fold, open, lid, setLid }) {
   for (const b of host.querySelectorAll('[data-q]')) b.addEventListener('click', () => { const h = hingeAt(); if (h) setAngle(b.dataset.q === 'rev' ? -angleOf(h) : +b.dataset.q); });
   for (const b of host.querySelectorAll('[data-to]')) b.addEventListener('click', () => fold(+b.dataset.to, +b.dataset.to ? undefined : b.dataset.lid === undefined ? 0 : lidOf(dims())));
   $('#fold-lid').addEventListener('input', (e) => { setLid(+e.target.value); sync(); });
+  // 換盒型等於換一套折法：改過的主面、角度與擺放是照舊的折法調的，一起清掉
+  $('#fold-kind').addEventListener('change', (e) => { const d = dims(), v = e.target.value; for (const k of ['kind', ...EDITS]) delete d[k]; if (v) d.kind = v; sel = null; change('kind'); });
   $('#fold-pose').addEventListener('change', (e) => { const d = dims(); if (e.target.value === suggestPose(d)) delete d.pose; else d.pose = e.target.value; change('pose'); });
   $('[data-a=turn]').addEventListener('click', () => { const d = dims(), t = ((d.turn || 0) + 90) % 360; if (t) d.turn = t; else delete d.turn; change('pose'); });
   $('[data-a=all]').addEventListener('click', () => { const d = dims(); if (d.all) delete d.all; else d.all = 1; change('angle'); });
-  $('[data-a=auto]').addEventListener('click', () => { const d = dims(); for (const k of ['base', 'bends', 'all', 'pose', 'turn']) delete d[k]; sel = null; change('pose'); });
+  $('[data-a=auto]').addEventListener('click', () => { const d = dims(); const kind = d.kind; for (const k of ['kind', ...EDITS]) delete d[k]; sel = null; change(kind ? 'kind' : 'pose'); });
 
   $('#fold-fill').addEventListener('change', (e) => { const d = dims(); if (e.target.value === autoFill(d)) delete d.fill; else d.fill = e.target.value; change('fill'); });
   $('#fold-tint').addEventListener('input', (e) => { const d = dims(); if (e.target.value === FILL_COLOR) delete d.tint; else d.tint = e.target.value; change('fill'); });
 
+  // 盒型選單：第一項是自動判斷的結果，這份刀模折不成的盒型不能選
+  function kinds(d) {
+    const g = guessOf(d), can = kindsOf(d), s = $('#fold-kind'), short = (k) => KINDS[k].replace(/（.*/, ''), rest = Object.keys(KINDS).filter((k) => !can.has(k)), key = `${g.is}${g.sure}${[...can]}`, tip = $('#fold-kind-tip');
+    if (s.dataset.key !== key) {
+      s.dataset.key = key; const o = (v, n, off) => `<option value="${v}"${off ? ' disabled' : ''}>${n}</option>`;
+      s.innerHTML = `${o('', g.sure ? `自動判斷：${short(g.is)}` : '自動判斷：不確定')}<optgroup label="自己選">${[...can].map((k) => o(k, KINDS[k])).join('')}</optgroup>${rest.length ? `<optgroup label="這份刀模折不成">${rest.map((k) => o(k, KINDS[k], true)).join('')}</optgroup>` : ''}`;
+    }
+    s.value = d.kind || '';
+    tip.textContent = d.kind ? '照你選的盒型折。還有哪裡不對，可以點下面的折線改角度。' : g.sure ? '折法不對的話，在這裡換成正確的盒型。' : `認不出這是哪一種盒型，先當成${short(g.is)}來折。請選一個最接近的。`;
+    tip.classList.toggle('ask', !d.kind && !g.sure);
+  }
   function sync() {
     const d = dims(), book = isBook(d), h = hingeAt(), a = h ? angleOf(h) : 0;
     if (!h) sel = null;
@@ -86,6 +102,7 @@ export function foldPanel(host, { dims, change, fold, open, lid, setLid }) {
     host.querySelector('.seg').classList.toggle('three', book); host.querySelector('[data-lid]').hidden = !book; host.querySelector('[data-to="0"]').textContent = book ? '闔上' : '折起來';
     $('.fold-lid').hidden = !book || open() > 0.98; $('#fold-lid').value = lid(); $('.fold-lid output').textContent = `${Math.round(lid())}°`;
     POSES.forEach(([v, n], i) => { $('#fold-pose').options[i].textContent = book ? BOOK_POSES[v] : n; });
+    kinds(d);
     const fill = pocketsOf(d).length ? fillOf(d) : null;
     $('.fold-fill').hidden = !fill; if (fill) { $('#fold-fill').value = fill; $('#fold-tint').value = d.tint || FILL_COLOR; $('#fold-tint').hidden = fill === 'empty' || fill === 'none'; }
     $('.fold-edit').hidden = !h;
@@ -93,7 +110,7 @@ export function foldPanel(host, { dims, change, fold, open, lid, setLid }) {
     if (h) { range.value = a; if (document.activeElement !== num) num.value = a; for (const b of host.querySelectorAll('[data-q]')) if (b.dataset.q !== 'rev') b.setAttribute('aria-pressed', String(+b.dataset.q === a)); }
     $('#fold-pose').value = posedAs(d);
     $('[data-a=all]').setAttribute('aria-pressed', String(!!d.all));
-    $('[data-a=auto]').disabled = !['base', 'bends', 'all', 'pose', 'turn'].some((k) => d[k] !== undefined);
+    $('[data-a=auto]').disabled = !['kind', ...EDITS].some((k) => d[k] !== undefined);
   }
   return { sync, clear: () => { sel = null; drawn = null; } };
 }
