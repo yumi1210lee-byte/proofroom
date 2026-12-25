@@ -107,3 +107,24 @@ export function innerPoint(r) {
   }
   return r[0];
 }
+// 同一直線上、間隔很小的線段接起來（有些檔案的虛線是一小段一小段畫的）
+export function joinDashes(segs, gap = 4) {
+  const m = new Map(), out = [];
+  for (const s of segs) {
+    const l = Math.hypot(s[2] - s[0], s[3] - s[1]); if (l < 0.05) continue;
+    let a = Math.atan2(s[3] - s[1], s[2] - s[0]); if (a < -1e-3) a += Math.PI; if (a > Math.PI - 1e-3) a -= Math.PI;
+    const ux = Math.cos(a), uy = Math.sin(a), d = s[0] * -uy + s[1] * ux, t = [s[0] * ux + s[1] * uy, s[2] * ux + s[3] * uy].sort((p, q) => p - q);
+    let g = null;
+    const ka = Math.round(a / 0.01);
+    for (const i of [0, -1, 1]) for (const j of [0, -1, 1]) g ||= m.get(`${ka + i},${Math.round(d / 0.3) + j}`)?.find((q) => Math.abs(q.a - a) < 0.004 && Math.abs(q.d - d) < 0.12);
+    if (!g) { g = { a, d, ux, uy, l: [] }; const k = `${ka},${Math.round(d / 0.3)}`; if (m.has(k)) m.get(k).push(g); else m.set(k, [g]); }
+    g.l.push(t);
+  }
+  for (const g of [...m.values()].flat()) {
+    g.l.sort((p, q) => p[0] - q[0]);
+    let run = null; const P = (t) => [t * g.ux - g.d * g.uy, t * g.uy + g.d * g.ux], end = () => { if (run) out.push([...P(run[0]), ...P(run[1])]); };
+    for (const t of g.l) { if (run && t[0] - run[1] < gap) run[1] = Math.max(run[1], t[1]); else { end(); run = t.slice(); } }
+    end();
+  }
+  return out;
+}

@@ -231,19 +231,27 @@ function inspectPage(page, hidden, drop = null) {
     };
     const close = () => { if (cur && from) { if (Math.abs(cur[0] - from[0]) + Math.abs(cur[1] - from[1]) > 0.01) seg(cur, from); cur = from; } };
     // 已經外框化的線（填色的細長形）：平均寬度不到 0.5 mm、夠長
+    let bit = 0;
     const thinOf = () => {
-      if (geo.length < 16 || (path[2] - path[0]) + (path[3] - path[1]) < 30 * MM) return 0;
+      bit = 0;
+      const size = path[2] - path[0] + path[3] - path[1]; if (geo.length < 12 || size < 3 * MM) return 0;
       let A = 0, P = 0;
       for (let i = 0; i < geo.length; i += 4) { A += geo[i] * geo[i + 3] - geo[i + 2] * geo[i + 1]; P += Math.hypot(geo[i + 2] - geo[i], geo[i + 3] - geo[i + 1]); }
       const w = Math.abs(A) / (P || 1);
-      return w < 0.5 * MM ? w || 0.01 : 0;
+      if (size >= 30 * MM) return w < 0.5 * MM ? w || 0.01 : 0;
+      if (w > size / 12 || w > 0.4 * MM) return 0;
+      // 短的：直的細長條（虛線的一段）直接收；彎的可能是圓角，也可能是文字的筆畫，先記下來，接得到其他線才算（見 diecheck）
+      let k = 0, L = 0; for (let i = 0; i < geo.length; i += 4) { const l = Math.hypot(geo[i + 2] - geo[i], geo[i + 3] - geo[i + 1]); if (l > L) { L = l; k = i; } }
+      const ux = (geo[k + 2] - geo[k]) / L, uy = (geo[k + 3] - geo[k + 1]) / L; let lo = 1e9, hi = -1e9; for (let i = 0; i < geo.length; i += 2) { const v = geo[i + 1] * ux - geo[i] * uy; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      bit = hi - lo > 0.8 * MM ? 2 : 1; return bit === 2 && geo.length > 80 && w > 0.2 * MM ? 0 : w || 0.01;
     };
     const paint = (fill, stroke) => {
       if (path && !off) {
         const b = path.slice(0, 4), lw = g.lw * scaleOf(g.m), rect = path[4] === 4 || path[4] === 5;
+        if (fill && !stroke) close(); // 填色的路徑最後會自動接回起點
         const thin = fill && !stroke ? thinOf() : 0;
         const n0 = items.length;
-        if (fill) push({ t: 'fill', thin, box: cross([b[0], b[1], Math.max(b[2], b[0] + 0.01), Math.max(b[3], b[1] + 0.01)], g.clip), ink: color(g.f), op: g.op, rect, a: g.fa, ...tag(thin || color(g.f).spots ? geo : null) });
+        if (fill) push({ t: 'fill', thin, bit: thin ? bit : 0, box: cross([b[0], b[1], Math.max(b[2], b[0] + 0.01), Math.max(b[3], b[1] + 0.01)], g.clip), ink: color(g.f), op: g.op, rect, a: g.fa, ...tag(thin || color(g.f).spots ? geo : null) });
         if (stroke) push({ t: 'line', box: cross([b[0] - lw / 2 - 0.05, b[1] - lw / 2 - 0.05, b[2] + lw / 2 + 0.05, b[3] + lw / 2 + 0.05], g.clip), ink: color(g.s), lw, op: g.OP, dash: g.dash, ...tag(geo) });
         if (drop) { // 只描邊的拿掉描邊，只填色的拿掉填色，剩下的照舊
           const gone = items.slice(n0).filter(drop), f = fill && !gone.some((o) => o.t === 'fill'), s = stroke && !gone.some((o) => o.t === 'line'), star = at.op.endsWith('*') ? '*' : '';
