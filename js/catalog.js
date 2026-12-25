@@ -4,7 +4,7 @@ export const CATEGORIES = [
   { id: 'album', name: '專輯包裝', en: 'Album Packaging', page: 'album.html', lead: '黑膠封套、CD 紙套、Digipak 與寶麗盒的公版結構。' },
   { id: 'print', name: '一般印刷', en: 'General Print', page: 'print.html', lead: '名片、明信片、海報等平面印刷品，以及對折、包折、彈簧折、開門折、觀音折等折頁，還有邀請卡信封與紅包袋。' },
   { id: 'box', name: '刀模包裝', en: 'Die-cut Packaging', page: 'box.html', lead: '公版盒型依尺寸展開刀模。' },
-  { id: 'custom', name: '自訂刀模', en: 'Custom Dieline', page: 'custom.html', lead: '上傳自己的刀模檔，放上圖稿與後加工看效果。' },
+  { id: 'custom', name: '自訂刀模', en: 'Custom Dieline', page: 'custom.html', lead: '上傳自己的刀模檔，折成立體，放上圖稿與後加工看效果。' },
 ];
 
 // 不做打樣的兩個工具頁：和工作台並列在選單與主頁

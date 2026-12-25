@@ -129,7 +129,7 @@ window.proofroomBoot = (() => {
         <button data-view="top">俯視</button><button data-view="three">斜 45°</button><button data-view="low">低角度</button><button data-view="side">側面</button><button id="flip" aria-pressed="false">翻面</button><button id="level" title="把畫面轉回水平" hidden>轉正</button>
       </div>
       <div class="hud-sliders">
-        <label class="hs" id="hs-open"><span>開合</span><input type="range" id="open" min="0" max="1" step="0.01"></label>
+        <label class="hs" id="hs-open"><span id="open-label">開合</span><input type="range" id="open" min="0" max="1" step="0.01"></label>
         <label class="hs" id="hs-disc"><span id="disc-label">取出唱片</span><input type="range" id="disc" min="0" max="1" step="0.01"></label>
         <label class="hs" id="hs-bk" hidden><span>翻開歌本</span><input type="range" id="bkopen" min="0" max="1" step="0.01"></label>
         <label class="hs" id="hs-fan" hidden><span>頁面散開</span><input type="range" id="bkfan" min="0" max="1" step="0.01"></label>
@@ -262,6 +262,8 @@ window.proofroomBoot = (() => {
         <label for="own-w">展開寬</label>
         <span class="own-size"><label class="num"><input id="own-w" type="number" min="15" max="2500" step="0.1" aria-label="展開寬度"><em>mm</em></label><button class="btn ghost sm" id="own-lines">調整線條</button></span>
       </div>
+      <!-- 自訂刀模折成立體（js/foldui.js） -->
+      <div class="own-fold" id="own-fold" hidden></div>
       <div class="opts" id="pkg-opts"></div>
       <p class="meta" id="sheet-info"></p>
     </section>

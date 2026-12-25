@@ -214,6 +214,37 @@ details.adv > .adv-body { display: grid; gap: 10px; margin-top: 12px; }
 .own-size { display: flex; gap: 8px; align-items: center; }
 .own-size .num { grid-template-columns: minmax(0, 1fr) auto; flex: 1; min-width: 0; }
 
+/* 自訂刀模折立體 */
+.own-fold { display: grid; gap: 10px; }
+.own-fold .grp-label { margin-bottom: 0; }
+.seg.two { display: grid; grid-template-columns: 1fr 1fr; }
+.seg.two button { padding: 6px 2px; font-size: 13px; }
+.fold-map { display: grid; place-items: center; padding: 10px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--stage); }
+.fold-map svg { display: block; width: 100%; max-height: 240px; }
+.fold-map .pane { fill: #3a3a3d; stroke: #8d8c86; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: pointer; }
+.fold-map .pane:hover { fill: #4a4a4e; }
+.fold-map .pane.on { fill: color-mix(in srgb, var(--signal) 62%, #2a2a2c); }
+.fold-map .fold { stroke: #35b4ff; stroke-width: 1.8; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.fold-map .fold.set { stroke-dasharray: none; }
+.fold-map .fold.none { stroke: #8d8c86; }
+.fold-map .crease:hover .fold { stroke-width: 3; }
+.fold-map .fold.on { stroke: #fff; stroke-width: 3.5; stroke-dasharray: none; }
+.fold-map .hit { stroke: transparent; stroke-width: 13; vector-effect: non-scaling-stroke; cursor: pointer; }
+.fold-map [role="button"] { outline: none; }
+.fold-map .pane:focus-visible { stroke: #fff; stroke-width: 2.5; }
+.fold-map .crease:focus-visible .fold { stroke: #fff; stroke-width: 3; }
+.fold-edit { display: grid; gap: 8px; }
+.fold-tip { margin: 0; }
+.fold-deg { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 10px; align-items: center; }
+.fold-deg .num { grid-template-columns: minmax(0, 1fr) auto; }
+.fold-pose { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.fold-pose select { flex: 1; min-width: 0; }
+.fold-pose .btn { flex: none; }
+.fold-btns .btn:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
+.fold-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.fold-btns .btn[aria-pressed="true"] { background: var(--sel); color: var(--sel-ink); border-color: var(--sel); }
+@media (pointer: coarse) { .fold-map .hit { stroke-width: 22; } }
+
 /* 確認刀模線的視窗 */
 .die-dlg { width: min(980px, calc(100vw - 24px)); height: min(680px, calc(100dvh - 24px)); padding: 0; border: 1px solid var(--line-2); border-radius: var(--r-panel); background: var(--panel); color: var(--ink); box-shadow: var(--shadow); overflow: hidden; }
 .die-dlg[open] { display: grid; grid-template: "head head" auto "view side" minmax(0, 1fr) "view foot" auto / minmax(0, 1fr) 330px; }

@@ -1,0 +1,85 @@
+// 自訂刀模「折立體」的設定：小展開圖上點一片當主面、點折線改角度，另外有擺放方向與折起／攤平。
+// 折法的判斷在 foldup.js；使用者改過的只存差別（主面、改過的折線、擺放），沒改過的一律照自動判斷
+import { planOf, suggestPose, posedAs } from './foldup.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+const POSES = [['stand', '站立（主面朝前）'], ['lie', '平放（主面朝上）'], ['down', '平放（主面朝下）']];
+const deg = (v) => `${v > 0 ? '' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
+
+// host：放在哪裡；dims()：目前的刀模；change(kind)：設定改好了（'pose' 要重新取景）；fold(to)：折起（0）或攤平（1）；open()：目前的開合
+export function foldPanel(host, { dims, change, fold, open }) {
+  host.innerHTML = `<div class="grp-label">折立體</div>
+    <div class="seg two" role="group" aria-label="折起或攤平"><button type="button" data-to="0">折起來</button><button type="button" data-to="1">攤平</button></div>
+    <div class="fold-map"></div>
+    <p class="hint fold-tip"></p>
+    <div class="fold-edit" hidden>
+      <div class="row"><label for="fold-deg">折線角度</label><span class="fold-deg"><input type="range" min="-180" max="180" step="5" aria-label="折線角度"><label class="num"><input id="fold-deg" type="number" min="-180" max="180" step="1"><em>°</em></label></span></div>
+      <div class="fold-btns"><button type="button" class="btn ghost sm" data-q="0">不折</button><button type="button" class="btn ghost sm" data-q="90">90°</button><button type="button" class="btn ghost sm" data-q="180">對折</button><button type="button" class="btn ghost sm" data-q="rev">反向</button></div>
+    </div>
+    <div class="row"><label for="fold-pose">擺放</label><span class="fold-pose"><select id="fold-pose">${POSES.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select><button type="button" class="btn ghost sm" data-a="turn" title="換一邊朝上">轉 90°</button></span></div>
+    <div class="fold-btns"><button type="button" class="btn ghost sm" data-a="all" title="刀模是從內側看的方向畫的，折起來會變成印刷面在裡面，這時候按這裡">全部反向</button><button type="button" class="btn ghost sm" data-a="auto">恢復自動</button></div>`;
+  const $ = (s) => host.querySelector(s), map = $('.fold-map'), range = $('input[type=range]'), num = $('#fold-deg');
+  let sel = null, drawn = null; // sel：選到的折線（中點座標）
+
+  const plan = () => planOf(dims());
+  const hingeAt = () => sel && plan().hinge.find((h) => h?.d && Math.hypot(h.join.mid[0] - sel[0], h.join.mid[1] - sel[1]) < 0.5);
+  const angleOf = (h) => (dims().all ? -h.angle : h.angle) || 0;
+
+  function draw() {
+    const d = dims(), P = plan(), key = JSON.stringify([d.w, d.h, d.base, d.bends, d.all, sel]), keep = map.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+    if (drawn?.key === key && drawn.rings === d.rings) return;
+    drawn = { key, rings: d.rings };
+    const pad = Math.max(d.w, d.h) * 0.02, s = svgEl('svg', { viewBox: `${-pad} ${-pad} ${d.w + pad * 2} ${d.h + pad * 2}`, role: 'group', 'aria-label': '展開圖：選主面與折線' });
+    const act = (e, k, label, run) => { e.dataset.k = k; e.setAttribute('tabindex', '0'); e.setAttribute('role', 'button'); e.setAttribute('aria-label', label); e.addEventListener('click', run); e.addEventListener('keydown', (v) => { if (v.key === 'Enter' || v.key === ' ') { v.preventDefault(); run(); } }); return e; };
+    const path = (r) => `M${r.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join('L')}Z`;
+    P.S.cells.forEach((c, i) => {
+      const holes = c.holes.map((r) => path(r.map((v) => [c.x[v], c.y[v]]))).join('');
+      const e = svgEl('path', { d: path(c.pts) + holes, 'fill-rule': 'evenodd', class: i === P.base ? 'pane on' : 'pane' });
+      s.append(act(e, `c${i}`, i === P.base ? '目前的主面' : `第 ${i + 1} 片，設為主面`, () => { if (i !== P.base) { d.base = c.in.map((v) => Math.round(v * 100) / 100); change('base'); } }));
+    });
+    const line = (j, cls) => j.runs.map(([a, b]) => { const c = P.S.cells[j.a]; return svgEl('line', { x1: c.x[a], y1: c.y[a], x2: c.x[b], y2: c.y[b], class: cls }); });
+    const tree = new Map(P.hinge.filter((h) => h?.d).map((h) => [h.join, h]));
+    for (const j of P.S.joins) if (j.kind === 'fold' && !tree.has(j)) s.append(...line(j, 'fold none'));
+    let n = 0;
+    for (const [j, h] of tree) {
+      const a = angleOf(h), on = h === hingeAt(), g = svgEl('g', { class: 'crease' });
+      g.append(...line(j, `fold${a ? '' : ' none'}${h.set ? ' set' : ''}${on ? ' on' : ''}`), svgEl('line', { x1: j.p[0], y1: j.p[1], x2: j.q[0], y2: j.q[1], class: 'hit' }));
+      n++; g.setAttribute('aria-pressed', String(on));
+      s.append(act(g, `f${n}`, `折線 ${n}，${a ? deg(a) : '不折'}`, () => { sel = on ? null : j.mid.slice(); sync(); }));
+    }
+    map.replaceChildren(s);
+    if (keep) map.querySelector(`[data-k="${keep}"]`)?.focus({ preventScroll: true });
+  }
+
+  function setAngle(v) {
+    const h = hingeAt(), d = dims(); if (!h || !Number.isFinite(v)) return;
+    v = Math.max(-180, Math.min(180, Math.round(v)));
+    const rest = (d.bends || []).filter((q) => Math.hypot(q[0] - sel[0], q[1] - sel[1]) >= 0.5);
+    if (v !== h.def) rest.push([Math.round(sel[0] * 100) / 100, Math.round(sel[1] * 100) / 100, v]);
+    if (rest.length) d.bends = rest; else delete d.bends;
+    change('angle');
+  }
+  range.addEventListener('input', () => setAngle(+range.value));
+  num.addEventListener('change', () => setAngle(parseFloat(num.value)));
+  for (const b of host.querySelectorAll('[data-q]')) b.addEventListener('click', () => { const h = hingeAt(); if (h) setAngle(b.dataset.q === 'rev' ? -angleOf(h) : +b.dataset.q); });
+  for (const b of host.querySelectorAll('[data-to]')) b.addEventListener('click', () => fold(+b.dataset.to));
+  $('#fold-pose').addEventListener('change', (e) => { const d = dims(); if (e.target.value === suggestPose(d)) delete d.pose; else d.pose = e.target.value; change('pose'); });
+  $('[data-a=turn]').addEventListener('click', () => { const d = dims(), t = ((d.turn || 0) + 90) % 360; if (t) d.turn = t; else delete d.turn; change('pose'); });
+  $('[data-a=all]').addEventListener('click', () => { const d = dims(); if (d.all) delete d.all; else d.all = 1; change('angle'); });
+  $('[data-a=auto]').addEventListener('click', () => { const d = dims(); for (const k of ['base', 'bends', 'all', 'pose', 'turn']) delete d[k]; sel = null; change('pose'); });
+
+  function sync() {
+    const d = dims(), h = hingeAt(), a = h ? angleOf(h) : 0;
+    if (!h) sel = null;
+    draw();
+    for (const b of host.querySelectorAll('[data-to]')) b.setAttribute('aria-pressed', String(b.dataset.to === '1' ? open() > 0.98 : open() < 0.02));
+    $('.fold-edit').hidden = !h;
+    $('.fold-tip').textContent = h ? '正的角度往內側折，負的往外側。再點一次折線就取消選取。' : '點一片當主面，其他片會繞著它折。點折線可以改角度、換方向或不折。';
+    if (h) { range.value = a; if (document.activeElement !== num) num.value = a; for (const b of host.querySelectorAll('[data-q]')) if (b.dataset.q !== 'rev') b.setAttribute('aria-pressed', String(+b.dataset.q === a)); }
+    $('#fold-pose').value = posedAs(d);
+    $('[data-a=all]').setAttribute('aria-pressed', String(!!d.all));
+    $('[data-a=auto]').disabled = !['base', 'bends', 'all', 'pose', 'turn'].some((k) => d[k] !== undefined);
+  }
+  return { sync, clear: () => { sel = null; drawn = null; } };
+}
