@@ -8,7 +8,7 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { HorizontalBlurShader } from 'three/addons/shaders/HorizontalBlurShader.js';
 import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves } from './products.js';
+import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves, plasticMat } from './products.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
 import { PUNCH_DIAS, PUNCH_POS, OVAL_POS, ROUND_R, ROUND_MIN, applyTrim, holeSpots, gapRange, fitRadius } from './trim.js';
 import { PAPERS, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
@@ -679,7 +679,7 @@ function rebuildGeometry(frame, recenter = frame) {
   syncCore();
   syncPageSlider();
   const k = {
-    d: dims(), t, open: state.open, lid: state.lid, discOut: state.disc, bkOpen: state.bkOpen, bkFan: state.bkFan, discLift: anim.discLift, pageArt, labelTex, discTex,
+    plastic: plasticMat, d: dims(), t, open: state.open, lid: state.lid, discOut: state.disc, bkOpen: state.bkOpen, bkFan: state.bkFan, discLift: anim.discLift, pageArt, labelTex, discTex,
     plainMat: mats.plain, pageMat: mats.page, paperMat: mats.paperPlain,
     layout, mats,
     // 展開圖貼圖的寬度（px）：依即將產生的材質解析度計算，不讀目前的貼圖（換版面時暫時是 1 px 的素色紙）
@@ -1036,7 +1036,7 @@ function arrange(root, instance, comp) {
     }
     case 'openClosed': {
       if (product().book?.(dims())) { // 書型盒：封面往左翻，翻開的放左邊才不會擋到闔上的
-        const a = { open: 0, lid: 0 }, b = { open: 0, lid: state.lid > 20 ? state.lid : 120 }, wa = measure(a).w, wb = measure(b).w, g = wa * 0.16;
+        const a = { open: 0, lid: 0 }, b = { open: 0, lid: state.lid > 20 ? state.lid : product().book(dims()) }, wa = measure(a).w, wb = measure(b).w, g = wa * 0.16;
         put(b, -(wa + g) / 2, 0); put(a, (wb + g) / 2, 0);
         break;
       }
@@ -2393,7 +2393,7 @@ async function openOwn(file) {
     const got = r.art ? await (busy('取出檔案裡的圖稿中'), r.art()) : null;
     const was = file ? null : dims();
     state.dimsBy.custom = was && !was.blank ? { ...r.dims, ...foldsLike(was, r.dims.w / was.w) } : r.dims; // 只調整線條時，折法照舊
-    if (!was) { state.lid = 0; if (!got) dropFileArt(); }
+    if (!was) { state.lid = getProduct('custom').lidAtStart(r.dims); if (!got) dropFileArt(); }
     const news = got && putFileArt(got, !!was);
     productCat = 'custom';
     selectProduct('custom');
@@ -4271,7 +4271,7 @@ function animCaps() {
   const P = product(), d = dims();
   return {
     open: canOpen(),
-    cover: !!P.book?.(d),
+    cover: P.book?.(d) || 0, // 翻開到幾度
     disc: P.disc !== undefined,
     lift: P.id === 'digipak' && d.tray !== 'none', // 從托盤取出光碟
     booklet: P.id === 'digipak' && bookletOpens(d),
@@ -4299,7 +4299,7 @@ function buildAnim(id) {
   switch (id) {
     case 'show': {
       const steps = [{ hold: 0.6 }];
-      if (c.cover) steps.push({ set: { lid: 120 }, dur: 2.2, hold: 0.4 });
+      if (c.cover) steps.push({ set: { lid: c.cover }, dur: 2.2, hold: 0.4 });
       else if (c.open) steps.push({ set: { open: openTo }, dur: 2.0, hold: 0.4 });
       if (c.disc) steps.push({ set: { disc: ANIM_DISC }, dur: 2.4, hold: 0.4 });
       if (c.lift) steps.push({ set: { lift: 1 }, dur: 2.6, hold: 0.4 });
@@ -4308,7 +4308,7 @@ function buildAnim(id) {
       return timeline(closed, steps);
     }
     case 'cover':
-      return timeline({ ...base, open: 0, lid: 0 }, [{ hold: 0.6 }, { set: { lid: 120 }, dur: 2.2, hold: 1.4 }]);
+      return timeline({ ...base, open: 0, lid: 0 }, [{ hold: 0.6 }, { set: { lid: c.cover }, dur: 2.2, hold: 1.4 }]);
     case 'open': {
       // 可翻開的歌本：外盒打開時歌本保持闔上，外盒完全攤平後歌本才翻開（倒回時先闔上歌本再闔上外盒）
       if (c.booklet) {

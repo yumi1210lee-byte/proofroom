@@ -518,7 +518,7 @@ function makeCD(tex) {
 
 // 透明塑膠 = 很淡的透明底色 + 一層加法混合的反射殼。
 // 不用 transmission，是因為 transmission 物件之間互相看不到（透過上蓋會看不見透明托盤）
-function plasticMat(kind) {
+export function plasticMat(kind) {
   if (matCache['p' + kind]) return matCache['p' + kind];
   let m;
   if (kind === 'clearTint') {

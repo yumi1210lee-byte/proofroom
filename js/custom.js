@@ -7,7 +7,8 @@ import { aiToPdf } from './aifile.js';
 import { openPdfData, loadArt } from './artwork.js';
 import { findDie, groupKey } from './diecheck.js';
 import { partsOf, partOf, partNamed } from './layers.js';
-import { canFold, foldSheet, frontOf, isBook, isThick, posedAs, POSE } from './foldup.js';
+import { canFold, foldSheet, frontOf, isBook, isThick, lidOf, lidAtStart, posedAs, POSE } from './foldup.js';
+import { blisters, FILLS } from './blister.js';
 import { Net, TOL, inRing, bboxOf, innerPoint } from './net.js';
 
 /* ---------- 線條整理 ---------- */
@@ -110,10 +111,19 @@ function loopsOf(cut, fold, all, tol) {
   const top = loops.filter((l) => l.depth % 2 === 0 && l.area > Math.max(60, (loops[0]?.area || 0) * 0.01)), W = all[2] - all[0], H = all[3] - all[1];
   const lost = cutOff.reduce((n, e) => n + Math.hypot(x[e.a] - x[e.b], y[e.a] - y[e.b]), 0), total = cut.reduce((n, s) => n + len(s), 0), cover = top.length ? bboxOf(top.flatMap((l) => l.ring)) : null;
   const ok = !!cover && ((cover[2] - cover[0]) * (cover[3] - cover[1]) > W * H * 0.35 || lost < total * 0.35);
-  const rings = top.map((l) => l.ring), holes = loops.filter((l) => l.depth % 2 === 1 && l.area > 0.8 && top.includes(l.up)).map((l) => ({ of: top.indexOf(l.up), ring: l.ring }));
+  const tabs = [], rings = top.map((l) => l.ring), holes = loops.filter((l) => l.depth % 2 === 1 && l.area > 0.8 && top.includes(l.up)).map((l) => ({ of: top.indexOf(l.up), ring: l.ring }));
   // 外形圍得起來時，紙張裡面的端點是正常的切口；落在外面的表示有一片沒接好，掉了
   const out = (p) => !rings.some((q) => inRing(q, ...p) || q.some((c, i) => { const d = q[(i + 1) % q.length], u = d[0] - c[0], v = d[1] - c[1], t = Math.max(0, Math.min(1, ((p[0] - c[0]) * u + (p[1] - c[1]) * v) / (u * u + v * v || 1))); return Math.hypot(p[0] - c[0] - t * u, p[1] - c[1] - t * v) < 0.6; }));
+  // 半月形的開口靠著撕線：撕下來之前紙還在，是切口不是洞
+  const dash = cutOff.map((e) => [x[e.a], y[e.a], x[e.b], y[e.b]]).filter((s) => len(s) < 8);
+  const onDash = (r) => r.some((p, i) => {
+    const q = r[(i + 1) % r.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l < 5) return false;
+    const u = [(q[0] - p[0]) / l, (q[1] - p[1]) / l], at = dash.filter((s) => [[s[0], s[1]], [s[2], s[3]]].every((c) => Math.abs((c[0] - p[0]) * u[1] - (c[1] - p[1]) * u[0]) < 0.2)).map((s) => ((s[0] + s[2]) / 2 - p[0]) * u[0] + ((s[1] + s[3]) / 2 - p[1]) * u[1]);
+    return at.some((v) => v < 0 && v > -8) && at.some((v) => v > l && v < l + 8);
+  });
+  for (const h of holes.slice()) if (onDash(h.ring)) { holes.splice(holes.indexOf(h), 1); h.ring.forEach((p, i) => { const q = h.ring[(i + 1) % h.ring.length]; tabs.push([...p, ...q]); }); }
   const slits = cutOff.map((e) => [x[e.a], y[e.a], x[e.b], y[e.b]]).filter((s) => !ok || !out([(s[0] + s[2]) / 2, (s[1] + s[3]) / 2]));
+  slits.push(...tabs);
   // 跟外形完全沒有相連的線（箭頭、標註）不是斷掉的刀線
   const alive = new Set([...net.edges.values()].flatMap((e) => [e.a, e.b]));
   const joined = (v0) => { const seen = new Set([v0]), st = [v0]; while (st.length) { const v = st.pop(); if (alive.has(v)) return true; for (const e of star.get(v) || []) { const o = e.a === v ? e.b : e.a; if (!seen.has(o)) { seen.add(o); st.push(o); } } } return false; };
@@ -444,10 +454,10 @@ export function foldsLike(d, k = 1) {
   const o = {}, m = (v) => round(v * k);
   if (d.base) o.base = d.base.map(m);
   if (d.bends) o.bends = d.bends.map(([x, y, a]) => [m(x), m(y), a]);
-  for (const q of ['all', 'pose', 'turn']) if (d[q]) o[q] = d[q];
+  for (const q of ['all', 'pose', 'turn', 'fill', 'tint']) if (d[q]) o[q] = d[q];
   return o;
 }
-const okFold = (d) => { const n = (l, c) => Array.isArray(l) && l.length === c && l.every(Number.isFinite); return (d.base === undefined || n(d.base, 2)) && (d.bends === undefined || (Array.isArray(d.bends) && d.bends.length <= 600 && d.bends.every((q) => n(q, 3) && Math.abs(q[2]) <= 180))) && (d.all === undefined || d.all === 1) && (d.pose === undefined || POSE.includes(d.pose)) && (d.turn === undefined || [90, 180, 270].includes(d.turn)); };
+const okFold = (d) => { const n = (l, c) => Array.isArray(l) && l.length === c && l.every(Number.isFinite); return (d.base === undefined || n(d.base, 2)) && (d.bends === undefined || (Array.isArray(d.bends) && d.bends.length <= 600 && d.bends.every((q) => n(q, 3) && Math.abs(q[2]) <= 180))) && (d.all === undefined || d.all === 1) && (d.pose === undefined || POSE.includes(d.pose)) && (d.fill === undefined || Object.hasOwn(FILLS, d.fill)) && (d.tint === undefined || /^#[0-9a-f]{6}$/i.test(d.tint)) && (d.turn === undefined || [90, 180, 270].includes(d.turn)); };
 // 專案檔可能是別人給的：形狀不對就當作沒有刀模
 export function validDie(d) {
   const ok = (l, n) => Array.isArray(l) && l.length <= 6000 && l.every((q) => Array.isArray(q) && (n ? q.length === n : q.length >= 6 && q.length <= 60000) && q.every((v) => Number.isFinite(v) && Math.abs(v) <= SIZE[1] * 1.1));
@@ -494,7 +504,8 @@ function creases(d, lines, t) {
 export const CUSTOM = {
   id: 'custom', group: 'custom', own: true, name: '自訂刀模', sub: '上傳自己的刀模', gsm: 350, fields: [], open: 0,
   bulky: isThick, // 折好的盒子不疊起來，在桌面上排開
-  book: isBook, // 書型盒的封面可以翻開
+  book: (d) => isBook(d) && lidOf(d), // 書型盒與卡夾可以翻開：回傳建議的角度
+  lidAtStart,
   foldable: canFold, // 有折線才有「折起／攤平」
   upright: (d, open = 0) => open < 0.9 && canFold(d) && posedAs(d) === 'stand',
   dims: { blank: 1, w: 100, h: 100, rings: [[0, 0, 100, 0, 100, 100, 0, 100]], holes: [], folds: [], slits: [], panels: [[0, 0, 100, 100]] },
@@ -508,8 +519,10 @@ export const CUSTOM = {
   build(k) {
     const g = new THREE.Group(), { d, t } = k;
     if (canFold(d)) {
-      const { group, still } = foldSheet(d, t, k.mats, 1 - k.open, { pose: posedAs(d), turn: d.turn || 0, lid: k.lid || 0 });
+      const { group, still, M } = foldSheet(d, t, k.mats, 1 - k.open, { pose: posedAs(d), turn: d.turn || 0, lid: k.lid || 0 });
       if (still.length) group.add(creases(d, still, t));
+      const s = Math.max(0, Math.min(1, (0.62 - k.open) / 0.08));
+      if (s) group.add(blisters(d, t, M, s, k.plastic));
       return group;
     }
     for (const p of k.layout.pieces) {
