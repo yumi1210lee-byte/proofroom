@@ -2198,7 +2198,7 @@ function applyTextures(r, bySide, w, h) {
   pp.userData.u.toneStrength.value = pap.colorVar || 0;
   pp.needsUpdate = true;
 
-  surfaces = { out: sOut, in: sIn, w, h };
+  surfaces = { out: sOut, in: sIn, w, h, product: state.product };
   lastMasks = bySide;
   overlayCache = null;
   previewCache = null;
@@ -2275,15 +2275,15 @@ function overlayFor(side) {
 }
 
 function drawDie() {
-  if (!surfaces.out) return;
-  previewCache ||= {};
   const side = state.dieSide;
-  previewCache[side] ||= toCanvas(surfaces[side].preview);
   const cs = getComputedStyle(document.documentElement);
+  // 第一次載入或剛換品項、圖稿還沒算完時先只畫線，不要把上一個品項的圖稿疊在新的刀模上
+  const fresh = !!surfaces.out && surfaces.product === state.product;
+  if (fresh) (previewCache ||= {})[side] ||= toCanvas(surfaces[side].preview);
   drawDieline($('#die-canvas'), {
     layout, side,
-    preview: previewCache[side],
-    overlays: overlayFor(side),
+    preview: fresh ? previewCache[side] : null,
+    overlays: fresh ? overlayFor(side) : [],
     showArt: state.dieArt, showFinish: state.dieFinish, showSafe: state.dieSafe,
     ink: cs.getPropertyValue('--ink').trim(), muted: cs.getPropertyValue('--muted').trim(), bg: cs.getPropertyValue('--stage').trim(),
   });

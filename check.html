@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Proofroom 打樣室・檔案檢查</title>
+<meta name="description" content="送印前檢查 PDF：出血、四色黑、總墨量、字型、圖片解析度與刀模線。檔案只在瀏覽器裡分析，不會上傳。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23141414'/%3E%3Cg fill='none' stroke='%23f2f0ea' stroke-width='1.6'%3E%3Ccircle cx='12' cy='12' r='5.5'/%3E%3Cpath d='M12 3v18M3 12h18'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='2.4' fill='%23e4572e'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Montserrat:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700;800&display=swap">
@@ -76,7 +78,7 @@
   <section class="stage chk-stage" id="stage">
     <div class="drop" id="drop">
       <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M16 6h22l12 12v40H16z"/><path d="M38 6v12h12"/><path d="M33 48V28M25 35l8-8 8 8"/><path d="M8 14H3M14 8V3M50 58v3M56 52h5" class="mk"/></svg>
-      <b>把檔案拖進來</b>
+      <b><span class="mouse">把檔案拖進來</span><span class="touch">選一個檔案來檢查</span></b>
       <p>PDF、AI（PDF 相容）、JPG、PNG</p>
       <span class="btn filebtn">選擇檔案<input type="file" id="file" accept=".pdf,.ai,application/pdf,image/jpeg,image/png,image/webp"></span>
       <p class="try">先用有問題的範例試試：<button class="link" id="sample" type="button">名片</button><button class="link" id="sample2" type="button">盒型刀模</button></p>

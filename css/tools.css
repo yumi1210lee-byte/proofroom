@@ -16,7 +16,9 @@
 .drop svg .mk { stroke: var(--signal); }
 .drop b { font-size: 17px; font-weight: 500; }
 .drop p { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
-.drop .try { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.drop .touch { display: none; }
+@media (hover: none) and (pointer: coarse) { .drop .touch { display: inline; } .drop .mouse { display: none; } .drop .try .link { padding: 8px 4px; } }
+.drop .try { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
 .drop .err { color: var(--danger); max-width: 42em; margin-top: 12px; font-size: 13px; line-height: 1.7; }
 .file-card { display: grid; gap: 2px; min-width: 0; }
 .file-card b { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
@@ -97,7 +99,7 @@ button.iss[aria-pressed="true"] { border-color: var(--signal); background: var(-
 
 @media (max-width: 900px) {
   .tool-app { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "stage" "side"; grid-template-rows: auto auto auto; }
-  .tool-app .chk-stage { display: grid; position: relative; height: 62svh; }
+  .tool-app .chk-stage { display: grid; position: relative; height: max(62svh, 320px); }
   .tool-app .viewtabs { max-width: 100%; overflow-x: auto; }
   .tool-app .viewtabs button { flex: none; padding: 5px 13px; }
   .tool-app .actions:not(:has(> :not([hidden]))) { display: none; }
@@ -149,6 +151,7 @@ button.iss[aria-pressed="true"] { border-color: var(--signal); background: var(-
 @media (max-width: 900px) {
   .mat-app { grid-template-columns: minmax(0, 1fr); }
   .tool-app .mat-stage { display: grid; position: relative; height: auto; grid-template-rows: 48svh auto; }
+  .mat-list { padding-top: 18px; }
   .mat-info { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .mat-info dl { grid-row: auto; }
   .mi-b > * { flex: 1; text-align: center; justify-content: center; }
