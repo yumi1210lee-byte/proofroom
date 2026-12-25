@@ -15,8 +15,8 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 // 類別清單直接從 catalog.js 讀，主頁連結與頁面標題都跟著它
 const { CATEGORIES, TOOLS } = await import(new URL('../js/catalog.js', import.meta.url));
 
-const APP = ['catalog', 'artwork', 'preflight', 'diecheck', 'custom', 'diedialog', 'boxes', 'folds', 'envelopes', 'trim', 'products', 'textures', 'patterns', 'sample', 'dieline', 'project', 'studio', 'main'];
-const TOOL_JS = { check: ['catalog', 'artwork', 'preflight', 'diecheck', 'check'], materials: ['catalog', 'textures', 'patterns', 'studio', 'materials'] };
+const APP = ['catalog', 'aifile', 'artwork', 'preflight', 'diecheck', 'custom', 'diedialog', 'boxes', 'folds', 'envelopes', 'trim', 'products', 'textures', 'patterns', 'sample', 'dieline', 'project', 'studio', 'main'];
+const TOOL_JS = { check: ['catalog', 'aifile', 'artwork', 'preflight', 'diecheck', 'check'], materials: ['catalog', 'textures', 'patterns', 'studio', 'materials'] };
 
 // 離線檔旁邊沒有 vendor 資料夾：PDF 讀取與影片封裝等程式也改從 CDN 載入
 const cdn = (s) => s.split('./vendor/pdfjs-4.10.38/').join('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/')

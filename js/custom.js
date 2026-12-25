@@ -3,6 +3,7 @@
 // 這裡的座標：讀檔時是 mm、y 朝下；存進設定的尺寸 dims 是純數字陣列，所以自動保存、復原與專案檔都不必另外處理
 import * as THREE from 'three';
 import { openFile, MM } from './preflight.js';
+import { aiToPdf } from './aifile.js';
 import { openPdfData, loadArt } from './artwork.js';
 import { findDie, groupKey } from './diecheck.js';
 
@@ -212,10 +213,13 @@ function loopsOf(cut, fold, all, tol) {
   const lost = cutOff.reduce((n, e) => n + Math.hypot(x[e.a] - x[e.b], y[e.a] - y[e.b]), 0), total = cut.reduce((n, s) => n + len(s), 0), cover = top.length ? bboxOf(top.flatMap((l) => l.ring)) : null;
   const ok = !!cover && ((cover[2] - cover[0]) * (cover[3] - cover[1]) > W * H * 0.35 || lost < total * 0.35);
   const rings = top.map((l) => l.ring), holes = loops.filter((l) => l.depth % 2 === 1 && l.area > 0.8 && top.includes(l.up)).map((l) => ({ of: top.indexOf(l.up), ring: l.ring }));
-  const slits = cutOff.map((e) => [x[e.a], y[e.a], x[e.b], y[e.b]]);
   // 外形圍得起來時，紙張裡面的端點是正常的切口；落在外面的表示有一片沒接好，掉了
   const out = (p) => !rings.some((q) => inRing(q, ...p) || q.some((c, i) => { const d = q[(i + 1) % q.length], u = d[0] - c[0], v = d[1] - c[1], t = Math.max(0, Math.min(1, ((p[0] - c[0]) * u + (p[1] - c[1]) * v) / (u * u + v * v || 1))); return Math.hypot(p[0] - c[0] - t * u, p[1] - c[1] - t * v) < 0.6; }));
-  return { ok, rings, holes, slits, gaps, loose: loose0.map((v) => [x[v], y[v]]).filter((p) => !ok || out(p)).slice(0, 200) };
+  const slits = cutOff.map((e) => [x[e.a], y[e.a], x[e.b], y[e.b]]).filter((s) => !ok || !out([(s[0] + s[2]) / 2, (s[1] + s[3]) / 2]));
+  // 跟外形完全沒有相連的線（箭頭、標註）不是斷掉的刀線
+  const alive = new Set([...net.edges.values()].flatMap((e) => [e.a, e.b]));
+  const joined = (v0) => { const seen = new Set([v0]), st = [v0]; while (st.length) { const v = st.pop(); if (alive.has(v)) return true; for (const e of star.get(v) || []) { const o = e.a === v ? e.b : e.a; if (!seen.has(o)) { seen.add(o); st.push(o); } } } return false; };
+  return { ok, rings, holes, slits, gaps, loose: loose0.filter((v) => !ok || (out([x[v], y[v]]) && joined(v))).map((v) => [x[v], y[v]]).slice(0, 200) };
 }
 
 // 去掉零星的小線段（箭頭、文字）：留下碰得到紙邊的，或整條夠長的。彎的折線是許多短線段接成的，以整條來看
@@ -254,8 +258,8 @@ export async function openDie(file) {
   const ext = (file.name || '').toLowerCase().split('.').pop(), head = await file.slice(0, 2048).text();
   if (ext === 'dxf') throw say('目前還不支援 DXF，請先轉存成 PDF 或 SVG 再上傳。');
   if (/%PDF-/.test(head)) {
-    const d = await openFile(file);
-    return { name: file.name, count: d.count, page: (i) => ({ info: d.inspect(i), real: true }), art: (i, die, box) => pdfArt(d, i, die, box, file.name) };
+    const ai = await aiToPdf(file), d = await openFile(ai?.file || file);
+    return { name: file.name, count: d.count, missing: ai?.missing || null, page: (i) => ({ info: d.inspect(i), real: true }), art: (i, die, box) => pdfArt(d, i, die, box, file.name) };
   }
   if (ext === 'svg' || /<svg[\s>]/i.test(head)) {
     const s = await openSvg(file);
@@ -275,6 +279,7 @@ export function readDie(src, i, roles = {}) {
   const { info, real } = src.page(i), T = viewOf(info), go = (l) => l.map((s) => [...T(s[0], s[1]), ...T(s[2], s[3])]);
   let die = findDie(info, roles), auto = null;
   if (die && !die.on && !Object.keys(roles).length) { auto = guessDie(die.groups, go); if (auto) die = findDie(info, auto); }
+  else if (die?.on && !Object.keys(roles).length) { auto = splitMix(die.groups, go); if (auto) die = findDie(info, auto); }
   if (!die) return { info, real, die: null, groups: [], shape: shapeOf([], []) };
   const groups = die.groups.map((g) => ({ ...g, lines: go(g.segs) })), mix = groups.some((g) => g.role === 'mix') ? freeLoops(go(die.cut), go(die.fold)) : [go(die.cut), go(die.fold)], shape = shapeOf(...mix, snapOf(die));
   return { info, real, die, auto, groups, shape, art: hasArt(info, die, T, shape) };
@@ -293,6 +298,22 @@ function guessDie(groups, go) {
     role[q.g.key] = q === l.find((v) => v.g === c.g) ? 'mix' : k > n * 0.85 && n / q.lines.length > 1.5 ? 'fold' : 'none';
   }
   return role;
+}
+// 刀線與折線畫在同一個圖層、但顏色不同：自己就圍得起來的顏色是刀線，畫在紙張裡面的其他顏色是折線，外面的是標註
+function splitMix(groups, go) {
+  const l = groups.filter((g) => g.role === 'mix').map((g) => ({ g, lines: go(g.segs) })), role = Object.fromEntries(groups.map((g) => [g.key, g.role]));
+  if (l.length < 2) return null;
+  const c = l.map((q) => ({ ...q, s: shapeOf(q.lines, []) })).filter((q) => q.s.ok && !q.s.loose.length).sort((a, b) => b.s.w * b.s.h - a.s.w * a.s.h)[0];
+  if (!c) return null;
+  let folds = 0;
+  for (const q of l) {
+    if (q.g === c.g) { role[q.g.key] = 'cut'; continue; }
+    let n = 0, k = 0;
+    for (const s of q.lines) { const d = len(s); n += d; if (c.s.rings.some((r) => inRing(r, (s[0] + s[2]) / 2 - c.s.box[0], (s[1] + s[3]) / 2 - c.s.box[1]))) k += d; }
+    role[q.g.key] = k > n * 0.6 ? 'fold' : k > 5 ? 'mix' : 'none';
+    if (k > n * 0.6) folds++; else if (k > 5) return null; // 有一部分在裡面，分不清楚
+  }
+  return folds ? role : null;
 }
 // 刀線與折線同色時，紙張裡面自成一圈、沒有碰到別條線的是開孔，不是折線
 function freeLoops(cut, fold) {

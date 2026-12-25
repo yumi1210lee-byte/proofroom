@@ -5,14 +5,14 @@
 //   3. judge     依版面尺寸與墨量上限列出問題
 // 座標一律用 PDF 的 pt（原點在左下），長度顯示時換成 mm
 import { openPdfData } from './artwork.js';
+import { loadPdfTools, aiToPdf } from './aifile.js';
 
 export const MM = 72 / 25.4;
-const LIB = './vendor/pdf-lib-1.17.1/dist/pdf-lib.esm.min.js';
 const JPG = './vendor/pdfjs-4.10.38/legacy/image_decoders/pdf.image_decoders.min.mjs';
 
 let L = null, Jpeg = null; // pdf-lib 與 JPEG 解碼（可以拿到 CMYK 原始值），用到時才載入
 const need = async (url) => { try { return await import(new URL(url, document.baseURI).href); } catch { throw new Error('檢查程式下載失敗，請確認網路後再試一次。'); } };
-const loadLib = async () => (L ||= await need(LIB));
+const loadLib = async () => (L ||= await loadPdfTools());
 const loadJpeg = async () => (Jpeg ||= (await need(JPG)).JpegImage);
 
 /* ---------- 讀取內容串流 ---------- */
@@ -541,7 +541,11 @@ function unpredict(b, row, H, n, pr) {
 
 export async function openFile(file) {
   const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer()), text = new TextDecoder('latin1').decode(head), ext = (file.name || '').toLowerCase().split('.').pop();
-  if (text.includes('%PDF-')) return openPdfFile(file);
+  if (text.includes('%PDF-')) {
+    // 送印檢查要看印刷廠收到的內容，不用還原出來的代替
+    if (await aiToPdf(file).catch(() => true)) throw new Error('這個 AI 檔沒有附上 PDF 內容，印刷廠用別的軟體開會是空白的。請在 Illustrator 另存時勾選「建立 PDF 相容檔案」，或存成 PDF 再檢查。');
+    return openPdfFile(file);
+  }
   if (ext === 'ai') throw new Error('這個 AI 檔沒有 PDF 內容。請在 Illustrator 另存時勾選「建立 PDF 相容檔案」，或存成 PDF。');
   if (['psd', 'tif', 'tiff', 'eps', 'indd', 'cdr', 'heic'].includes(ext)) throw new Error(`瀏覽器讀不到 ${ext.toUpperCase()} 檔，請存成 PDF（保留 CMYK）再檢查。`);
   if (ext === 'svg') throw new Error('SVG 只有 RGB 顏色，沒有印刷用的油墨資訊，請存成 PDF 再檢查。');

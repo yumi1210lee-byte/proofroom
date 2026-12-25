@@ -28,10 +28,11 @@ export async function askDie(file, last = null, opened = () => {}) {
       <div><div class="grp-label">線條的用途</div><div class="dd-lines"></div></div>
       <div class="dd-size"><div class="grp-label">展開尺寸</div><div class="dims"><label class="num"><span>寬</span><input id="dd-w" type="number" min="${SIZE[0]}" max="${SIZE[1]}" step="0.1"><em>mm</em></label><label class="num"><span>高</span><input id="dd-h" type="number" min="${SIZE[0]}" max="${SIZE[1]}" step="0.1"><em>mm</em></label></div><p class="hint"></p></div>
       <label class="check dd-art"><input type="checkbox"> 把檔案裡的圖稿一起放上去</label>
+      <p class="hint warn dd-lost" hidden>圖稿裡的${esc((src.missing || []).join('、'))}讀不到，會少掉。要完整的圖稿，請在 Illustrator 另存時勾選「建立 PDF 相容檔案」。</p>
     </div>
     <div class="dd-foot"><button type="button" class="btn ghost" data-a="no">取消</button><button type="button" class="btn" data-a="ok">套用刀模</button></div>`;
   const $ = (s) => dlg.querySelector(s), cv = $('canvas'), ok = $('[data-a="ok"]');
-  let hot = null;
+  let hot = null, rank = null;
 
   const scale = () => (st.w && cur.shape.w ? st.w / cur.shape.w : 1);
   function draw() {
@@ -72,11 +73,13 @@ export async function askDie(file, last = null, opened = () => {}) {
     $('.dd-size').hidden = !s.ok;
     $('.dd-size .hint').textContent = Math.abs(k - 1) > 0.001 ? `已依你填的尺寸縮放到 ${Math.round(k * 1000) / 10}%。` : cur.real ? '照檔案的實際尺寸。和實物不同時，填其中一邊就會等比例調整。' : '這個 SVG 沒有寫明單位，尺寸是推算的，請確認後填入實際的寬或高。';
     $('.dd-size .hint').classList.toggle('warn', !cur.real && Math.abs(k - 1) <= 0.001);
+    $('.dd-lost').hidden = !cur.art || !src.missing?.length;
     $('.dd-art').hidden = !cur.art; $('.dd-art input').checked = st.useArt;
   }
   function lines() {
     const box = $('.dd-lines'); box.innerHTML = '';
-    cur.groups.forEach((g, i) => {
+    rank ||= new Map(cur.groups.map((g) => [g.key, g.role === 'none' ? 1 : 0])); // 刀模線排前面；改用途時順序不變
+    [...cur.groups.entries()].sort((a, b) => (rank.get(a[1].key) || 0) - (rank.get(b[1].key) || 0)).forEach(([i, g]) => {
       const row = document.createElement('div'); row.className = 'dd-line';
       row.innerHTML = `<svg viewBox="0 0 30 10" aria-hidden="true"><path d="M1 5h28" stroke="${esc(g.css)}"${g.dash ? ' stroke-dasharray="5 3"' : ''}/></svg><label for="dd-l${i}">${esc(g.layer || g.label)}<small>${g.layer ? `${esc(g.label)}・` : ''}${g.dash ? '虛線' : '實線'}</small></label><select id="dd-l${i}">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}"${k === g.role ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
       const on = (v) => () => { hot = v ? { i } : null; draw(); };
@@ -90,7 +93,7 @@ export async function askDie(file, last = null, opened = () => {}) {
 
   $('.dd-page').hidden = src.count < 2;
   $('#dd-page').innerHTML = Array.from({ length: Math.min(src.count, 60) }, (_, i) => `<option value="${i}"${i === st.page ? ' selected' : ''}>第 ${i + 1} 頁／共 ${src.count} 頁</option>`).join('');
-  $('#dd-page').addEventListener('change', (e) => { st.page = +e.target.value; st.roles = {}; st.w = 0; again(); });
+  $('#dd-page').addEventListener('change', (e) => { st.page = +e.target.value; st.roles = {}; st.w = 0; rank = null; again(); });
   $('#dd-w').addEventListener('input', (e) => { const v = +e.target.value; if (v >= 1) { st.w = v; status(); } });
   $('#dd-h').addEventListener('input', (e) => { const v = +e.target.value; if (v >= 1 && cur.shape.h) { st.w = (v / cur.shape.h) * cur.shape.w; status(); } });
   $('.dd-art input').addEventListener('change', (e) => { st.useArt = e.target.checked; });
