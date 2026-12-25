@@ -727,7 +727,7 @@ const mirrorChunk = `
     float s = dot( wp, vec3( 0.80, 0.75, 0.62 ) ) / foilSpan + dot( rd, vec3( 0.95, 0.35, 0.80 ) ) * 1.15 + wave;
     float soft = smoothstep( 0.08, 0.6, material.roughness );
     float a = 0.5 + 0.5 * sin( s * 6.28318 ), b = 0.5 + 0.5 * sin( s * 14.6 + 1.7 );
-    float band = mix( 0.5 + 1.5 * pow( a, 2.6 ) + 0.35 * pow( b, 5.0 ), 0.85 + 0.6 * a, soft );
+    float band = mix( 0.72 + 1.9 * pow( a, 2.0 ) + 0.75 * pow( b, 4.0 ), 0.9 + 0.55 * a, soft );
     vec3 tone = diffuseColor.rgb;
     vec3 hot = mix( tone, vec3( max( tone.r, max( tone.g, tone.b ) ) ), 0.5 ); // 最亮的地方偏白，看得出是金屬
     vec3 lit = ( spec * 0.85 + tone * 0.16 ) * band + hot * 0.42 * pow( a, 6.0 ) * ( 1.0 - soft );
@@ -785,7 +785,7 @@ export function applySurface(mat, s, o) {
   mat.userData.u.detailStrength.value = o.detailStrength;
   mat.userData.u.toneStrength.value = o.toneStrength || 0;
   mat.userData.u.detailWave.value = o.foil ? 1 : 0;
-  mat.userData.u.foilSpan.value = Math.min(1.8, Math.max(0.5, o.span || 1));
+  mat.userData.u.foilSpan.value = Math.min(1.6, Math.max(0.32, o.span || 1));
   if (hadAlpha !== !!s.alpha || hadIrid !== !!s.irid) mat.needsUpdate = true;
   mat.needsUpdate = true;
 }

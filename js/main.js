@@ -2227,7 +2227,7 @@ function applyTextures(r, bySide, w, h) {
     detailTex: det.tex,
     repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM,
     detailStrength: pap.detailStrength,
-    span: (Math.max(layout.pieces[0].w, layout.pieces[0].h) * 0.0055),
+    span: Math.max(layout.pieces[0].w, layout.pieces[0].h) * 0.0034,
   };
   applySurface(mats.out, sOut, o);
   applySurface(mats.in, sIn, o);
