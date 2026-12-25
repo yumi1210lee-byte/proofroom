@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { pieceOutline } from './trim.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { pushBack, BOXES } from './boxes.js';
+import { CUSTOM } from './custom.js';
 import { FOLDS } from './folds.js';
 import { ENVELOPES } from './envelopes.js';
 
@@ -86,6 +87,8 @@ export function makePanel(piece, layout, t, mats, radius = 0, opts = {}) {
   for (const q of piece.holes || []) for (const [s, sx] of [[shape, 1], [shapeIn, -1]]) {
     s.holes.push(new THREE.Path(Array.from({ length: 48 }, (_, i) => { const a = (-i / 48) * Math.PI * 2; return new THREE.Vector2(sx * (q.x - mx) + q.r * Math.cos(a), my - q.y + q.r * Math.sin(a)); })));
   }
+  // 自訂刀模的開孔（以片中心為原點、y 朝上）
+  for (const q of opts.cuts || []) for (const [s, sx] of [[shape, 1], [shapeIn, -1]]) s.holes.push(new THREE.Path(q.map(([a, b]) => new THREE.Vector2(sx * a, b))));
   // 印刷面保持完整尺寸蓋住倒角，倒角只出現在紙板側邊，不會在印刷面周圍露出白邊
   const vOut = { u0: x / W, uw: w / W, v0: 1 - (y + h) / H, vh: h / H };
   const vIn = { u0: (W - x - w) / W, uw: w / W, v0: vOut.v0, vh: vOut.vh };
@@ -1931,6 +1934,7 @@ export const PRODUCTS = [
     },
   },
   ...BOXES,
+  CUSTOM,
 ];
 
 export const getProduct = (id) => PRODUCTS.find((p) => p.id === id) || PRODUCTS[0];

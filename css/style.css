@@ -191,11 +191,47 @@ details.adv > .adv-body { display: grid; gap: 10px; margin-top: 12px; }
 .chip:hover { border-color: var(--ink-2); background: var(--panel-2); }
 .chip[aria-pressed="true"] { background: var(--sel); border-color: var(--sel); color: var(--sel-ink); }
 .chip[aria-pressed="true"] small { color: var(--sel-muted); }
-/* 尚未開放的項目（自訂刀模）：虛線框、不可點 */
-.chip.soon { border-style: dashed; color: var(--muted); cursor: default; }
-.chip.soon:hover { border-color: var(--line-2); background: transparent; }
-.custom-die { display: grid; gap: 8px; }
-.custom-die .chips, .custom-die .chip { max-width: calc(50% - 4px); }
+/* 自訂刀模：上傳按鈕是包著檔案欄位的膠囊，也可以把檔案拖進來 */
+.custom-die { display: grid; gap: 8px; border-radius: var(--r-card); }
+.custom-die.drag { outline: 1.5px dashed var(--ink); outline-offset: 6px; }
+.chip.up-die { border-style: dashed; position: relative; cursor: pointer; }
+.chip.up-die input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+.chip.up-die:focus-within { outline: 1.5px solid var(--ink); outline-offset: 2px; }
+.own-size { display: flex; gap: 8px; align-items: center; }
+.own-size .num { grid-template-columns: minmax(0, 1fr) auto; flex: 1; min-width: 0; }
+
+/* 確認刀模線的視窗 */
+.die-dlg { width: min(980px, calc(100vw - 24px)); height: min(680px, calc(100dvh - 24px)); padding: 0; border: 1px solid var(--line-2); border-radius: var(--r-panel); background: var(--panel); color: var(--ink); box-shadow: var(--shadow); overflow: hidden; }
+.die-dlg[open] { display: grid; grid-template: "head head" auto "view side" minmax(0, 1fr) "view foot" auto / minmax(0, 1fr) 330px; }
+.die-dlg::backdrop { background: rgba(0, 0, 0, 0.6); }
+.dd-head { grid-area: head; display: flex; align-items: baseline; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.dd-head h2 { margin: 0; font-size: 16px; font-weight: 500; white-space: nowrap; }
+.dd-head small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-view { grid-area: view; position: relative; background: var(--stage); min-height: 0; }
+.dd-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dd-key { position: absolute; left: 14px; bottom: 10px; display: flex; gap: 14px; font-size: 11.5px; color: var(--ink-2); pointer-events: none; }
+.dd-key span::before { content: ''; display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--c); }
+.dd-key .d::before { border-top-style: dashed; }
+.dd-key .o::before { width: 7px; height: 7px; border: 2px solid var(--c); border-radius: 50%; }
+.dd-side { grid-area: side; overflow: auto; padding: 14px 18px; display: grid; gap: 16px; align-content: start; border-left: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.dd-state { margin: 0; display: grid; gap: 6px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.dd-state .ok { color: var(--ink); font-size: 13.5px; }
+.dd-state .bad, .dd-side .hint.warn { color: var(--danger); }
+.dd-lines { display: grid; gap: 6px; margin-top: 8px; }
+.dd-line { display: grid; grid-template-columns: 30px minmax(0, 1fr) 128px; gap: 10px; align-items: center; padding: 4px 6px; margin: 0 -6px; border-radius: 8px; }
+.dd-line:hover, .dd-line:focus-within { background: var(--panel-2); }
+.dd-line svg { width: 30px; height: 10px; border-radius: 3px; background: #e9e7e1; }
+.dd-line path { stroke-width: 2; }
+.dd-line label { font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-line small { display: block; font-size: 11px; color: var(--muted); }
+.dd-line select { width: 100%; min-width: 0; }
+.dd-size { display: grid; gap: 8px; }
+.dd-foot { grid-area: foot; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+@media (max-width: 760px) {
+  .die-dlg { width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; border-radius: 0; }
+  .die-dlg[open] { grid-template: "head" auto "view" minmax(180px, 42%) "side" minmax(0, 1fr) "foot" auto / minmax(0, 1fr); }
+  .dd-side, .dd-foot { border-left: 0; }
+}
 
 .row { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 10px; }
 .row > label { color: var(--ink-2); font-size: 12.5px; }

@@ -6,7 +6,7 @@ import { MM, cross, mm } from './preflight.js';
 
 const NAME = {
   fold: /fold|crease|scor(e|ing)|perf|折|摺|壓線|壓痕|騎縫|撕/i,
-  none: /bleed|safe|guide|dimension|出血|安全|標註|尺寸/i,
+  none: /bleed|safe|guide|dimension|center|出血|安全|標註|尺寸/i,
   cut: /die|\bcut|cut\b|cutcontour|thru|刀|裁|軋|模切|啤/i,
 };
 // 工作台「下載刀模 SVG」用的顏色：刀線洋紅、折線藍、出血紅、安全範圍綠
@@ -23,12 +23,19 @@ function colorOf(k) {
   const css = `rgb(${[k.c, k.m, k.y].map((x) => Math.round(255 * (1 - x) * (1 - k.k)))})`, l = [['C', k.c], ['M', k.m], ['Y', k.y], ['K', k.k]].filter(([, v]) => v > 0.005).map(([n, v]) => n + pct(v)).join(' ');
   return { label: l || '白色', css, pure: k.k < 0.3 && Math.max(k.c, k.m, k.y) > 0.7, dark: k.k > 0.6, white: !l };
 }
+// 一個物件屬於哪一組線；不是線條就回傳 null
+export function groupKey(o, c = null) {
+  if (!o.geo || !(o.t === 'line' ? o.lw < 3.5 : o.thin) || !o.ink || o.ink.none || o.ink.all) return null;
+  c ||= colorOf(o.ink);
+  return c.white ? null : [c.label, o.dash ? 'd' : 's', named(o.layer) ? o.layer : ''].join('|');
+}
+groupKey.named = named;
 export function lineGroups(info) {
   const map = new Map();
   for (const o of info.items) {
-    if (!o.geo || !(o.t === 'line' ? o.lw < 3.5 : o.thin) || !o.ink || o.ink.none || o.ink.all) continue;
-    const c = colorOf(o.ink); if (c.white) continue;
-    const lay = named(o.layer) ? o.layer : '', key = [c.label, o.dash ? 'd' : 's', lay].join('|');
+    const c = o.geo && o.ink && !o.ink.none && !o.ink.all ? colorOf(o.ink) : null, key = c && groupKey(o, c);
+    if (!key) continue;
+    const lay = named(o.layer) ? o.layer : '';
     let g = map.get(key);
     if (!g) map.set(key, g = { key, ...c, dash: !!o.dash, layer: lay, name: named(lay) || (c.spot ? named(c.label) : null), items: [], segs: [], len: 0, op: true });
     g.items.push(o); if (!o.op) g.op = false;

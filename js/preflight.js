@@ -181,7 +181,8 @@ function hiddenLayers(doc) {
   return out;
 }
 
-function inspectPage(page, hidden) {
+// drop：傳入時，把符合條件的物件從內容裡拿掉（直接改這份文件），用來取出不含刀模線的圖稿
+function inspectPage(page, hidden, drop = null) {
   const items = [], fonts = new Map(), spots = new Set(), fcache = new Map(), scache = new Map();
   const media = page.getMediaBox(), full = [media.x, media.y, media.x + media.width, media.y + media.height];
   let segs = 0; const layers = [];
@@ -201,7 +202,8 @@ function inspectPage(page, hidden) {
     const n = d?.lookup(N('Name'));
     try { return n?.decodeText?.() || null; } catch { return null; }
   };
-  const run = (bytes, res, g0, depth) => {
+  const run = (bytes, res, g0, depth, save) => {
+    const kill = []; let at = null;
     let g = g0, stack = [], path = null, cur = null, from = null, geo = [], clipNext = false, tm = null, tlm = null, off = 0;
     const marks = [], tag = (v) => { const t = { layer: layers.at(-1) || null }; if (v?.length && (segs += v.length) < 1600000) t.geo = v; return t; };
     const color = (c) => c.ink || (c.ink = seen(inkOf(c.sp, c.v)));
@@ -230,8 +232,13 @@ function inspectPage(page, hidden) {
       if (path && !off) {
         const b = path.slice(0, 4), lw = g.lw * scaleOf(g.m), rect = path[4] === 4 || path[4] === 5;
         const thin = fill && !stroke ? thinOf() : 0;
+        const n0 = items.length;
         if (fill) push({ t: 'fill', thin, box: cross([b[0], b[1], Math.max(b[2], b[0] + 0.01), Math.max(b[3], b[1] + 0.01)], g.clip), ink: color(g.f), op: g.op, rect, a: g.fa, ...tag(thin || color(g.f).spots ? geo : null) });
         if (stroke) push({ t: 'line', box: cross([b[0] - lw / 2 - 0.05, b[1] - lw / 2 - 0.05, b[2] + lw / 2 + 0.05, b[3] + lw / 2 + 0.05], g.clip), ink: color(g.s), lw, op: g.OP, dash: g.dash, ...tag(geo) });
+        if (drop) { // 只描邊的拿掉描邊，只填色的拿掉填色，剩下的照舊
+          const gone = items.slice(n0).filter(drop), f = fill && !gone.some((o) => o.t === 'fill'), s = stroke && !gone.some((o) => o.t === 'line'), star = at.op.endsWith('*') ? '*' : '';
+          if (gone.length) kill.push([at.start, at.end, f && s ? at.op : f ? `f${star}` : s ? (at.op[0] === 'b' ? 's' : 'S') : 'n']);
+        }
       }
       endPath();
     };
@@ -252,7 +259,8 @@ function inspectPage(page, hidden) {
     const setC = (k, sp, v) => { g[k] = { sp, v }; };
     const comps = (a) => a.filter((x) => typeof x === 'number');
     const image = (d, sp, w, h) => { const b = boxOf(g.m, 0, 0, 1, 1), W = Math.hypot(g.m[0], g.m[1]), H = Math.hypot(g.m[2], g.m[3]); push({ t: 'image', box: cross(b, g.clip), sp, w, h, dpi: Math.min(w / (W / 72 || 1), h / (H / 72 || 1)), ink: sp ? null : color(g.f) }); };
-    for (const { op, args: a } of readOps(bytes)) {
+    for (at of readOps(bytes)) {
+      const { op, args: a } = at;
       if (--budget < 0) break;
       switch (op) {
         case 'q': stack.push({ ...g }); break;
@@ -314,16 +322,25 @@ function inspectPage(page, hidden) {
           } else if (depth < 12) {
             const m = nums(get(d, 'Matrix')) || [1, 0, 0, 1, 0, 0], bb = nums(get(d, 'BBox')), G = { ...g, m: mul(m, g.m) };
             if (bb) G.clip = cross(g.clip, boxOf(G.m, bb[0], bb[1], bb[2], bb[3])) || [0, 0, 0, 0];
-            run(bytesOf(x), dictOf(get(d, 'Resources')) || res, G, depth + 1);
+            const ref = get(res, 'XObject').get(N(a[0].name));
+            run(bytesOf(x), dictOf(get(d, 'Resources')) || res, G, depth + 1, (b) => { const c = d.clone(page.doc.context); for (const k of ['Filter', 'DecodeParms', 'Length']) c.delete(N(k)); if (ref instanceof L.PDFRef) page.doc.context.assign(ref, L.PDFRawStream.of(c, b)); });
           }
           break;
         }
         default:
       }
     }
+    if (kill.length && save) {
+      const out = [], enc = new TextEncoder(); let from = 0;
+      for (const [s, e, op] of kill) { out.push(bytes.subarray(from, s), enc.encode(`${op}\n`)); from = e; }
+      out.push(bytes.subarray(from));
+      const all = new Uint8Array(out.reduce((n, p) => n + p.length, 0)); let k = 0;
+      for (const p of out) { all.set(p, k); k += p.length; }
+      save(all);
+    }
   };
   const black = () => ({ sp: SPACES.gray, v: [0] });
-  run(pageBytes(page.node), page.node.Resources(), { m: [1, 0, 0, 1, 0, 0], clip: full, lw: 1, dash: false, f: black(), s: black(), fa: 1, op: false, OP: false, fs: 1, font: null, tc: 0, tw: 0, tz: 1, tl: 0, rise: 0, tr: 0 }, 0);
+  run(pageBytes(page.node), page.node.Resources(), { m: [1, 0, 0, 1, 0, 0], clip: full, lw: 1, dash: false, f: black(), s: black(), fa: 1, op: false, OP: false, fs: 1, font: null, tc: 0, tw: 0, tz: 1, tl: 0, rise: 0, tr: 0 }, 0, (b) => page.node.set(N('Contents'), page.doc.context.register(L.PDFRawStream.of(page.doc.context.obj({}), b))));
   const box = (k) => { const r = nums(page.node.lookup(N(k))); return r && [Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])]; };
   return { items, fonts, spots, media: full, trim: box('TrimBox') || box('ArtBox') || box('CropBox'), bleed: box('BleedBox'), rotate: ((page.getRotation().angle % 360) + 360) % 360, cut: budget < 0 };
 }
@@ -543,6 +560,12 @@ async function openPdfFile(file) {
   return {
     kind: 'pdf', name: file.name, size: file.size, count: n, hidden: hidden.size,
     inspect(i) { if (!cache.has(i)) cache.set(i, inspectPage(doc.getPage(i), hidden)); return cache.get(i); },
+    // 拿掉符合條件的物件後，單獨一頁的 PDF
+    async without(i, drop) {
+      const d = await L.PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false });
+      inspectPage(d.getPage(i), hiddenLayers(d), drop);
+      return platePage(d, i, '');
+    },
     async render(i) {
       const info = this.inspect(i), W = info.media[2] - info.media[0], H = info.media[3] - info.media[1], turn = info.rotate % 180 !== 0;
       const scale = Math.min(200 / 72, 2200 / Math.max(W, H)), out = { scale, W: turn ? H : W, H: turn ? W : H };

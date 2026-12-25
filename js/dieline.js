@@ -12,6 +12,7 @@ function mirrorPieces(layout, side) {
     poly: p.poly && side !== 'out' ? p.poly.map(([x, y]) => [layout.W - x, y]).reverse() : p.poly,
     dim: p.dim && side !== 'out' ? { x: layout.W - p.dim.x - p.dim.w, w: p.dim.w } : p.dim,
     slots: p.slots && side !== 'out' ? p.slots.map((q) => q.map(([x, y]) => [layout.W - x, y])) : p.slots,
+    slits: p.slits && side !== 'out' ? p.slits.map(([a, b, c, d]) => [layout.W - a, b, layout.W - c, d]) : p.slits, // 切開但沒有封閉的刀線
     corners: p.corners && side !== 'out' ? [1, 0, 3, 2].map((i) => p.corners[i]) : p.corners,
     holes: p.holes && side !== 'out' ? p.holes.map((q) => ({ ...q, x: layout.W - q.x })) : p.holes,
     label: side === 'out' ? p.name : p.inName || p.name,
@@ -66,7 +67,7 @@ function pieceEdges(p) {
     return [[x + tl, y, x + w - tr, y], [x + w, y + tr, x + w, y + h - br], [x + w - br, y + h, x + bl, y + h], [x, y + h - bl, x, y + tl]];
   }
   const pts = p.poly || [[p.x, p.y], [p.x + p.w, p.y], [p.x + p.w, p.y + p.h], [p.x, p.y + p.h]];
-  return [pts, ...(p.slots || [])].flatMap((ring) => ring.map((q, i) => { const r = ring[(i + 1) % ring.length]; return [q[0], q[1], r[0], r[1]]; }));
+  return [...[pts, ...(p.slots || [])].flatMap((ring) => ring.map((q, i) => { const r = ring[(i + 1) % ring.length]; return [q[0], q[1], r[0], r[1]]; })), ...(p.slits || [])];
 }
 
 // 圓角的四段圓弧：{ cx, cy, r, a: 起始角 }，各掃 90°
@@ -84,6 +85,7 @@ function mirrorFolds(layout, side) {
 // 折線只存在於兩側都有紙的地方。盒子的防塵翼、插舌兩端會內縮 0.5–1.5 mm，那一小段是盒身的紙邊，要切斷而不是壓線
 const trimmed = new WeakMap();
 function trimFolds(layout) {
+  if (layout.exact) return layout.folds; // 自訂刀模讀檔時已經切齊
   if (trimmed.has(layout)) return trimmed.get(layout);
   const ring = (p) => p.poly || [[p.x, p.y], [p.x + p.w, p.y], [p.x + p.w, p.y + p.h], [p.x, p.y + p.h]];
   const inRing = (r, x, y) => { let n = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (r[i][1] > y !== r[j][1] > y && x < r[j][0] + ((y - r[j][1]) / (r[i][1] - r[j][1])) * (r[i][0] - r[j][0])) n = !n; return n; };
@@ -231,7 +233,7 @@ export function drawDieline(canvas, o) {
   ctx.textBaseline = 'middle';
   ctx.font = '600 12px "Noto Sans TC", system-ui, sans-serif';
   for (const p of pieces) {
-    if (p.w * s < 60 || p.h * s < 15) continue; // 太小的部件不標，名稱才不會互相疊住
+    if (p.quiet || p.w * s < 60 || p.h * s < 15) continue; // 太小的部件不標，名稱才不會互相疊住
     const tx = X(p.x + p.w / 2), ty = p.h * s < 40 ? Y(p.y + p.h / 2) : Y(p.y + p.h) - (p.oval ? Math.max(16, p.h * s * 0.07) : 16);
     const tw = ctx.measureText(p.label).width + 14;
     if (tw > p.w * s + 24) continue;
@@ -326,7 +328,7 @@ export function dielineSVG(layout, title, side = 'out') {
   r.push('</g>');
   r.push(`<g id="labels" font-family="sans-serif" font-size="3" fill="#333" text-anchor="middle">`);
   for (const p of pieces) {
-    r.push(`<text x="${o + p.x + p.w / 2}" y="${o + p.y + p.h / 2}">${p.w > 20 ? p.label : ''}</text>`);
+    r.push(`<text x="${o + p.x + p.w / 2}" y="${o + p.y + p.h / 2}">${p.w > 20 && !p.quiet ? p.label : ''}</text>`);
     r.push(`<text x="${o + p.x + p.w / 2}" y="${o + p.y - BLEED - 2}" font-size="2.4">${fmt(p.w)}</text>`);
   }
   r.push(`<text x="${W / 2}" y="${H - 6}" font-size="3">${title}　完成尺寸 ${fmt(layout.W)} × ${fmt(layout.H)} mm　出血 ${BLEED} mm　洋紅實線＝裁切　藍虛線＝折線　紅虛線＝出血　綠虛線＝安全範圍</text>`);

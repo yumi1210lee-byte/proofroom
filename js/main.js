@@ -15,6 +15,8 @@ import { PAPERS, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES
 import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
+import { DIE_ACCEPT, sampleDie, validDie, rescale } from './custom.js';
+import { askDie } from './diedialog.js';
 import { ART_ACCEPT, FITS, loadArt, loadPdfPage, reviveArt, drawArt, checkArt } from './artwork.js';
 import { FILE_EXT, saveLocal, loadLocal, packProject, unpackProject, safeDoc } from './project.js';
 import { studioEnvironment, studioHDRI } from './studio.js';
@@ -2071,7 +2073,7 @@ function prepareTextures() {
   const w = Math.max(2, Math.round(layout.W * ppm)), h = Math.max(2, Math.round(layout.H * ppm));
 
   // 點陣化結果依「版面 + 解析度 + 出血 + 檔案」快取，只改紙材或加工參數時不必重算
-  const ckey = `${JSON.stringify(layout.pieces, (key, v) => (key === 'holes' || key === 'corners' ? undefined : v))}|${w}x${h}|${state.bleed}|${product().group}`;
+  const ckey = `${JSON.stringify([layout.pieces, layout.sample], (key, v) => (key === 'holes' || key === 'corners' ? undefined : v))}|${w}x${h}|${state.bleed}|${product().group}`;
   if (rasterCache.key !== ckey) { rasterCache.key = ckey; rasterCache.map = new Map(); }
   const cached = (k, fn) => {
     if (!rasterCache.map.has(k)) rasterCache.map.set(k, fn());
@@ -2329,7 +2331,7 @@ function renderProducts() {
     box.hidden = g !== productCat;
     box.innerHTML = '';
     let kind = null;
-    for (const P of PRODUCTS.filter((p) => p.group === g)) {
+    for (const P of PRODUCTS.filter((p) => p.group === g && !p.own)) {
       if (P.kind && P.kind !== kind) { kind = P.kind; box.append(el('div', { class: 'chip-kind' }, { ...BOX_KINDS, sheet: '單張', fold: '折頁', env: '信封・紅包袋' }[kind])); } // 盒型依主要材質分組
       box.append(el('button', { class: 'chip', 'aria-pressed': String(P.id === state.product), onclick: () => selectProduct(P.id) }, `<b>${P.name}</b><small>${P.sub}</small>`));
     }
@@ -2338,8 +2340,53 @@ function renderProducts() {
   const P = product();
   const other = P.group !== productCat ? `<em>屬於${getCategory(P.group).name}</em>` : '';
   $('#cur-product').innerHTML = `<small>目前品項</small><b>${P.name}</b>${other}`;
-  // 刀模包裝：現有盒型歸在「公版刀模」，下方預留自訂刀模（開發中）
+  // 刀模包裝：現有盒型歸在「公版刀模」，下方是自訂刀模
   $('#box-std-label').hidden = $('#custom-die').hidden = productCat !== 'box';
+  renderOwn();
+}
+
+/* ---------- 自訂刀模 ---------- */
+
+// 復原之後可能換回另一份刀模，形狀不同就不能拿目前開啟的檔案來調整
+const ownSig = (d) => [(d.w / d.h).toFixed(2), d.rings.map((r) => r.length), d.folds.length].join();
+let ownDie = null; // 這次開啟的刀模檔與線條用途；重新整理後就沒有了，要改線條得重新上傳
+function renderOwn() {
+  const box = $('#products-custom'), d = state.dimsBy.custom;
+  box.innerHTML = '';
+  if (d) box.append(el('button', { class: 'chip', 'aria-pressed': String(state.product === 'custom'), onclick: () => { if (state.product !== 'custom') selectProduct('custom'); } }, `<b>我的刀模</b><small>${fmt(d.w)} × ${fmt(d.h)} mm</small>`));
+  const up = el('label', { class: 'chip up-die' }, d ? '<b>換一個檔案</b><small>PDF・AI・SVG</small>' : '<b>上傳刀模檔</b><small>PDF・AI・SVG</small>');
+  const input = el('input', { type: 'file', accept: DIE_ACCEPT, 'aria-label': '上傳刀模檔' });
+  input.addEventListener('change', () => { const f = input.files[0]; input.value = ''; if (f) openOwn(f); });
+  up.append(input); box.append(up);
+  if (!d) box.append(el('button', { class: 'chip', onclick: () => openOwn(sampleDie()) }, '<b>先試試範例</b><small>枕頭盒</small>'));
+}
+// 讀刀模檔 → 確認線條 → 換成這個刀模。file 為 null：重新調整目前這一份的線條
+async function openOwn(file) {
+  busy('讀取刀模檔中');
+  try {
+    await new Promise((r) => setTimeout(r, 30)); // 先讓提示顯示出來
+    const r = await askDie(file, file ? null : ownDie, () => busy());
+    if (!r) return;
+    ownDie = { ...r.state, sig: ownSig(r.dims) };
+    const art = r.art ? await (busy('取出檔案裡的圖稿中'), r.art()) : null;
+    state.dimsBy.custom = r.dims;
+    if (art) { state.art.out = art; hideDemo('out'); }
+    productCat = 'box';
+    selectProduct('custom');
+    touch();
+  } catch (e) { busy(); console.warn(e); alertInline(/[\u4e00-\u9fff]/.test(e.message) ? e.message : '這個檔案的內容無法分析，請另存成 PDF 或 SVG 再試一次。'); }
+}
+function bindOwn() {
+  const box = $('#custom-die'), has = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  box.addEventListener('dragover', (e) => { if (has(e)) { e.preventDefault(); box.classList.add('drag'); } });
+  box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('drag'); });
+  box.addEventListener('drop', (e) => { box.classList.remove('drag'); const f = e.dataTransfer?.files[0]; if (f) { e.preventDefault(); openOwn(f); } });
+  $('#own-lines').addEventListener('click', () => openOwn(null));
+  $('#own-w').addEventListener('change', (e) => {
+    const v = clamp(parseFloat(e.target.value) || dims().w, 15, 2500);
+    if (Math.abs(v - dims().w) > 0.04) { state.dimsBy.custom = rescale(dims(), v); if (ownDie) ownDie.w = v; renderOwn(); rebuildLayout('keep'); }
+    e.target.value = fmt(dims().w);
+  });
 }
 
 // 類別頁：標題、說明文字與頁首的類別選單（切換到其他類別頁或回主頁）
@@ -2397,6 +2444,8 @@ function syncProductUI() {
     $(`#dim-${f}`).value = d[f] ?? '';
   }
   $('#dims').hidden = fields.length === 0;
+  $('#own-size').hidden = !P.own;
+  if (P.own) { $('#own-w').value = fmt(d.w); $('#own-lines').hidden = ownDie?.sig !== ownSig(d); }
   renderOptions();
   const pre = $('#preset');
   $('#preset-row').hidden = !P.presets;
@@ -2814,18 +2863,21 @@ async function setArt(slot, file) {
       toast(`這份 PDF 有 ${a.pdf.pages} 頁：第 1 頁放${sideNames()[0]}、第 2 頁放${sideNames()[1]}`);
     }
     busy();
-    // 第一次放自己的圖稿：範例的燙金、壓凸位置是配合範例圖稿的，先隱藏才不會疊在上面
-    const demo = first && slot !== 'disc' ? state.layers.filter((L) => L.visible && L.src === 'sample' && !TRIMS.includes(L.type) && (L.side === slot.split(':')[0])) : [];
-    if (demo.length) {
-      for (const L of demo) L.visible = false;
-      renderLayers();
-      toast(`範例的${demo.map(finishShort).join('、')}已先隱藏，到「後加工」可以換成自己的遮罩檔`, ['顯示範例加工', () => { for (const L of demo) L.visible = true; renderLayers(); scheduleTextures(); touch(); }]);
-    }
+    if (first) hideDemo(slot);
     afterArt(slot);
     touch();
   } catch (e) {
     busy();
     alertInline(e.message);
+  }
+}
+// 第一次放自己的圖稿：範例的燙金、壓凸位置是配合範例圖稿的，先隱藏才不會疊在上面
+function hideDemo(slot) {
+  const demo = slot !== 'disc' ? state.layers.filter((L) => L.visible && L.src === 'sample' && !TRIMS.includes(L.type) && (L.side === slot.split(':')[0])) : [];
+  if (demo.length) {
+    for (const L of demo) L.visible = false;
+    renderLayers();
+    toast(`範例的${demo.map(finishShort).join('、')}已先隱藏，到「後加工」可以換成自己的遮罩檔`, ['顯示範例加工', () => { for (const L of demo) L.visible = true; renderLayers(); scheduleTextures(); touch(); }]);
   }
 }
 const busy = (text) => { const b = $('#busy'); b.hidden = !text; b.lastChild.textContent = text || '產生材質中'; };
@@ -3694,7 +3746,7 @@ const docAssets = (doc) => [...Object.values(doc.art), ...doc.spreads, ...Object
 // 把記錄放回 state（不更新畫面）。資料可能來自舊版或別人的專案檔，不認得的值一律用預設
 function adopt(doc, { scene = true } = {}) {
   const P = PRODUCTS.find((p) => p.id === doc.product);
-  if (!P || (PAGE_CAT && P.group !== PAGE_CAT.id)) return false;
+  if (!P || (PAGE_CAT && P.group !== PAGE_CAT.id) || (P.own && !validDie(doc.dimsBy?.custom))) return false;
   const get = (r) => {
     const a = r && assets.get(r.id);
     if (!a) return null;
@@ -3709,7 +3761,7 @@ function adopt(doc, { scene = true } = {}) {
   }
   state.product = P.id;
   state.dimsBy = {};
-  for (const [id, d] of Object.entries(doc.dimsBy || {})) { const q = PRODUCTS.find((x) => x.id === id); if (q) state.dimsBy[id] = merge(q.dims, d); }
+  for (const [id, d] of Object.entries(doc.dimsBy || {})) { const q = PRODUCTS.find((x) => x.id === id); if (q && (!q.own || validDie(d))) state.dimsBy[id] = q.own ? d : merge(q.dims, d); }
   state.photo = merge(state.photo, doc.photo);
   state.photo.cp = merge({}, doc.photo?.cp);
   state.video = merge(state.video, doc.video);
@@ -3772,7 +3824,7 @@ function applySnap(next, prev) {
   if (has('photo')) { resize(); applyBackdrop(); }
   mats.edge.color.set(state.edgeOn ? state.edgeColor : coreColor()); syncCore();
   if (has('product', 'paper', 'paperColor', 'white', 'whiteK', 'whiteArt', 'foilSide')) renderPapers();
-  if (has('product')) renderProducts();
+  if (has('product', 'dimsBy')) renderProducts();
   if (has('art', 'discBase', 'product')) refreshDisc();
   if (has('product', 'dimsBy', 'gsm', 'spreadSaved')) { syncProductUI(); rebuildLayout(oldProduct !== state.product ? true : 'keep'); }
   else if (has('paper', 'paperColor', 'lam', 'white', 'whiteK', 'whiteArt', 'foilSide', 'art', 'bleed', 'layers', 'quality')) {
@@ -3888,6 +3940,7 @@ async function importProject(file) {
     const p = await unpackProject(file);
     const P = PRODUCTS.find((x) => x.id === p.doc.product);
     if (!P) throw new Error('這個專案的品項已經不存在，無法開啟。');
+    if (P.own && !validDie(p.doc.dimsBy?.custom)) throw new Error('專案檔裡的刀模資料不完整，無法開啟。');
     busy();
     if (PAGE_CAT && P.group !== PAGE_CAT.id) { // 其他類別的專案：到該類別的頁面開啟
       const c = getCategory(P.group);
@@ -4874,7 +4927,7 @@ async function init() {
   refreshSampleFonts();
   setBackground();
   setupPageCategory();
-  bindProductCat(); bindDims(); bindPaper(); bindLayers(); bindScene(); bindTop(); bindPhoto(); bindVideo(); bindProject(); bindSteps();
+  bindProductCat(); bindOwn(); bindDims(); bindPaper(); bindLayers(); bindScene(); bindTop(); bindPhoto(); bindVideo(); bindProject(); bindSteps();
   renderPapers();
   composeDisc();
   new ResizeObserver(resize).observe($('#stage'));

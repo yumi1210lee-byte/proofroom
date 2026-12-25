@@ -225,10 +225,11 @@ window.proofroomBoot = (() => {
       <div class="chips" id="products-album"></div>
       <div class="grp-label" id="box-std-label" hidden>公版刀模</div>
       <div class="chips" id="products-box"></div>
-      <!-- 自訂刀模：上傳自己的刀模檔（開發中） -->
+      <!-- 自訂刀模：上傳自己的刀模檔（js/custom.js、js/diedialog.js） -->
       <div class="custom-die" id="custom-die" hidden>
         <div class="grp-label">自訂刀模</div>
-        <div class="chip soon" aria-disabled="true"><b>上傳刀模檔</b><small>SVG／DXF・開發中</small></div>
+        <div class="chips" id="products-custom"></div>
+        <p class="hint">上傳有刀線和折線的 PDF、AI（存檔時勾選 PDF 相容）或 SVG，確認線條後就能放圖稿與後加工。目前先看攤平的樣子，折成立體之後開放。</p>
       </div>
       <div class="cur-product" id="cur-product" aria-live="polite"></div>
       <div class="row" id="preset-row">
@@ -240,6 +241,10 @@ window.proofroomBoot = (() => {
         <label class="num" data-f="h"><span>高</span><input id="dim-h" type="number" min="20" max="1200" step="0.5"><em>mm</em></label>
         <label class="num" data-f="d"><span>深</span><input id="dim-d" type="number" min="5" max="600" step="0.5"><em>mm</em></label>
         <label class="num" data-f="s"><span>書背</span><input id="dim-s" type="number" min="0" max="30" step="0.5"><em>mm</em></label>
+      </div>
+      <div class="row" id="own-size" hidden>
+        <label for="own-w">展開寬</label>
+        <span class="own-size"><label class="num"><input id="own-w" type="number" min="15" max="2500" step="0.1" aria-label="展開寬度"><em>mm</em></label><button class="btn ghost sm" id="own-lines">調整線條</button></span>
       </div>
       <div class="opts" id="pkg-opts"></div>
       <p class="meta" id="sheet-info"></p>

@@ -348,9 +348,10 @@ export function sampleCanvas(layout, side, kind, ppm, group = 'print', bare = fa
   const ctx = c.getContext('2d');
   if (kind !== 'art') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
   const roleOf = (p) => (side === 'out' ? p.role : p.inRole || 'inner');
-  const solo = !layout.pieces.some((p) => roleOf(p) === 'back');
+  const plan = layout.sample || layout.pieces; // 自訂刀模另外安排範例圖案的位置
+  const solo = !plan.some((p) => roleOf(p) === 'back');
   let inners = 0;
-  for (const p of layout.pieces) {
+  for (const p of plan) {
     const x = side === 'out' ? p.x : layout.W - p.x - p.w;
     const role = roleOf(p), turn = role === 'inner' ? inners++ : 0;
     const w = p.w * ppm, h = p.h * ppm;
