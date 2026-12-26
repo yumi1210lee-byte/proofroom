@@ -8,6 +8,7 @@ export const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 // colorVar：紙色不均的程度（畫在紙紋貼圖的透明度裡，貼近看仍然細緻）；white：可以鋪白墨底的紙，值是預設的鋪法（見 WHITE_MODES）
 // foil：裱銀箔的卡紙。metal 不到 1，留一點漫射，反射到暗處時才不會整片變黑；紙紋另外疊一層大片的起伏
 // spec：紙面的反光強度（省略 = 1；水彩紙這類蓬鬆、無光的紙要很低），上了膜就看膜的光澤
+// tones：這種紙常見的顏色，列在紙色旁邊直接點選
 // core：紙芯與未裱面的顏色（銀箔卡是白卡裱銀箔，切邊與背面是白的）
 // 前五種是常用紙材，其餘（art）在介面上歸為美術紙材
 // red：紅包專用紙，只出現在紅包袋。紙本身就是紅的，圖案直接印或燙在上面；print 是印在正面的花紋（見 patterns.js）：油墨的顏色、金屬感與粗糙度，both 是兩面都有
@@ -39,10 +40,11 @@ export const PAPERS = [
   { id: 'streak', g: 'emboss', name: '儷紋紙', note: '直紋・斑駁條紋', color: '#f6f3ea', rough: 0.84, detail: 'streak', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '216–240 g', use: '喜帖、名片、封套', tip: '條紋有方向，拼版時要注意；細線與紋路同方向時容易斷。' },
   // 珠光與金屬
   { id: 'pearl', g: 'shine', name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9, gsm: '120–300 g', use: '喜帖、邀請卡', tip: '淺色才看得出珠光，滿版深色會蓋住。' },
-  { id: 'starlight', g: 'shine', name: '星幻紙', note: '珍珠金屬色', color: '#e7e4de', rough: 0.36, detail: 'coated', detailStrength: 0.12, bulk: 1.3, inkDull: 0.05, metal: 0.5, irid: 0.08, pearl: true, pearlT: 0.72, gsm: '約 285 g', use: '名片、卡片', tip: '偏暖的珍珠色，配燙金很搭。' },
-  { id: 'champagne', g: 'shine', name: '彩幻紙', note: '淡鵝黃金屬光', color: '#eee3bf', rough: 0.36, detail: 'coated', detailStrength: 0.1, bulk: 1.15, inkDull: 0.05, metal: 0.5, irid: 0.06, pearl: true, pearlT: 0.5, gsm: '約 220 g', use: '喜帖、邀請卡', tip: '藍色與紫色印上去會偏灰。' },
+  { id: 'starlight', g: 'shine', name: '星幻紙', note: '珍珠光・細皺粒', color: '#e9e4da', rough: 0.36, detail: 'pearl', detailStrength: 0.06, bulk: 1.3, inkDull: 0.05, metal: 0.55, irid: 0.05, pearl: true, pearlT: 0.72, gsm: '約 285 g', use: '名片、卡片', tip: '偏暖的珍珠色，配燙金很搭。' },
+  { id: 'champagne', g: 'shine', name: '彩幻紙', note: '象牙白・細珍珠光', color: '#f3ecdf', rough: 0.36, detail: 'dust', detailStrength: 0.1, colorVar: 0.32, bulk: 1.15, inkDull: 0.05, metal: 0.45, irid: 0.1, pearl: true, pearlT: 0.6, gsm: '約 220 g', use: '喜帖、邀請卡', tip: '底色微黃，藍色與紫色印上去會稍微偏灰。' },
   { id: 'lavender', g: 'shine', name: '奇幻紙', note: '淡粉紫金屬光', color: '#e2d3e4', rough: 0.36, detail: 'coated', detailStrength: 0.1, bulk: 1.2, inkDull: 0.05, metal: 0.5, irid: 0.14, pearl: true, pearlT: 1.0, gsm: '約 250 g', use: '卡片、美妝包裝', tip: '紙本身有顏色，膚色與黃色會改變。' },
-  { id: 'dazzle', g: 'shine', name: '炫光紙', note: '反射金黃', color: '#d8b45f', rough: 0.32, detail: 'coated', detailStrength: 0.1, bulk: 1.15, inkDull: 0.05, metal: 0.75, white: 'whites', under: '金色紙面', gsm: '約 250 g', use: '紅包、賀卡、禮盒', tip: '底色深，要鋪白墨顏色才準。' },
+  { id: 'dazzle', g: 'shine', name: '炫光紙', note: '細金屬粉光', color: '#cfcfca', rough: 0.36, detail: 'dust', detailStrength: 0.18, colorVar: 1, bulk: 1.15, inkDull: 0.05, metal: 0.6, white: 'whites', under: '紙面的底色', gsm: '120–285 g', use: '紅包、賀卡、禮盒', tip: '有多種顏色；選深色時要鋪白墨，圖稿顏色才準。',
+    tones: [['銀白', '#cfcfca'], ['淡金', '#d8c08a'], ['金銅', '#bd8a4e'], ['酒紅', '#6e423a'], ['深褐', '#453a31'], ['墨綠', '#3b4128']] },
   { id: 'hide', g: 'shine', name: '金綺紙', note: '細顆粒・微光', color: '#eee8d8', rough: 0.42, detail: 'grain', detailStrength: 0.06, bulk: 1.25, inkDull: 0.07, metal: 0.35, gsm: '約 310 g', use: '名片、證書、封面', tip: '紋路加上光澤，小字建議加粗一點。' },
   { id: 'willow', g: 'shine', name: '柳葉紙', note: '銀色柳絮紋', color: '#f0ece0', rough: 0.6, detail: 'offset', detailStrength: 0.1, bulk: 1.2, inkDull: 0.08, print: { kind: 'willow', color: '#dfe0df', metal: 0.75, rough: 0.3, both: true }, gsm: '約 209 g', use: '喜帖、書衣', tip: '柳絮長短不一，斜光下才會亮起來。' },
   { id: 'goldleaf', g: 'shine', name: '金陽紙', note: '金箔碎紋', color: '#f1e8d3', rough: 0.82, detail: 'offset', detailStrength: 0.12, bulk: 1.25, inkDull: 0.12, print: { kind: 'flake', color: '#d9ae52', metal: 0.95, rough: 0.28, both: true }, gsm: '約 120 g', use: '包裝紙、書衣、紅包', tip: '金箔的位置每一張都不同，不會剛好對到圖案。' },
@@ -345,6 +347,10 @@ function detailHeight(type, TILE) {
         const p = v * 40 + (pnoise(u * 10, v * 10, 10, 7) - 0.5) * 0.5 + (pnoise(u * 40, v * 40, 40, 8) - 0.5) * 0.3, on = ramp(pnoise(u * 20, v * 40, 20, 92), 0.2, 0.8);
         val = (0.5 + 0.5 * Math.sin(2 * Math.PI * p)) * (0.12 + 0.5 * on) + fbm(u, v, 128, 2, 93) * 0.24; break;
       }
+      case 'pearl': { // 星幻紙（依名片實拍）：珠光塗層下面有很細的皺粒，0.4–0.5 mm 一顆、大小不一，每顆各自反光
+        const w = (pnoise(u * 80, v * 80, 80, 81) - 0.5) * 0.009, q = (pnoise(u * 80, v * 80, 80, 85) - 0.5) * 0.009;
+        val = pebble(u + w, v + q, 46, 42, 82) * 0.42 + pnoise(u * 96 + w * 40, v * 72, 24, 83) * 0.34 + pnoise(u * 24, v * 24, 24, 84) * 0.3; break;
+      }
       case 'grain': { // 金綺紙：交錯排列、0.35 mm 左右的細密小顆粒
         const q = v * 76, row = Math.floor(q), px = u * 66 + (row % 2) * 0.5, col = Math.floor(px), k = 0.65 + 0.35 * hash2(col % 66, row, 101);
         val = Math.pow(Math.abs(Math.sin(Math.PI * px) * Math.sin(Math.PI * q)), 0.7) * k * 0.6 + fbm(u, v, 128, 2, 103) * 0.14; break;
@@ -401,13 +407,31 @@ function detailShade(type, h, TILE) {
   return out;
 }
 
+// 炫光紙（彩幻紙用同一種、但淡很多）的細粉：表面是平的，佈滿 0.1–0.2 mm 的金屬粉片，每一片的朝向與深淺略有不同，少數幾片特別亮
+function dustTile(N) {
+  const data = new Uint8Array(N * N * 4), px = N / 24, rnd = (k, s) => hash2(k & 1023, k >> 10, s), n = 34000;
+  for (let i = 0; i < N * N; i++) { data[i * 4] = data[i * 4 + 1] = 127; data[i * 4 + 2] = 255; data[i * 4 + 3] = 126; }
+  for (let k = 0; k < n; k++) {
+    const star = rnd(k, 5) > 0.98, R = (0.05 + 0.055 * rnd(k, 1)) * px * (star ? 1.15 : 1), cx = rnd(k, 2) * N, cy = rnd(k, 3) * N;
+    const a = rnd(k, 4) * Math.PI * 2, t = Math.pow(rnd(k, 6), 1.5) * 0.6, nx = Math.cos(a) * t, ny = Math.sin(a) * t, q = 0.65 + 0.35 * rnd(k, 7), A = rnd(k, 8) * Math.PI, ca = Math.cos(A), sa = Math.sin(A);
+    const tone = star ? 0.6 : 0.5 + (rnd(k, 9) - 0.35) * 0.045;
+    for (let y = Math.floor(cy - R); y <= cy + R; y++) for (let x = Math.floor(cx - R); x <= cx + R; x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy, e = (dx * ca + dy * sa) / R, f = (dy * ca - dx * sa) / (R * q);
+      if (e * e + f * f > 1) continue;
+      const i = (((y + N) % N) * N + (x + N) % N) * 4;
+      data[i] = (nx * 0.5 + 0.5) * 255; data[i + 1] = (ny * 0.5 + 0.5) * 255; data[i + 2] = (Math.sqrt(1 - nx * nx - ny * ny) * 0.5 + 0.5) * 255; data[i + 3] = tone * 255;
+    }
+  }
+  return data;
+}
+
 export function getDetail(type) {
   if (detailCache[type]) return detailCache[type];
-  const TILE = ['kraft', 'linen', 'foil', 'satin', 'offset', 'grain'].includes(type) ? FINE : 512;
-  const h = detailHeight(type, TILE), shade = detailShade(type, h, TILE);
-  const data = new Uint8Array(TILE * TILE * 4);
+  const TILE = ['kraft', 'linen', 'foil', 'satin', 'offset', 'grain', 'dust', 'pearl'].includes(type) ? FINE : 512, dust = type === 'dust';
+  const h = dust ? null : detailHeight(type, TILE), shade = dust ? null : detailShade(type, h, TILE);
+  const data = dust ? dustTile(TILE) : new Uint8Array(TILE * TILE * 4);
   const k = 7 * (TILE / 512); // 高度轉法線的強度
-  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+  if (!dust) for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
     const xl = (x + TILE - 1) % TILE, xr = (x + 1) % TILE, yu = (y + TILE - 1) % TILE, yd = (y + 1) % TILE;
     const dx = (h[y * TILE + xr] - h[y * TILE + xl]) * k;
     const dy = (h[yd * TILE + x] - h[yu * TILE + x]) * k;
@@ -419,6 +443,7 @@ export function getDetail(type) {
     data[i + 3] = shade ? clamp(0.5 + shade[y * TILE + x] / 8) * 255 : 127.5; // 紙色深淺（0.5 = 不變）
   }
   const tex = new THREE.DataTexture(data, TILE, TILE);
+  tex.userData.dust = dust ? 1 : 0;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -833,7 +858,9 @@ const toneChunk = `
   #ifdef USE_CLEARCOATMAP
     show = texture2D( clearcoatMap, vClearcoatMapUv ).b;
   #endif
-  diffuseColor.rgb *= max( 0.0, 1.0 + tn * 8.0 * toneStrength * show );
+  float dark = dustOn * ( 1.0 - dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) );
+  diffuseColor.rgb *= max( 0.0, 1.0 + tn * 8.0 * toneStrength * show * ( 1.0 + dark ) );
+  if ( dustOn > 0.0 ) diffuseColor.rgb += vec3( 1.0, 0.93, 0.82 ) * smoothstep( 0.04, 0.1, texture2D( detailMap, tuv ).a - 0.5 ) * 0.22 * dark * toneStrength * show; // 炫光紙：深色的底，粉粒比紙色亮
 }
 #endif
 `;
@@ -921,6 +948,7 @@ export function createPaperMaterial() {
     detailStrength: { value: 0.5 },
     toneStrength: { value: 0 },
     detailWave: { value: 0 },
+    dustOn: { value: 0 },
     foilSpan: { value: 1 }, // 冷燙光帶的間距（場景單位，1 = 100 mm）
   };
   const m = new THREE.MeshPhysicalMaterial({ roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 1 });
@@ -928,7 +956,7 @@ export function createPaperMaterial() {
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\nuniform sampler2D detailMap;\nuniform vec2 detailRepeat;\nuniform float detailStrength;\nuniform float toneStrength;\nuniform float detailWave;\nuniform float foilSpan;')
+      .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\nuniform sampler2D detailMap;\nuniform vec2 detailRepeat;\nuniform float detailStrength;\nuniform float toneStrength;\nuniform float detailWave;\nuniform float dustOn;\nuniform float foilSpan;')
       .replace('#include <alphamap_fragment>', toneChunk + '\n#include <alphamap_fragment>')
       .replace('#include <normal_fragment_maps>', detailChunk)
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nif ( detailWave > 0.0 ) material.diffuseColor += diffuseColor.rgb * metalnessFactor * 0.3;')
@@ -962,6 +990,7 @@ export function applySurface(mat, s, o) {
   mat.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);
   mat.userData.u.detailStrength.value = o.detailStrength;
   mat.userData.u.toneStrength.value = o.toneStrength || 0;
+  mat.userData.u.dustOn.value = o.detailTex.userData.dust || 0;
   mat.userData.u.detailWave.value = o.foil === 'matte' ? 0.01 : o.foil ? 1 : 0; // 霧面的箔不疊大片起伏
   mat.userData.u.foilSpan.value = Math.min(1.6, Math.max(0.32, o.span || 1));
   if (hadAlpha !== !!s.alpha || hadIrid !== !!s.irid) mat.needsUpdate = true;

@@ -2209,6 +2209,7 @@ function applyTextures(r, bySide, w, h) {
   pp.specularIntensity = o.spec;
   pp.sheen = Math.max(o.sheen, 1e-4); // 同 applySurface：避免換上膜時重新編譯
   pp.userData.u.detailMap.value = o.detailTex;
+  pp.userData.u.dustOn.value = o.detailTex.userData.dust;
   pp.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);
   pp.userData.u.detailStrength.value = o.detailStrength * (lam.detailMul ?? 1);
   pp.userData.u.toneStrength.value = pap.colorVar || 0;
@@ -2701,11 +2702,25 @@ function syncPresetOnly() {
 
 /* ---------- 2 紙材 ---------- */
 
+// 這種紙常見的顏色（例如炫光紙），直接點選
+function renderTones() {
+  const box = $('#paper-tones'), tones = paper().tones || [], now = (state.paperColor || paper().color).toLowerCase();
+  box.hidden = !tones.length;
+  box.replaceChildren(...tones.map(([name, c]) => el('button', { type: 'button', class: 'tone', title: name, 'aria-label': `紙色：${name}`, 'aria-pressed': String(c === now), style: `background:${c}`, onclick: () => {
+    state.paperColor = c === paper().color ? null : c; $('#paper-color').value = c; syncTones(); scheduleTextures();
+  } })));
+}
+function syncTones() {
+  const now = $('#paper-color').value.toLowerCase();
+  for (const [i, b] of [...$('#paper-tones').children].entries()) b.setAttribute('aria-pressed', String(paper().tones[i][1] === now));
+}
+
 const paperOpen = {}; // 紙材各組自己展開或收合的狀態
 function renderPapers() {
   const box = $('#papers');
   box.innerHTML = '';
   $('#paper-color-row').hidden = !!paper().red; // 紅包紙以原色當底，不用選顏色
+  renderTones();
   const pick = (p) => el('button', { class: 'paper', type: 'button', 'aria-pressed': String(p.id === state.paper), title: p.use ? `適合：${p.use}` : null, onclick: () => {
     state.paper = p.id;
     state.paperColor = null;
@@ -2787,8 +2802,8 @@ function renderWhite() {
 
 function bindPaper() {
   $('#paper-color').value = paper().color;
-  $('#paper-color').addEventListener('input', (e) => { state.paperColor = e.target.value; scheduleTextures(120); });
-  $('#paper-color-reset').addEventListener('click', () => { state.paperColor = null; $('#paper-color').value = paper().color; scheduleTextures(); });
+  $('#paper-color').addEventListener('input', (e) => { state.paperColor = e.target.value; syncTones(); scheduleTextures(120); });
+  $('#paper-color-reset').addEventListener('click', () => { state.paperColor = null; $('#paper-color').value = paper().color; syncTones(); scheduleTextures(); });
   $('#lam').innerHTML = LAMINATIONS.map((l) => `<option value="${l.id}">${l.name}</option>`).join('');
   $('#lam').value = state.lam;
   $('#lam').addEventListener('change', (e) => { state.lam = e.target.value; state.lamSet = true; scheduleTextures(); });
