@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { Net, inRing, bboxOf, innerPoint } from './net.js';
 import { pushBack } from './boxes.js';
 import { hooksOf, splitAt } from './hooks.js';
+import { untangle } from './foldorder.js';
 import { Buf, archOf, archPlan, archSheet } from './arch.js';
 
 const DEG = Math.PI / 180;
@@ -1302,6 +1303,7 @@ function posed(plan, M, p, { pose, turn = 0 }) {
 // p：0 攤平、1 折好。回傳 { group, still }；still 是沒有折起來、仍看得到壓痕的線段，由呼叫端畫上去
 export function foldSheet(d, t, mats, p, how = {}) {
   const plan = planOf(d, t); if (plan.arch) return archSheet(plan, d, t, mats, p, turnedBy(plan, p, how), cellNear);
+  if (p > 0.001 && p < 0.999 && !plan.smooth) { plan.smooth = true; untangle(plan, (q, v) => place(q, v, how.lid)); } // 要看折的過程時才排順序
   const { faces, hinge } = plan, M = place(plan, p, how.lid), g = new THREE.Group();
   posed(plan, M, p, how);
   const out = new Buf(), inn = new Buf(), low = new Buf(), rim = new Buf(), px = 1.5 / 2048, W = d.w, H = d.h, half = t / 2;
