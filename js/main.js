@@ -16,11 +16,11 @@ import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
 import { PART_ROLES } from './layers.js';
-import { DIE_ACCEPT, sampleDie, validDie, rescale, foldsLike } from './custom.js';
+import { DIE_ACCEPT, openDie, dieFile, sampleDie, validDie, rescale, foldsLike } from './custom.js';
 import { foldPanel } from './foldui.js';
 import { askDie } from './diedialog.js';
 import { ART_ACCEPT, FITS, loadArt, loadPdfPage, reviveArt, drawArt, checkArt } from './artwork.js';
-import { FILE_EXT, saveLocal, loadLocal, packProject, unpackProject, safeDoc } from './project.js';
+import { FILE_EXT, saveLocal, loadLocal, packProject, unpackProject, safeDoc, safeDie } from './project.js';
 import { studioEnvironment, studioHDRI } from './studio.js';
 import { CATEGORIES, getCategory, pageCategory, pageHref, fillMenu } from './catalog.js';
 
@@ -99,6 +99,7 @@ const state = {
     newLayer('emboss', { params: { depth: 0.35, soft: 0.6 } }),
   ],
   light: 'natural', az: -137, sweep: false, bg: '#333333', soft: 0.3, fill: 0.2, rim: 0.2, tint: 'neutral', focal: 85, ao: 0.8, env: 'hdri', flip: false, tableTex: 'paper', quality: 2048, gobo: 'none', goboSize: 1, goboSoft: 0.35, goboStrength: 0.7, goboRot: 20, wall: false, backWall: false, wallGap: 0.6, wallColor: null, mount: 'clips', hangGap: 0.18, frameTone: 'black',
+  die: null, // 自訂刀模的線條來源（ownDies 的代號）
   spreadSaved: null, // 「歌本攤開」構圖暫時改掉的設定，換回其他構圖時還原
   view: '3d', dieSide: 'out', dieArt: true, dieFinish: true, dieSafe: true,
   lid: 0, // 書型盒的封面打開幾度（0 = 闔上）
@@ -2361,9 +2362,15 @@ function renderProducts() {
 /* ---------- 自訂刀模 ---------- */
 
 // 復原之後可能換回另一份刀模，形狀不同就不能拿目前開啟的檔案來調整
-const ownSig = (d) => [(d.w / d.h).toFixed(2), d.rings.map((r) => r.length), d.folds.length].join();
 const noDie = () => !!product().own && !!dims().blank; // 自訂刀模頁還沒放刀模
-let ownDie = null; // 這次開啟的刀模檔與線條用途；重新整理後就沒有了，要改線條得重新上傳
+const ownDies = new Map(); // state.die → 刀模檔與線條的設定；跟著自動保存、復原與專案檔，之後才能再調整線條
+// 目前這份刀模的線條來源。沒有原始檔（以前存的）或讀不到時，用目前的外形重建
+async function ownSource() {
+  const d = dims(), kind = d.kind || '', rec = ownDies.get(state.die);
+  if (rec) try { rec.src ||= await openDie(rec.file); return { ...rec, kind, w: Math.abs(d.w - rec.dw) > 0.04 ? d.w : rec.w }; } catch (e) { console.warn('讀不到原本的刀模檔', e); }
+  const file = dieFile(d);
+  return { file, src: await openDie(file), page: 0, roles: {}, uses: {}, edits: null, paper: null, w: 0, useArt: true, artId: null, kind };
+}
 function renderOwn() {
   const box = $('#products-custom'), d = state.dimsBy.custom;
   box.innerHTML = '';
@@ -2387,15 +2394,17 @@ async function openOwn(file) {
   busy('讀取刀模檔中');
   try {
     await new Promise((r) => setTimeout(r, 30)); // 先讓提示顯示出來
-    const r = await askDie(file, file ? null : { ...ownDie, kind: dims().kind || '' }, () => busy());
+    const last = file ? null : await ownSource(), r = await askDie(file, last, () => busy());
     if (!r) return;
-    ownDie = { ...r.state, sig: ownSig(r.dims) };
     const got = r.art ? await (busy('取出檔案裡的圖稿中'), r.art()) : null;
+    if (got?.art && last?.useArt && (state.art.out?._id ?? null) !== last.artId) got.art = null; // 後來換過或調過圖稿的，只改線條時不要蓋掉
     const was = file ? null : dims(), same = was && !was.blank && (was.kind || '') === (r.dims.kind || '');
     state.dimsBy.custom = same ? { ...r.dims, ...foldsLike(was, r.dims.w / was.w) } : r.dims; // 只調整線條時，折法照舊；換了盒型就重新折
     if (!same) state.lid = getProduct('custom').lidAtStart(r.dims);
     if (!was && !got) dropFileArt();
     const news = got && putFileArt(got, !!was);
+    state.die = `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    ownDies.set(state.die, { ...r.state, file: file || last.file, dw: r.dims.w, artId: got?.art ? assetId(got.art) : last?.artId ?? null });
     productCat = 'custom';
     selectProduct('custom');
     renderPapers(); renderWhite(); renderLayers(); updateSheetInfo(); updateRail();
@@ -2480,7 +2489,7 @@ function bindOwn() {
   $('#own-lines').addEventListener('click', () => openOwn(null));
   $('#own-w').addEventListener('change', (e) => {
     const v = clamp(parseFloat(e.target.value) || dims().w, 15, 2500);
-    if (Math.abs(v - dims().w) > 0.04) { state.dimsBy.custom = rescale(dims(), v); if (ownDie) ownDie.w = v; renderOwn(); rebuildLayout('keep'); }
+    if (Math.abs(v - dims().w) > 0.04) { state.dimsBy.custom = rescale(dims(), v); renderOwn(); rebuildLayout('keep'); }
     e.target.value = fmt(dims().w);
   });
 }
@@ -2546,8 +2555,8 @@ function syncProductUI() {
     $(`#dim-${f}`).value = d[f] ?? '';
   }
   $('#dims').hidden = fields.length === 0;
-  $('#own-size').hidden = !P.own || !!d.blank;
-  if (P.own) { $('#own-w').value = fmt(d.w); $('#own-lines').hidden = ownDie?.sig !== ownSig(d); }
+  $('#own-size').hidden = $('#own-lines').hidden = !P.own || !!d.blank;
+  if (P.own) { $('#own-w').value = fmt(d.w); }
   renderOwnFold();
   renderOptions();
   const pre = $('#preset');
@@ -3828,7 +3837,7 @@ function toast(msg, action, ms = action ? 8000 : 3600) {
 }
 
 // 會記錄的設定。場景偏好（SCENE_KEYS）各類別共用、另外保存在 localStorage，自動保存時不重複還原
-const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'lid', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep'];
+const DOC_KEYS = ['product', 'dimsBy', 'gsm', 'open', 'lid', 'disc', 'paper', 'paperColor', 'lam', 'lamSet', 'white', 'whiteK', 'foilSide', 'edgeOn', 'edgeColor', 'discBase', 'bleed', 'flip', 'bkOpen', 'bkFan', 'photo', 'video', 'spreadSaved', 'sweep', 'die'];
 const assets = new Map(); // 圖稿代號 → 圖稿；復原時不必重新讀檔
 const assetId = (a) => {
   a._id ||= `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -3990,14 +3999,22 @@ function syncHistory() {
 // 復原記錄裡已經用不到的圖稿釋放掉
 function pruneAssets() {
   const all = [history.cur, history.base, ...history.undo, ...history.redo].join('');
+  for (const id of ownDies.keys()) if (!all.includes(id)) ownDies.delete(id);
   for (const [id, a] of assets) if (!all.includes(id)) { assets.delete(id); if (![...assets.values()].some((b) => b.img === a.img)) URL.revokeObjectURL(a.img.src); }
 }
 
-const filesOf = (doc) => new Map(docAssets(doc).map((r) => {
+const filesOf = (doc) => new Map([...dieOf(doc), ...docAssets(doc).map((r) => {
   const a = assets.get(r.id);
   return [r.id, { blob: a.blob, name: a.name, ...(a.phys ? { phys: a.phys } : {}), ...(a.vector ? { vector: true } : {}), ...(a.pdf ? { src: a.pdf.file, page: a.pdf.page, pages: a.pdf.pages } : {}) }];
-}));
+})]);
+function dieOf(doc) {
+  const q = ownDies.get(doc.die); if (!q) return [];
+  const { file, src: _s, kind: _k, ...die } = q;
+  return [[doc.die, { blob: file, name: file.name, die }]];
+}
 async function addFiles(doc, files) {
+  const q = files.get(doc.die);
+  if (q?.die && q.blob && !ownDies.has(doc.die)) ownDies.set(doc.die, { ...safeDie(q.die), file: new File([q.blob], q.name || '刀模檔', { type: q.blob.type }) });
   const fit = new Map(docAssets(doc).map((r) => [r.id, r.fit]));
   await Promise.all([...files].filter(([id]) => fit.has(id) && !assets.has(id)).map(async ([id, f]) => {
     try { const a = await reviveArt(f); if (fit.get(id)) a.fit = fit.get(id); a._id = id; assets.set(id, a); } catch { /* 讀不到的圖稿改用範例 */ }
@@ -4022,7 +4039,8 @@ async function saveNow() {
   const note = $('#save-note');
   try {
     const doc = JSON.parse(s);
-    await saveLocal(LOCAL_KEY, doc, filesOf(doc));
+    const files = filesOf(doc);
+    await saveLocal(LOCAL_KEY, doc, files).catch((e) => { if (!files.delete(doc.die)) throw e; return saveLocal(LOCAL_KEY, doc, files); }); // 空間不夠時先放棄刀模原始檔，外形和圖稿留著
     savedDoc = s;
     noteLast(doc);
     note.textContent = `已自動保存在這個瀏覽器（${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}）`;
@@ -4059,7 +4077,7 @@ async function importProject(file) {
     await addFiles(p.doc, p.files);
     commit();
     const prev = history.cur;
-    applySnap(JSON.stringify({ ...JSON.parse(prev), ...p.doc }), prev);
+    applySnap(JSON.stringify({ ...JSON.parse(prev), die: null, ...p.doc }), prev);
     commit();
     toast(`已開啟 ${file.name}`, ['復原', undo]);
   } catch (e) { busy(); alertInline(e.message); }

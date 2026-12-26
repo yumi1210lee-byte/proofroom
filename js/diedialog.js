@@ -4,7 +4,7 @@ import { ROLES } from './diecheck.js';
 import { PART_ROLES } from './layers.js';
 import { PAPERS } from './textures.js';
 import { openDie, readDie, linesOf, dimsOf, SIZE } from './custom.js';
-import { noEdits, countEdits, setRole, wholeLine, distTo } from './lineedit.js';
+import { noEdits, countEdits, setRole, wholeLine, distTo, snapTo, level } from './lineedit.js';
 import { KINDS, kindsOf, guessOf, canFold } from './foldup.js';
 import { foldView } from './dieview.js';
 
@@ -38,7 +38,7 @@ export async function askDie(file, last = null, opened = () => {}) {
   dlg.innerHTML = `<div class="dd-head"><h2 id="dd-t">確認刀模線</h2><small title="${esc(src.name)}">${esc(src.name)}</small></div>
     <div class="dd-view"><canvas tabindex="0" role="application" aria-label="刀模線條。左右鍵逐條選取，按 1 改成切、2 改成折、3 忽略" aria-describedby="dd-pick"></canvas>
       <div class="dd-bar"><span id="dd-pick" role="status"></span><span class="dd-act" hidden>${Object.entries(SAY).map(([k, n], i) => `<button type="button" data-role="${k}" title="改成${n}（${i + 1}）"${k === 'none' ? '' : ` style="--c:${C[k]}"`}>${n}</button>`).join('')}</span><button type="button" class="dd-whole" hidden title="連同一條直線上的其他段一起選">選整條</button></div>
-      <div class="dd-zoom"><button type="button" data-z="undo" disabled>復原</button><button type="button" data-z="in" aria-label="放大">＋</button><button type="button" data-z="out" aria-label="縮小">－</button><button type="button" data-z="fit">全圖</button></div>
+      <div class="dd-zoom"><button type="button" class="dd-add" aria-pressed="false" title="檔案裡沒有畫折線的地方，點兩個點補一條">補折線</button><button type="button" data-z="undo" disabled>復原</button><button type="button" data-z="in" aria-label="放大">＋</button><button type="button" data-z="out" aria-label="縮小">－</button><button type="button" data-z="fit">全圖</button></div>
       <div class="dd-key"><span style="--c:${C.cut}">刀線</span><span style="--c:${C.fold}" class="d">折線</span><span style="--c:${C.bad}" class="o">沒接好</span></div></div>
     <div class="dd-prev"><p class="dd-flat" hidden></p><label><span>折好</span><input type="range" min="0" max="1" step="0.01" value="0" style="--v:0%" aria-label="折起或攤平"><span>攤平</span></label></div>
     <div class="dd-side">
@@ -56,6 +56,7 @@ export async function askDie(file, last = null, opened = () => {}) {
   const $ = (s) => dlg.querySelector(s), cv = $('canvas'), ok = $('[data-a="ok"]');
   let hot = null, rank = null;
   let pieces = [], sel = new Set(), over = null, band = null, zoom = { k: 1, x: 0, y: 0 }, view = null; // sel：選到的線；band：正在框選的範圍（畫面座標）
+  let pen = null; // 正在補折線：{ from：起點, to：游標對齊到的位置, n：補了幾條 }
   const hist = [];
 
   let frame = null; // 畫面對準的範圍：改線的時候不動，才不會一改就跳掉
@@ -80,6 +81,11 @@ export async function askDie(file, last = null, opened = () => {}) {
     if (hot && cur.groups[hot.i]) seg(cur.groups[hot.i].lines, C.bad, 2.4);
     g.strokeStyle = C.bad; g.lineWidth = 2;
     for (const [x, y] of [...s.gaps, ...s.loose].slice(0, 80)) { g.beginPath(); g.arc((x + b[0]) * k + ox, (y + b[1]) * k + oy, 7, 0, 7); g.stroke(); }
+    if (pen) {
+      const X = (q) => [q[0] * k + ox, q[1] * k + oy], dot = (q, on) => { const [x, y] = X(q); g.beginPath(); if (on === 'end') g.rect(x - 5, y - 5, 10, 10); else g.arc(x, y, on ? 5 : 3, 0, 7); g.fillStyle = on ? C.sel : C.fold; g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#1a1a1a'; g.stroke(); };
+      if (pen.from && pen.to) { seg([[...pen.from.at, ...pen.to.at]], C.sel, 4); seg([[...pen.from.at, ...pen.to.at]], '#0b74b8', 1.6, [6, 4]); }
+      if (pen.from) dot(pen.from.at, pen.from.on); if (pen.to) dot(pen.to.at, pen.to.on);
+    }
     if (band) { g.setLineDash([4, 3]); g.lineWidth = 1; g.strokeStyle = C.sel; g.fillStyle = C.sel + '18'; const [x, y, z, w] = band; g.beginPath(); g.rect(Math.min(x, z), Math.min(y, w), Math.abs(z - x), Math.abs(w - y)); g.fill(); g.stroke(); g.setLineDash([]); }
   }
   const boxOf = (gs) => gs.flatMap((q) => q.lines).reduce((b, s) => [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])], [1e9, 1e9, -1e9, -1e9]);
@@ -159,7 +165,22 @@ export async function askDie(file, last = null, opened = () => {}) {
   const L = (l) => l.reduce((n, s) => n + Math.hypot(s[2] - s[0], s[3] - s[1]), 0);
   // 指定了用途，但位置不在紙張上
   const idleOf = (p) => { const s = cur.shape; if (!s.ok || p.role === 'none') return false; const q = p.segs[p.segs.length >> 1], x = (q[0] + q[2]) / 2 - s.box[0], y = (q[1] + q[3]) / 2 - s.box[1], on = (l) => l.length && distTo({ segs: l }, x, y) < 1.2, ring = (r) => r.map((v, i) => [...v, ...r[(i + 1) % r.length]]); return !on(s.folds) && !on(s.slits) && ![...s.rings, ...s.holes.map((h) => h.ring)].some((v) => on(ring(v))); };
+  // 補折線：點起點、點終點（或直接拖一條）。會吸附到轉角與線上，接近水平、垂直時自動拉正
+  function penSay() {
+    if (!pen) return '';
+    if (!pen.from) return pen.n ? `補了 ${pen.n} 條，可以繼續點下一條的起點` : '點折線的起點，會自動對齊轉角和線';
+    if (!pen.to) return '再點終點';
+    const [a, b] = [pen.from.at, pen.to.at], dx = b[0] - a[0], dy = b[1] - a[1]; return `${fmt(Math.hypot(dx, dy) * scale())} mm・${{ h: '水平', v: '垂直' }[pen.to.axis] || `${fmt(Math.abs((Math.atan2(-dy, dx) * 180) / Math.PI))}°`}`;
+  }
+  function penMode(on) { pen = on ? { from: null, to: null, n: 0 } : null; if (on) sel.clear(); over = null; band = null; cv.style.cursor = on ? 'crosshair' : ''; const b = $('.dd-add'); b.textContent = on ? '完成' : '補折線'; b.setAttribute('aria-pressed', String(on)); picked(); draw(); }
+  function penAt(p, touch) { pen.to = snapTo(pieces, ...mm(...p), (touch ? 18 : 10) / view.k, pen.from?.at, pen.from?.soft); picked(); soon(); }
+  function penEnd() {
+    const a = [...pen.from.at], b = [...pen.to.at]; if (pen.from.soft) level(a, b, pen.to.soft);
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1.5) return;
+    pen.from = pen.to = null; pen.n++; change(() => { st.edits = setRole(st.edits, 'fold', [[...a, ...b]]); });
+  }
   function picked() {
+    if (pen) { $('#dd-pick').textContent = penSay(); $('.dd-act').hidden = $('.dd-whole').hidden = true; return; }
     const l = [...sel].filter((p) => !p.tiny), n = l.length, one = n && l.every((p) => p.role === l[0].role) ? l[0].role : '', whole = n === 1 && l[0].straight ? wholeLine(pieces, l[0]) : [];
     $('#dd-pick').textContent = !n ? (pieces.length ? '點一條線改成切、折或忽略，拖曳可以框選一區' : '') : n > 1 ? `選了 ${n} 段` : `${{ cut: '刀線', fold: '折線', none: '沒用到的線' }[one]} ${fmt(L(l[0].segs) * scale())} mm${idleOf(l[0]) ? '・在紙張外，不影響' : ''}`;
     $('.dd-act').hidden = !n; for (const b of dlg.querySelectorAll('[data-role]')) b.setAttribute('aria-pressed', String(b.dataset.role === one));
@@ -186,8 +207,9 @@ export async function askDie(file, last = null, opened = () => {}) {
   const xy = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   cv.addEventListener('pointerdown', (e) => {
     const p = xy(e); cv.setPointerCapture(e.pointerId); hold.set(e.pointerId, p);
-    if (hold.size > 1) { band = null; from = null; soon(); return; }
+    if (hold.size > 1) { band = null; if (from?.pen === 'new') pen.from = null; from = null; soon(); return; }
     from = { p, pan: e.button === 1 || space, moved: false, add: e.shiftKey || e.ctrlKey || e.metaKey }; if (e.button === 1) e.preventDefault();
+    if (pen && !from.pan) { penAt(p, e.pointerType === 'touch'); from.pen = pen.from ? 'end' : 'new'; if (!pen.from) { pen.from = pen.to; pen.to = null; picked(); } }
   });
   cv.addEventListener('pointermove', (e) => {
     const p = xy(e), was = hold.get(e.pointerId);
@@ -196,25 +218,29 @@ export async function askDie(file, last = null, opened = () => {}) {
     }
     if (from) {
       if (!from.moved && Math.hypot(p[0] - from.p[0], p[1] - from.p[1]) < 5) return; from.moved = true;
+      if (from.pen) { penAt(p, e.pointerType === 'touch'); return; }
       if (from.pan) { zoom.x += p[0] - was[0]; zoom.y += p[1] - was[1]; hold.set(e.pointerId, p); } else { band = [...from.p, ...p]; over = null; }
       soon(); return;
     }
     if (e.pointerType === 'touch') return;
+    if (pen) { penAt(p); return; }
     const q = at(...p, 8); if (q !== over) { over = q; cv.style.cursor = q ? 'pointer' : ''; soon(); }
   });
   const up = (e) => {
     const p = xy(e), f = from; hold.delete(e.pointerId); from = null; if (!f || e.type === 'pointercancel') { band = null; soon(); return; }
     if (f.pan) return;
+    if (f.pen) { if (pen && pen.from && (f.pen === 'end' || f.moved)) { penAt(p, e.pointerType === 'touch'); penEnd(); } soon(); return; }
     if (band) { const l = inBand(); band = null; pick(l, f.add && l.length !== 1); } else { const q = at(...p, e.pointerType === 'touch' ? 16 : 8); if (q || !f.add) pick(q ? [q] : [], f.add); }
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('pointerleave', () => { if (over && !from) { over = null; soon(); } });
-  cv.addEventListener('dblclick', (e) => { const q = at(...xy(e), 8); if (q) pick(wholeLine(pieces, q)); });
+  cv.addEventListener('dblclick', (e) => { if (pen) return; const q = at(...xy(e), 8); if (q) pick(wholeLine(pieces, q)); });
   cv.addEventListener('wheel', (e) => { e.preventDefault(); zoomBy(Math.exp(-Math.max(-60, Math.min(60, e.deltaY * (e.deltaMode ? 20 : 1))) * 0.006), ...xy(e)); }, { passive: false });
   dlg.addEventListener('keydown', (e) => {
     e.stopPropagation(); // 後面工作台的快速鍵不要跟著動
     const typing = e.target.matches('input[type=number], select');
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); undo(); return; }
+    if (e.key === 'Escape' && pen) { e.preventDefault(); if (pen.from) { pen.from = pen.to = null; picked(); draw(); } else penMode(false); return; }
     if (e.key === 'Escape' && sel.size) { e.preventDefault(); pick([]); return; }
     if (e.target !== cv && !(sel.size && e.target.closest('.dd-view'))) return;
     const role = { 1: 'cut', 2: 'fold', 3: 'none', Delete: 'none' }[e.key]; if (role && sel.size) { e.preventDefault(); setTo(role); return; }
@@ -223,7 +249,8 @@ export async function askDie(file, last = null, opened = () => {}) {
     const l = pieces.filter((p) => p.role !== 'none' && !p.tiny).sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]); if (l.length) { e.preventDefault(); const i = l.indexOf([...sel].pop()); pick([l[(i + step + l.length) % l.length]]); }
   });
   dlg.addEventListener('keyup', (e) => { if (e.key === ' ') space = false; });
-  dlg.addEventListener('cancel', (e) => { if (sel.size) { e.preventDefault(); pick([]); } });
+  dlg.addEventListener('cancel', (e) => { if (pen) { e.preventDefault(); penMode(false); } else if (sel.size) { e.preventDefault(); pick([]); } });
+  $('.dd-add').addEventListener('click', () => penMode(!pen));
   for (const b of dlg.querySelectorAll('[data-role]')) b.addEventListener('click', () => setTo(b.dataset.role));
   $('.dd-whole').addEventListener('click', () => pick(wholeLine(pieces, [...sel][0])));
   for (const b of dlg.querySelectorAll('[data-z]')) b.addEventListener('click', () => ({ undo, in: () => zoomBy(1.6), out: () => zoomBy(1 / 1.6), fit: () => { const b = cur.shape.box, l = boxOf(cur.groups); frame = b ? [Math.min(b[0], l[0]), Math.min(b[1], l[1]), Math.max(b[2], l[2]), Math.max(b[3], l[3])] : l; zoom = { k: 1, x: 0, y: 0 }; draw(); } })[b.dataset.z]());
@@ -238,7 +265,7 @@ export async function askDie(file, last = null, opened = () => {}) {
     const box = $('.dd-prev'), flatOf = (t) => { shape3 = null; look?.show(null); $('.dd-flat').textContent = t; $('.dd-flat').hidden = false; box.querySelector('label').hidden = true; $('.dd-kind').hidden = true; can = new Set(); };
     if (!cur.shape.ok) return flatOf('外形完整之後，這裡會顯示折起來的樣子');
     const d = dimsOf(cur.shape, scale());
-    if (!canFold(d)) return flatOf(d.folds.length ? '現在的折線沒有把紙分成幾片，折不起來' : '沒有折線，是平面的刀模');
+    if (!canFold(d)) return flatOf(d.folds.length ? '現在的折線沒有把紙分成幾片，折不起來。可以按「補折線」接到紙邊' : '沒有折線，是平面的刀模。要折的話，按「補折線」畫上去');
     const g = guessOf(d); can = kindsOf(d); const kind = can.has(st.kind) ? st.kind : '';
     $('.dd-kind').hidden = false; $('.dd-flat').hidden = !!look; if (!look) $('.dd-flat').textContent = '這個瀏覽器無法顯示立體預覽，套用後可以在工作台看'; box.querySelector('label').hidden = !look;
     const tip = $('.dd-kind .hint'), ask = !kind && !g.sure; tip.classList.toggle('ask', ask);
@@ -251,7 +278,7 @@ export async function askDie(file, last = null, opened = () => {}) {
 
   $('.dd-page').hidden = src.count < 2;
   $('#dd-page').innerHTML = Array.from({ length: Math.min(src.count, 60) }, (_, i) => `<option value="${i}"${i === st.page ? ' selected' : ''}>第 ${i + 1} 頁／共 ${src.count} 頁</option>`).join('');
-  $('#dd-page').addEventListener('change', (e) => { st.page = +e.target.value; st.roles = {}; st.uses = {}; st.edits = noEdits(); st.kind = ''; st.paper = null; st.w = 0; rank = null; frame = null; zoom = { k: 1, x: 0, y: 0 }; sel.clear(); hist.length = 0; $('[data-z=undo]').disabled = true; again(); });
+  $('#dd-page').addEventListener('change', (e) => { st.page = +e.target.value; st.roles = {}; st.uses = {}; st.edits = noEdits(); st.kind = ''; st.paper = null; st.w = 0; rank = null; frame = null; zoom = { k: 1, x: 0, y: 0 }; sel.clear(); hist.length = 0; $('[data-z=undo]').disabled = true; if (pen) penMode(false); again(); });
   $('#dd-w').addEventListener('input', (e) => { const v = +e.target.value; if (v >= 1) { st.w = v; status(); } });
   $('#dd-h').addEventListener('input', (e) => { const v = +e.target.value; if (v >= 1 && cur.shape.h) { st.w = (v / cur.shape.h) * cur.shape.w; status(); } });
   $('.dd-art input').addEventListener('change', (e) => { st.useArt = e.target.checked; shown = ''; status(); });

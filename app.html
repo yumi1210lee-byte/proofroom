@@ -260,8 +260,9 @@ window.proofroomBoot = (() => {
       </div>
       <div class="row" id="own-size" hidden>
         <label for="own-w">展開寬</label>
-        <span class="own-size"><label class="num"><input id="own-w" type="number" min="15" max="2500" step="0.1" aria-label="展開寬度"><em>mm</em></label><button class="btn ghost sm" id="own-lines">調整線條</button></span>
+        <span class="own-size"><label class="num"><input id="own-w" type="number" min="15" max="2500" step="0.1" aria-label="展開寬度"><em>mm</em></label></span>
       </div>
+      <button class="btn ghost" id="own-lines" hidden>調整線條與盒型</button>
       <!-- 自訂刀模折成立體（js/foldui.js） -->
       <div class="own-fold" id="own-fold" hidden></div>
       <div class="opts" id="pkg-opts"></div>

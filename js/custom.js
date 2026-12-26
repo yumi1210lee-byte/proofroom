@@ -357,6 +357,8 @@ export function readDie(src, i, roles = {}, uses = {}, edits = null) {
     if (shape.ok) { // 兩頭都接到紙邊的刀線會被當成折線（同色的刀模常這樣畫）；使用者指定的就照他的
       const [x0, y0] = shape.box, here = (l) => l.map((q) => [q[0] - x0, q[1] - y0, q[2] - x0, q[3] - y0]), say = here(edits.cut), was = shape.folds;
       shape.folds = without(was, [...say, ...here(edits.none)]);
+      const lost = here(edits.fold).flatMap((q) => { const l = without([q], shape.folds, 1.6); return l.reduce((a, s) => a + len(s), 0) > len(q) * 0.4 ? l : []; }).filter((q) => { const x = (q[0] + q[2]) / 2, y = (q[1] + q[3]) / 2; return len(q) > 0.5 && shape.rings.some((l) => inRing(l, x, y)) && !shape.holes.some((h) => inRing(h.ring, x, y)); });
+      if (lost.length) shape.folds = [...shape.folds, ...joinDashes(lost, 0.3)]; // 短的、沒碰到紙邊的折線也照使用者的
       if (say.length) shape.slits = [...shape.slits, ...joinDashes(without(was, without(was, say, 0.25), 0.05), 0.3)];
     } }
   const b = die.box, e = 2 * MM, line = lineTest(die), parts = shape.ok && die.hits ? partsOf(info.items, { inside: die.hits, covers: (q) => q[0] <= b[0] + e && q[1] <= b[1] + e && q[2] >= b[2] - e && q[3] >= b[3] - e, skip: line }) : { list: [] };
@@ -649,6 +651,12 @@ export const dimsOf = (s, k = 1) => ({
   w: round(s.w * k), h: round(s.h * k), rings: s.rings.map((r) => flat(r, k)), holes: s.holes.map((q) => [q.of, ...flat(q.ring, k)]),
   folds: s.folds.map((q) => q.map((v) => round(v * k))), slits: s.slits.map((q) => q.map((v) => round(v * k))), panels: s.panels.map((q) => q.map((v) => round(v * k))),
 });
+// 沒有原始檔時（以前存的刀模），用目前的外形重建一份可以調整線條的檔案。d：dimsOf 的格式
+export function dieFile(d) {
+  const ring = (f) => { let s = ''; for (let i = 0; i < f.length; i += 2) s += `${i ? 'L' : 'M'}${f[i]} ${f[i + 1]}`; return `${s}Z`; }, line = (l) => l.map((q) => `M${q[0]} ${q[1]}L${q[2]} ${q[3]}`).join('');
+  const g = (id, c, p) => (p ? `<g id="${id}" fill="none" stroke="${c}" stroke-width=".25"${id === 'fold' ? ' stroke-dasharray="3 2"' : ''}><path d="${p}"/></g>` : '');
+  return new File([`<svg xmlns="http://www.w3.org/2000/svg" width="${d.w}mm" height="${d.h}mm" viewBox="0 0 ${d.w} ${d.h}">${g('cut', '#e6007e', d.rings.map(ring).join('') + d.holes.map((q) => ring(q.slice(1))).join('') + line(d.slits))}${g('fold', '#0093d0', line(d.folds))}</svg>`], '目前的刀模.svg', { type: 'image/svg+xml' });
+}
 export function rescale(d, w) {
   const k = w / d.w, m = (l) => l.map((v) => round(v * k));
   return { w: round(d.w * k), h: round(d.h * k), rings: d.rings.map(m), holes: d.holes.map(([n, ...l]) => [n, ...m(l)]), folds: d.folds.map(m), slits: d.slits.map(m), panels: d.panels.map(m), ...foldsLike(d, k) };

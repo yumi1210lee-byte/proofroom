@@ -211,6 +211,8 @@ details.adv > .adv-body { display: grid; gap: 10px; margin-top: 12px; }
 .no-die #hud, .no-die #products-custom, .no-die #cur-product, .no-die #pkg-opts, .no-die #sheet-info { display: none; }
 .no-die .rail button:disabled small { visibility: hidden; }
 .rail button:disabled, .viewtabs button:disabled, #btn-svg:disabled, #proj-save:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
+#own-lines { width: 100%; margin: 2px 0 10px; }
+#own-lines[hidden] { display: none; }
 .own-size { display: flex; gap: 8px; align-items: center; }
 .own-size .num { grid-template-columns: minmax(0, 1fr) auto; flex: 1; min-width: 0; }
 
@@ -266,12 +268,13 @@ details.adv > .adv-body { display: grid; gap: 10px; margin-top: 12px; }
 .dd-bar > span:first-child { padding: 3px 10px; color: var(--ink-2); white-space: nowrap; }
 .dd-zoom { top: auto; right: 12px; bottom: 10px; }
 .dd-bar button, .dd-zoom button { border: 0; background: none; border-radius: 999px; padding: 4px 11px; min-height: 28px; color: var(--ink); white-space: nowrap; }
-.dd-bar button:hover:not([aria-pressed="true"]), .dd-zoom button:hover:not(:disabled) { background: var(--raised); }
+.dd-bar button:hover:not([aria-pressed="true"]), .dd-zoom button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--raised); }
 .dd-zoom button:disabled { color: var(--muted); opacity: 0.6; cursor: default; }
 .dd-act { display: inline-flex; gap: 2px; }
 .dd-act button[style]::before { content: ''; display: inline-block; width: 14px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--c); }
 .dd-act button[data-role="fold"]::before { border-top-style: dashed; }
 .dd-act button[aria-pressed="true"] { background: var(--sel); color: var(--sel-ink); }
+.dd-zoom .dd-add[aria-pressed="true"] { background: var(--sel); color: var(--sel-ink); }
 .dd-whole { border-left: 1px solid var(--line-2) !important; }
 .dd-prev { grid-area: prev; position: relative; min-height: 0; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel-2); }
 .dd-prev canvas { position: absolute; inset: 4px 0 36px; width: 100%; height: calc(100% - 40px); cursor: grab; }

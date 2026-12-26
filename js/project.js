@@ -66,6 +66,14 @@ function safe(v, depth = 0) {
 // 備註是自由文字，另外檢查（顯示時會跳脫）
 export const safeDoc = (doc) => !!doc && typeof doc === 'object' && safe({ ...doc, spec: { ...doc.spec, note: '' } }) && String(doc.spec?.note ?? '').length <= 500;
 
+// 自訂刀模的線條設定（用途、改過的線）也可能是別人給的，格式不對的就不要
+export function safeDie(q) {
+  const map = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).slice(0, 500).filter(([k, v]) => k.length <= 200 && typeof v === 'string' && /^[\w-]{0,24}$/.test(v)));
+  const segs = (l) => (Array.isArray(l) ? l.slice(0, 20000).filter((s) => Array.isArray(s) && s.length === 4 && s.every((v) => Number.isFinite(v) && Math.abs(v) < 1e5)) : []);
+  const n = (v) => (Number.isFinite(v) && v > 0 && v < 1e4 ? v : 0), word = (v) => (typeof v === 'string' && /^[\w-]{0,48}$/.test(v) ? v : null);
+  return { page: Math.floor(n(q?.page)), roles: map(q?.roles), uses: map(q?.uses), edits: { cut: segs(q?.edits?.cut), fold: segs(q?.edits?.fold), none: segs(q?.edits?.none) }, paper: word(q?.paper), w: n(q?.w), dw: n(q?.dw), useArt: q?.useArt !== false, artId: word(q?.artId) };
+}
+
 export async function unpackProject(file) {
   const bad = new Error('這不是 Proofroom 的專案檔，或檔案已經損壞。');
   let j;
@@ -76,7 +84,7 @@ export async function unpackProject(file) {
     const sources = Object.fromEntries(Object.entries(j.sources || {}).map(([k, d]) => [k, toBlob(d)]));
     const files = new Map(Object.entries(j.files || {}).map(([id, f]) => [id, {
       blob: toBlob(f.blob), name: String(f.name || '圖稿').slice(0, 200),
-      ...(f.phys ? { phys: { w: +f.phys.w || 1, h: +f.phys.h || 1 } } : {}), ...(f.vector ? { vector: true } : {}),
+      ...(f.die ? { die: safeDie(f.die) } : {}), ...(f.phys ? { phys: { w: +f.phys.w || 1, h: +f.phys.h || 1 } } : {}), ...(f.vector ? { vector: true } : {}),
       ...(sources[f.src] ? { src: sources[f.src], page: +f.page || 1, pages: +f.pages || 1 } : {}),
     }]));
     return { cat: /^\w+$/.test(j.cat) ? j.cat : null, doc: j.doc, files };
