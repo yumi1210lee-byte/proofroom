@@ -4,6 +4,7 @@ import { ROLES } from './diecheck.js';
 import { PART_ROLES } from './layers.js';
 import { PAPERS } from './textures.js';
 import { openDie, readDie, linesOf, dimsOf, SIZE } from './custom.js';
+import { piecesIn, pieceOf, guessPart, partAt } from './diepieces.js';
 import { noEdits, countEdits, setRole, wholeLine, distTo, snapTo, level } from './lineedit.js';
 import { KINDS, kindsOf, guessOf, canFold } from './foldup.js';
 import { KIND_ICONS } from './kindicons.js';
@@ -19,7 +20,7 @@ const TILE = { upright: '直立盒', gable: '提把盒', mailer: '飛機盒', tr
 // 回傳 null（取消），或 { dims, art, state }。art 是檔案裡的圖稿（沒有就是 null）
 export async function askDie(file, last = null, opened = () => {}) {
   const src = last?.src || await openDie(file);
-  const st = last ? { ...last, roles: { ...last.roles }, uses: { ...last.uses }, edits: last.edits || noEdits(), kind: last.kind || '' } : { src, page: 0, roles: {}, uses: {}, edits: noEdits(), kind: '', paper: null, w: 0, useArt: true };
+  const st = last ? { ...last, roles: { ...last.roles }, uses: { ...last.uses }, edits: last.edits || noEdits(), kind: last.kind || '', part: last.part || 'all' } : { src, page: 0, roles: {}, uses: {}, edits: noEdits(), kind: '', paper: null, w: 0, useArt: true, part: null }; // part：檔案裡有好幾個盒子時要做哪一個（頁面上的中心點），'all' 是全部一起
   let cur = readDie(src, st.page, st.roles, st.uses, st.edits);
   if (!last && src.count > 1 && !cur.shape.ok) { // 第一頁不是刀模時，往後找幾頁
     for (let i = 1; i < Math.min(src.count, 12); i++) { const q = readDie(src, i); if (q.shape.ok) { st.page = i; cur = q; break; } }
@@ -37,6 +38,7 @@ export async function askDie(file, last = null, opened = () => {}) {
     <div class="dd-prev"><p class="dd-flat" hidden></p><label><span>折好</span><input type="range" min="0" max="1" step="0.01" value="0" style="--v:0%" aria-label="折起或攤平"><span>攤平</span></label></div>
     <div class="dd-side">
       <p class="dd-state" role="status"></p>
+      <div class="dd-piece" hidden><div class="grp-label">要做哪一個</div><p class="hint"></p><div class="dd-pieces" role="group" aria-label="要做哪一個"></div></div>
       <div class="dd-kind"><div class="grp-label">盒型</div><p class="hint"></p><div class="dd-kinds" role="group" aria-label="盒型"><button type="button" class="auto" data-kind=""></button>${Object.keys(KINDS).map((k) => `<button type="button" data-kind="${k}" title="${KINDS[k]}"><svg viewBox="0 0 56 42" aria-hidden="true">${KIND_ICONS[k]}</svg>${TILE[k]}</button>`).join('')}</div></div>
       <div class="row dd-page"><label for="dd-page">頁面</label><select id="dd-page"></select></div>
       <div class="dd-groups"><div class="grp-label">整組線條的用途</div><div class="dd-lines"></div><p class="hint dd-edits" hidden><span></span> <button type="button" class="link">全部恢復自動</button></p></div>
@@ -54,7 +56,8 @@ export async function askDie(file, last = null, opened = () => {}) {
   const hist = [];
 
   let frame = null; // 畫面對準的範圍：改線的時候不動，才不會一改就跳掉
-  const scale = () => (st.w && cur.shape.w ? st.w / cur.shape.w : 1);
+  let one = cur.shape, mine = null, part0 = st.part; // one：要做的那一個的外形；mine：它是檔案裡的哪一片，沒有就是全部
+  const scale = () => (st.w && one.w ? st.w / one.w : 1);
   function draw() {
     const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W || !H) return;
     cv.width = W * dpr; cv.height = H * dpr;
@@ -72,6 +75,12 @@ export async function askDie(file, last = null, opened = () => {}) {
       g.strokeStyle = C.cut; g.lineWidth = 1.4; g.stroke();
       seg(s.slits, C.cut, 1.4, [], b[0], b[1]); seg(s.folds, C.fold, 1.3, [6, 4], b[0], b[1]);
     } else { idle(); glow(); seg(cur.wall.cut, C.cut, 1.4); seg(cur.wall.fold, C.fold, 1.4, [6, 4]); }
+    piecesIn(s).forEach((p, i) => { for (const q of [p, ...p.more]) { // 沒有要做的壓暗，編號和右邊的小圖對照
+      const on = !mine || q === mine, x = (q.b[0] + b[0]) * k + ox, y = (q.b[1] + b[1]) * k + oy;
+      if (!on) { g.beginPath(); q.rings.forEach(path); g.fillStyle = 'rgba(19,19,20,0.66)'; g.fill(); g.lineWidth = 3; g.strokeStyle = g.fillStyle; g.stroke(); }
+      if (piecesIn(s).length < 2) continue;
+      g.font = '500 12px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = on ? C.paper : '#8d8b85'; g.fillText(i + 1, x, y - 7);
+    } });
     if (hot && cur.groups[hot.i]) seg(cur.groups[hot.i].lines, C.bad, 2.4);
     g.strokeStyle = C.bad; g.lineWidth = 2;
     for (const [x, y] of [...s.gaps, ...s.loose].slice(0, 80)) { g.beginPath(); g.arc((x + b[0]) * k + ox, (y + b[1]) * k + oy, 7, 0, 7); g.stroke(); }
@@ -85,7 +94,7 @@ export async function askDie(file, last = null, opened = () => {}) {
   const boxOf = (gs) => gs.flatMap((q) => q.lines).reduce((b, s) => [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])], [1e9, 1e9, -1e9, -1e9]);
 
   function status() {
-    const s = cur.shape, t = $('.dd-state'), k = scale(), w = s.w * k, h = s.h * k, big = Math.max(w, h) > SIZE[1] || Math.min(w, h) < SIZE[0], l = [];
+    const s = one, t = $('.dd-state'), k = scale(), w = s.w * k, h = s.h * k, big = Math.max(w, h) > SIZE[1] || Math.min(w, h) < SIZE[0], l = [];
     const undone = countEdits(st.edits) ? '如果是剛才改的線造成的，按「復原」回到上一步。' : '如果是檔案的刀線斷開了，請接好再上傳。';
     if (!cur.groups.length) l.push(['bad', '這一頁沒有線條，請換一頁。']);
     else if (!s.ok) l.push(['bad', cur.groups.some((q) => q.role === 'cut' || q.role === 'mix') ? `刀線圍不出完整的外形${s.loose.length ? `，有 ${s.loose.length} 個沒接上的端點（橘圈）` : ''}。可以點左邊的線改用途；${undone}` : '還不知道哪一條是刀線，請點左邊的線，或在下面整組指定。']);
@@ -141,15 +150,38 @@ export async function askDie(file, last = null, opened = () => {}) {
     const n = countEdits(st.edits), any = n || Object.keys(st.roles).length;
     $('.dd-edits').hidden = !any; $('.dd-edits span').textContent = n ? '有單獨改過的線。' : '有改過整組的用途。';
   }
+  // 檔案裡有好幾個盒子：只取要做的那一個。換一個時，校正過的比例照舊
+  function choose() {
+    const l = piecesIn(cur.shape), k = scale();
+    if (!l.length) { mine = null; one = cur.shape; return; }
+    mine = st.part === 'all' ? null : (st.part && partAt(cur.shape, st.part)) || guessPart(cur.shape);
+    st.part = mine ? mine.at : 'all'; one = mine ? pieceOf(cur.shape, mine) : cur.shape;
+    if (st.w && String(st.part) !== String(part0)) st.w = k * one.w; part0 = st.part;
+  }
+  const outline = (rings, folds, w, h) => { const m = Math.max(w, h) * 0.02; return `<svg viewBox="${[-m, -m, w + 2 * m, h + 2 * m].map(fmt).join(' ')}" aria-hidden="true"><path class="p" fill-rule="evenodd" d="${rings.map((r) => `M${r.map((p) => p.map(fmt).join(' ')).join('L')}Z`).join('')}"/><path class="f" d="${folds.slice(0, 400).map((q) => `M${fmt(q[0])} ${fmt(q[1])}L${fmt(q[2])} ${fmt(q[3])}`).join('')}"/></svg>`; };
+  function pieceTiles() {
+    const l = piecesIn(cur.shape), box = $('.dd-pieces'), k = scale(); $('.dd-piece').hidden = !l.length; if (!l.length) return;
+    const all = l.reduce((n, p) => n + p.n, 0), is = l.findIndex((p) => p === mine || p.more.includes(mine)), at = box.scrollTop;
+    $('.dd-piece .hint').textContent = l.length === 1 ? `檔案裡有 ${all} 個一樣的${mine ? '，先做一個。' : '。'}` : mine ? `檔案裡有 ${all} 個分開的外形，這裡只做選的那一個。也可以直接點刀模圖上的那一個。` : `檔案裡有 ${all} 個分開的外形，現在全部一起做。只要其中一個的話，點它的小圖。`;
+    box.innerHTML = '';
+    const add = (on, html, name, set) => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = html; b.title = name; b.setAttribute('aria-label', name); b.setAttribute('aria-pressed', String(on)); b.addEventListener('click', () => { setPart(set); box.querySelector('[aria-pressed="true"]')?.focus(); }); box.append(b); };
+    l.forEach((p, i) => { const q = pieceOf(cur.shape, p), z = `${Math.round(p.w * k)}×${Math.round(p.h * k)}`; add(i === is, `${outline(q.rings.concat(q.holes.map((h) => h.ring)), q.folds, p.w, p.h)}<span>${l.length > 1 ? `<b>${i + 1}</b>` : ''}${z}</span>${p.n > 1 ? `<em>${p.n} 個</em>` : ''}`, `${l.length > 1 ? `第 ${i + 1} 個，` : ''}${z} mm${p.n > 1 ? `，同款 ${p.n} 個` : ''}`, p.at); });
+    const s = cur.shape; add(!mine, `${outline(s.rings.concat(s.holes.map((h) => h.ring)), [], s.w, s.h)}<span>全部一起</span>`, '全部一起做，用在上蓋配下盒、一組好幾件的刀模', 'all');
+    box.scrollTop = at;
+  }
+  function setPart(to) {
+    if (String(to) === String(st.part)) return;
+    hist.push(snap()); $('[data-z=undo]').disabled = false; st.part = to; st.kind = ''; choose(); pieceTiles(); status(); draw(); picked(); folded();
+  }
   // w：使用者填過的寬度留著，除非換頁
   function again() {
     const was = [...sel]; cur = readDie(src, st.page, st.roles, st.uses, st.edits); pieces = linesOf(cur);
     sel = new Set(was.flatMap((p) => { const s = p.segs[p.segs.length >> 1], x = (s[0] + s[2]) / 2, y = (s[1] + s[3]) / 2; let q = null, d = 0.4; for (const o of pieces) { const n = near(o, x, y, d) ? distTo(o, x, y) : 9; if (n < d) { d = n; q = o; } } return q ? [q] : []; })); over = null;
     const b = cur.shape.box; if (frame && cur.shape.ok && (b[0] < frame[0] - 1 || b[1] < frame[1] - 1 || b[2] > frame[2] + 1 || b[3] > frame[3] + 1)) frame = [Math.min(b[0], frame[0]), Math.min(b[1], frame[1]), Math.max(b[2], frame[2]), Math.max(b[3], frame[3])]; // 外形跑到畫面外了
-    lines(); status(); draw(); picked(); folded();
+    choose(); lines(); pieceTiles(); status(); draw(); picked(); folded();
   }
   // 改一次記一次，可以一步一步復原
-  const snap = () => JSON.stringify({ roles: st.roles, edits: st.edits, kind: st.kind });
+  const snap = () => JSON.stringify({ roles: st.roles, edits: st.edits, kind: st.kind, part: st.part });
   function change(f) { hist.push(snap()); if (hist.length > 60) hist.shift(); f(); again(); $('[data-z=undo]').disabled = false; }
   function undo() { if (!hist.length) return; Object.assign(st, JSON.parse(hist.pop())); again(); $('[data-z=undo]').disabled = !hist.length; }
 
@@ -224,7 +256,8 @@ export async function askDie(file, last = null, opened = () => {}) {
     const p = xy(e), f = from; hold.delete(e.pointerId); from = null; if (!f || e.type === 'pointercancel') { band = null; soon(); return; }
     if (f.pan) return;
     if (f.pen) { if (pen && pen.from && (f.pen === 'end' || f.moved)) { penAt(p, e.pointerType === 'touch'); penEnd(); } soon(); return; }
-    if (band) { const l = inBand(); band = null; pick(l, f.add && l.length !== 1); } else { const q = at(...p, e.pointerType === 'touch' ? 16 : 8); if (q || !f.add) pick(q ? [q] : [], f.add); }
+    if (band) { const l = inBand(); band = null; pick(l, f.add && l.length !== 1); } else { const q = at(...p, e.pointerType === 'touch' ? 16 : 8); if (q || !f.add) pick(q ? [q] : [], f.add);
+      const o = !q && !f.add && mine && partAt(cur.shape, mm(...p)); if (o && o !== mine) setPart(o.at); } // 點到另一個盒子的空白處：改做那一個
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('pointerleave', () => { if (over && !from) { over = null; soon(); } });
@@ -257,8 +290,8 @@ export async function askDie(file, last = null, opened = () => {}) {
   function folded() { clearTimeout(wait); wait = setTimeout(kinds, 30); }
   function kinds() {
     const box = $('.dd-prev'), flatOf = (t) => { shape3 = null; look?.show(null); $('.dd-flat').textContent = t; $('.dd-flat').hidden = false; box.querySelector('label').hidden = true; $('.dd-kind').hidden = true; can = new Set(); };
-    if (!cur.shape.ok) return flatOf('外形完整之後，這裡會顯示折起來的樣子');
-    const d = dimsOf(cur.shape, scale());
+    if (!one.ok) return flatOf('外形完整之後，這裡會顯示折起來的樣子');
+    const d = dimsOf(one, scale());
     if (!canFold(d)) return flatOf(d.folds.length ? '現在的折線沒有把紙分成幾片，折不起來。可以按「補折線」接到紙邊' : '沒有折線，是平面的刀模。要折的話，按「補折線」畫上去');
     const g = guessOf(d); can = kindsOf(d); const kind = can.has(st.kind) ? st.kind : '';
     $('.dd-kind').hidden = false; $('.dd-flat').hidden = !!look; if (!look) $('.dd-flat').textContent = '這個瀏覽器無法顯示立體預覽，套用後可以在工作台看'; box.querySelector('label').hidden = !look;
@@ -272,9 +305,9 @@ export async function askDie(file, last = null, opened = () => {}) {
 
   $('.dd-page').hidden = src.count < 2;
   $('#dd-page').innerHTML = Array.from({ length: Math.min(src.count, 60) }, (_, i) => `<option value="${i}"${i === st.page ? ' selected' : ''}>第 ${i + 1} 頁／共 ${src.count} 頁</option>`).join('');
-  $('#dd-page').addEventListener('change', (e) => { st.page = +e.target.value; st.roles = {}; st.uses = {}; st.edits = noEdits(); st.kind = ''; st.paper = null; st.w = 0; rank = null; frame = null; zoom = { k: 1, x: 0, y: 0 }; sel.clear(); hist.length = 0; $('[data-z=undo]').disabled = true; if (pen) penMode(false); again(); });
-  $('#dd-w').addEventListener('input', (e) => { const v = +e.target.value; if (v >= 1) { st.w = v; status(); } });
-  $('#dd-h').addEventListener('input', (e) => { const v = +e.target.value; if (v >= 1 && cur.shape.h) { st.w = (v / cur.shape.h) * cur.shape.w; status(); } });
+  $('#dd-page').addEventListener('change', (e) => { st.page = +e.target.value; st.roles = {}; st.uses = {}; st.edits = noEdits(); st.kind = ''; st.part = null; st.paper = null; st.w = 0; rank = null; frame = null; zoom = { k: 1, x: 0, y: 0 }; sel.clear(); hist.length = 0; $('[data-z=undo]').disabled = true; if (pen) penMode(false); again(); });
+  $('#dd-w').addEventListener('input', (e) => { const v = +e.target.value; if (v >= 1) { st.w = v; status(); pieceTiles(); } });
+  $('#dd-h').addEventListener('input', (e) => { const v = +e.target.value; if (v >= 1 && one.h) { st.w = (v / one.h) * one.w; status(); pieceTiles(); } });
   $('.dd-art input').addEventListener('change', (e) => { st.useArt = e.target.checked; shown = ''; status(); });
   $('#dd-paper').addEventListener('change', (e) => { st.paper = e.target.value; });
   document.body.append(dlg);
@@ -289,9 +322,9 @@ export async function askDie(file, last = null, opened = () => {}) {
   });
   ro.disconnect(); clearTimeout(wait); cancelAnimationFrame(raf); look?.dispose(); dlg.remove();
   if (!yes) return null;
-  const dims = dimsOf(cur.shape, scale()); if (st.kind && canFold(dims) && kindsOf(dims).has(st.kind)) dims.kind = st.kind;
+  const dims = dimsOf(one, scale()); if (st.kind && canFold(dims) && kindsOf(dims).has(st.kind)) dims.kind = st.kind;
   return { dims, art: cur.art && st.useArt ? async () => {
-    const r = await src.art(st.page, cur.die, cur.shape.box, cur.parts), k = scale();
+    const r = await src.art(st.page, cur.die, one.box, cur.parts), k = scale();
     for (const a of [r.art, r.white, ...r.layers.map((l) => l.img)]) if (a) a.phys = { w: a.phys.w * k, h: a.phys.h * k };
     return { ...r, paper: r.white ? st.paper ?? cur.parts.metal ?? '' : '' };
   } : null, state: st };

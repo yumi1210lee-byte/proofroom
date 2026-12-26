@@ -2344,7 +2344,7 @@ async function openOwn(file) {
     if (!r) return;
     const got = r.art ? await (busy('取出檔案裡的圖稿中'), r.art()) : null;
     if (got?.art && last?.useArt && (state.art.out?._id ?? null) !== last.artId) got.art = null; // 後來換過或調過圖稿的，只改線條時不要蓋掉
-    const was = file ? null : dims(), same = was && !was.blank && (was.kind || '') === (r.dims.kind || '');
+    const was = file ? null : dims(), same = was && !was.blank && (was.kind || '') === (r.dims.kind || '') && String(last.part || 'all') === String(r.state.part || 'all'); // 換做檔案裡的另一個盒子，也是重新折
     state.dimsBy.custom = same ? { ...r.dims, ...foldsLike(was, r.dims.w / was.w) } : r.dims; // 只調整線條時，折法照舊；換了盒型就重新折
     if (!same) state.lid = getProduct('custom').lidAtStart(r.dims);
     if (!was && !got) dropFileArt();
