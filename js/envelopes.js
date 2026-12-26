@@ -126,9 +126,10 @@ const COLS = [0, 0.012, 0.03, 0.06, 0.1, 0.16, 0.24, 0.33, 0.42, 0.5, 0.58, 0.67
 const AXES = { top: [[0, 1], [1, 0]], bottom: [[0, -1], [1, 0]], left: [[-1, 0], [0, -1]], right: [[1, 0], [0, -1]] };
 
 // 一片：折線在 dist 處，朝背面（-z）折 phi，折好後離正面 gap。rows／tail 同上
-// 回傳每個取樣點 [位置, 展開圖座標 s、q]；掀開一點時紙面微微彎曲，攤平後折線留下壓痕
-function bendRows({ side, rows, tail, dist, gap, phi, curl = 0, corner = [0, 0], from = null, lift = () => 0, off = 0, tuck = false }) {
-  const [d, a] = AXES[side], l = (PI * gap) / 2, m = Math.max(1.1, l), len = rows.at(-1)[0];
+// 回傳每個取樣點 [位置, 展開圖座標 s、q]；掀開一點時紙面微微彎曲，攤平後折線留下壓痕（往外側凸，抽出來的卡片才不會被它穿過）
+// on：貼在另一片上（內襯貼在封口蓋上）。長短不同也照那一片的弧度與分段彎，兩張紙才不會互相穿過
+function bendRows({ side, rows, tail, dist, gap, phi, curl = 0, corner = [0, 0], from = null, lift = () => 0, off = 0, tuck = false, on = null }) {
+  const [d, a] = AXES[side], l = (PI * gap) / 2, m = Math.max(1.1, l), len = rows.at(-1)[0], full = on ? on.rows.at(-1)[0] : len;
   const S = [], add = (s, lo, hi, end) => S.push({ s, lo, hi, end });
   // 往正面底下多伸 0.15 mm（稍微低一點）：交界兩邊的頂點不重合，才不會透出虛線縫
   if (from !== null) add(-from, rows[0][1], rows[0][2]); else add(-l / 2 - 0.15, rows[0][1] + corner[0], rows[0][2] - corner[1]);
@@ -138,12 +139,12 @@ function bendRows({ side, rows, tail, dist, gap, phi, curl = 0, corner = [0, 0],
   const outline = (s) => { const i = Math.max(1, rows.findIndex((r) => r[0] >= s)), p = rows[i - 1], q = rows[i], u = clamp((s - p[0]) / (q[0] - p[0] || 1), 0, 1); return [p[1] + (q[1] - p[1]) * u, p[2] + (q[2] - p[2]) * u]; };
   // 折線附近：正面在角落讓出的斜接（相鄰兩邊的折角各佔一半）
   for (const u of range(16)) { const s = -l / 2 + ((l / 2 + m) * u); if (s < 0) add(s, ...half(s)); }
-  const stops = [...new Set([0, ...range(5).map((u) => m * u), ...rows.map((r) => r[0]), ...range(20).map((u) => len * u)].map((v) => +v.toFixed(3)))].filter((v) => v <= len).sort((p, q) => p - q);
+  const stops = [...new Set([0, ...range(5).map((u) => m * u), ...rows.map((r) => r[0]), ...(on ? on.rows.map((r) => r[0]) : []), ...range(20).map((u) => full * u)].map((v) => +v.toFixed(3)))].filter((v) => v <= len).sort((p, q) => p - q);
   for (const s of stops) add(s, ...half(s));
   if (tail) for (const u of range(12).slice(1)) add(len, ...half(len), u);
-  const dir = (s) => phi * clamp(s / l + 0.5, 0, 1) - curl * clamp(s / len, 0, 1) + (Math.abs(s) < m ? 0.1 * Math.sin((PI * s) / m) * (1 - Math.min(1, phi / 1.2)) : 0);
+  const dir = (s) => phi * clamp(s / l + 0.5, 0, 1) - curl * clamp(s / full, 0, 1) - (s < m ? 0.12 * Math.sin((2 * PI * (s + l / 2)) / (m + l / 2)) * (1 - Math.min(1, phi / 1.2)) : 0);
   const path = [[-l / 2, 0]]; let x = 0, z = 0;
-  const step = l / 14, far = tail ? Math.max(...range(40).map(tail)) : len;
+  const step = l / 14, far = tail ? Math.max(...range(40).map(tail)) : full;
   for (let s = -l / 2; s < far + 1; ) { const e = s < m ? step : (far + 1 - m) / 60; const al = dir(s + e / 2); x += Math.cos(al) * e; z += Math.sin(al) * e; s += e; path.push([s, x, z]); }
   path[0] = [-l / 2, 0, 0];
   let hint = 1;
@@ -218,6 +219,32 @@ function skin(k, g, grid, sheetAt, { t = k.t, inner = true, visible = 1, hidden 
   mesh(g, pos, nor, euv, idx, k.mats.edge);
 }
 
+// 袋口的接觸陰影：沿著紙片的邊緣往外淡掉，信封和卡片同色時也看得出哪一張在上面。
+// outline：紙片的外形（依序的 [x, y]）；place(x, y)：陰影落在哪裡 [x, y, z]
+let shadeMat = null;
+const SHADE = [[-2.5, 0.3], [0, 0.3], [0.7, 0.17], [1.8, 0.07], [3.6, 0]]; // 離邊緣的距離（mm）、濃度
+function edgeShade(g, outline, place) {
+  const pts = [], C = SHADE.length;
+  for (const p of outline) { const q = pts.at(-1); if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.6) pts.push(p); } // 折線處的點很密，太近的方向不準
+  const n = pts.length;
+  const turn = Math.sign(pts.reduce((a, p, i) => { const q = pts[(i + 1) % n]; return a + p[0] * q[1] - q[0] * p[1]; }, 0));
+  const pos = [], col = [], idx = [];
+  pts.forEach((p, i) => {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = (turn * (b[1] - a[1])) / l, ny = (-turn * (b[0] - a[0])) / l;
+    for (const [o, v] of SHADE) { pos.push(...place(p[0] + nx * o, p[1] + ny * o)); col.push(0, 0, 0, v); }
+    if (i) for (let j = 1; j < C; j++) { const q = i * C + j; idx.push(q - C - 1, q - 1, q - C, q - C, q - 1, q); }
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  geo.setIndex(idx);
+  if (!shadeMat) {
+    shadeMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -4 });
+    shadeMat.userData.noShadow = shadeMat.userData.noReceive = true;
+  }
+  g.add(new THREE.Mesh(geo, shadeMat));
+}
+
 const plate = (x0, x1, y0, y1, z, at) => [y1, y0].map((Y) => [x0, x1].map((X) => ({ p: [X, Y, z], n: [0, 0, 1], s: Y, q: X, at })));
 
 // flapUp：平放時封口朝上（信封）或正面朝上（紅包袋）
@@ -259,10 +286,16 @@ function buildEnvelope(k, flapUp) {
     grids[id] = bendRows({ side: id, ...S[id], dist, gap: level[id], phi, curl: S.petal || id === 'top' ? 0.16 * Math.sin(phi) : 0, corner: near[id].map((n) => trim[n]), lift, tuck: !flat && !S.petal });
     skin(k, g, grids[id], at[id], { hidden: phi > 2 });
   }
+  if (!S.petal && o > 0) {
+    // 陰影落在袋子裡最上面的那一層（卡片、內襯或正面的內側）；卡片抽出來時，袋口外的那一小段也要有
+    const z = -(t / 2 + inside) - 0.02, high = h / 2 + (travel ? 4 : 0);
+    const outline = (id) => { const G = grids[id], from = G.findIndex((row) => row[0].s >= 1.5), rows = G.slice(from), end = rows.length - 1; return [...rows.map((q) => q[0].p), ...rows[end].slice(1, -1).map((q) => q.p), ...rows.map((q) => q.at(-1).p).reverse()]; };
+    for (const id of ['left', 'right', 'bottom']) edgeShade(g, outline(id), (x, y) => [clamp(x, xa, xb), clamp(y, ya, high), z]);
+  }
   if (liner) {
     const R = linerRows({ w, h }, S.top), L = P('liner'), mid = L.x + L.w / 2, y = L.y + R.F, off = t / 2 + air + tl / 2;
     // 內襯貼在正面與封口蓋的內側；從看得到的那一面看，左右和展開圖相反
-    skin(k, g, bendRows({ side: 'top', rows: R.rows, dist: h / 2, gap: top, phi: open.top, curl: 0.16 * Math.sin(open.top), from: R.body, off }), (s, q) => [mid - q, y - s], { t: tl, visible: -1, inner: false });
+    skin(k, g, bendRows({ side: 'top', rows: R.rows, dist: h / 2, gap: top, phi: open.top, curl: 0.16 * Math.sin(open.top), from: R.body, off, on: S.top }), (s, q) => [mid - q, y - s], { t: tl, visible: -1, inner: false });
   }
   if (card) {
     const z = -(t / 2 + air + (liner ? tl + air : 0) + tc / 2), cw = card.w / 2, ch = card.h / 2;
