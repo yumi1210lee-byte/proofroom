@@ -59,8 +59,8 @@ export const PAPERS = [
     tones: [['米黃', '#e6dcc0'], ['淺棕', '#bfb297'], ['灰白', '#d9dad5'], ['白', '#efeff0']] },
   { id: 'recycled', g: 'raw', name: '再生紙', note: '細纖維・零星雜點', color: '#b7b6b0', rough: 0.95, spec: 0.5, detail: 'speck', detailStrength: 0.16, bulk: 1.3, inkDull: 0.16, colorVar: 0.13, print: { kind: 'mote', color: '#2f2c28', metal: 0, rough: 0.95, both: true }, white: 'whites', under: '再生紙', gsm: '70–400 g', use: '名片、吊牌、環保包裝', tip: '底色會讓圖稿變深，黑色與單色印刷最耐看。',
     tones: [['灰', '#b7b6b0'], ['暖灰', '#c8c5b8'], ['土色', '#cdab78'], ['米白', '#e8e2d2']] },
-  { id: 'cloud', g: 'raw', name: '雲彩紙', note: '不規則細摺紋', color: '#f4f2ec', rough: 0.86, detail: 'cloud', detailStrength: 0.34, bulk: 1.25, inkDull: 0.13, colorVar: 0.05, gsm: '185–230 g', use: '證書、封面、名片', tip: '摺紋的位置不規則，細線與小字要避開太淺的顏色。',
-    tones: [['白', '#f4f2ec'], ['米黃', '#f3e3a4']] },
+  { id: 'cloud', g: 'raw', name: '雲彩紙', note: '不規則細凹紋', color: '#f4f2ec', rough: 0.86, detail: 'cloud', detailStrength: 0.34, bulk: 1.25, inkDull: 0.13, colorVar: 0.16, white: 'none', under: '紙面的底色', gsm: '185–230 g', use: '證書、封面、名片', tip: '摺紋的位置不規則，細線與小字要避開太淺的顏色。',
+    tones: [['白', '#f4f2ec'], ['米黃', '#f3e3a4'], ['淺灰', '#c3bdac'], ['黃', '#f5c518'], ['橘', '#f0a21c'], ['紅', '#b51d2f'], ['粉紅', '#eab4b6'], ['淺綠', '#c3e79c'], ['薄荷', '#b0e3dc'], ['水藍', '#a5e0ee'], ['藍', '#62b8e2'], ['紫', '#9188cb']] },
   // 紅包紙：紙的原色當底，只用在紅包袋
   { id: 'red-phoenix', g: 'red', red: true, name: '鳳花紋', note: '金羽紋・背白', color: '#d91c0a', rough: 0.6, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'phoenix', color: '#f08a4e', metal: 0.35, rough: 0.4 } },
   { id: 'red-maple', g: 'red', red: true, name: '楓葉紋', note: '細線葉片・背白', color: '#d6261c', rough: 0.58, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'maple', color: '#f3957a', metal: 0.3, rough: 0.4 } },
@@ -199,14 +199,6 @@ function pnoise(x, y, P, seed) {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-// 斜向拉長的雜訊：整塊橫向 nx 格、直向 ny 格，每橫跨一塊往下錯 skew 格，仍然無縫
-function skewNoise(x, y, nx, ny, skew, seed) {
-  const at = (i, j) => { const k = Math.floor(i / nx); return hash2(i - k * nx, (((j + k * skew) % ny) + ny) % ny, seed); };
-  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const a = at(xi, yi), b = at(xi + 1, yi), c = at(xi, yi + 1), d = at(xi + 1, yi + 1);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-
 // u,v 在 [0,1) 的可無縫拼接 fbm；P 為最低頻格數
 function fbm(u, v, P, oct, seed) {
   let s = 0, amp = 0.5, f = 1, n = 0;
@@ -303,8 +295,48 @@ function mazeLayer(N, bias = -0.27, seed = 77) {
   return a;
 }
 
+// 雲彩紙的摺紋：一束束大致平行、微微彎曲的線，每束方向不同，有的會往同一端收攏。四邊無縫，值越大越凹
+function foldLayer(N) {
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const x = c.getContext('2d'), px = N / 64, TAU = Math.PI * 2;
+  x.fillStyle = '#000'; x.fillRect(0, 0, N, N); x.lineCap = x.lineJoin = 'round';
+  let s = 4127; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const bundle = (cx, cy, a, len, count, gap, wide, deep = 1) => {
+    const bend = (rnd() - 0.5) * 0.5, close = 0.35 + rnd() * 0.65, ca = Math.cos(a), sa = Math.sin(a);
+    for (let k = 0; k < count; k++) {
+      const off = (k - (count - 1) / 2) * gap * (0.75 + rnd() * 0.5), t0 = rnd() * 0.35, t1 = 0.65 + rnd() * 0.35, n = Math.max(6, Math.round(len * 1.6)), p1 = rnd() * TAU, p2 = rnd() * TAU, W = wide * (0.6 + rnd() * 0.7), A = (0.3 + rnd() * 0.6) * deep, slip = (rnd() - 0.5) * len * 0.45;
+      let last = null;
+      for (let i = 0; i <= n; i++) {
+        const t = t0 + (t1 - t0) * i / n, l = (t - 0.5) * len + slip, o = off * (1 + (close - 1) * t) + bend * len * (t - 0.5) * (t - 0.5) * 2 + Math.sin(l * 1.1 + p1) * 0.16 + Math.sin(l * 2.7 + p2) * 0.09, e = Math.sin(Math.PI * i / n);
+        const q = [(cx + l * ca - o * sa) * px, (cy + l * sa + o * ca) * px];
+        if (last && rnd() > 0.1) { // 偶爾斷開
+          x.strokeStyle = `rgba(255,255,255,${A * (0.35 + 0.65 * Math.sqrt(e))})`; x.lineWidth = W * (0.45 + 0.55 * e) * px;
+          for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) {
+            if (q[0] + ox < -20 || q[0] + ox > N + 20 || q[1] + oy < -20 || q[1] + oy > N + 20) continue;
+            x.beginPath(); x.moveTo(last[0] + ox, last[1] + oy); x.lineTo(q[0] + ox, q[1] + oy); x.stroke();
+          }
+        }
+        last = q;
+      }
+    }
+  };
+  const at = (i, n) => (i + rnd()) * 64 / n;
+  // 底層：到處都有的短淺紋，順著同一個方向，隨位置慢慢轉
+  for (let j = 0; j < 26; j++) for (let i = 0; i < 13; i++) { const X = at(i, 13), Y = at(j, 26); bundle(X, Y, 0.28 + Math.sin(X / 64 * TAU + Math.sin(Y / 64 * TAU)) * 0.3 + (rnd() - 0.5) * 0.3, 2 + rnd() * 5, 1 + Math.floor(rnd() * 2), 0.7, 0.2 + rnd() * 0.12, 0.55); }
+  // 主要的摺紋：七成順著紙的方向，三成斜向另一邊，長的會橫跨好幾束
+  for (let j = 0; j < 7; j++) for (let i = 0; i < 5; i++) {
+    const a = rnd() < 0.7 ? 0.28 + (rnd() - 0.5) * 0.6 : (rnd() < 0.5 ? 1 : -1) * (0.7 + rnd() * 0.5);
+    bundle(at(i, 5), at(j, 7), a, 9 + rnd() * rnd() * 22, 2 + Math.floor(rnd() * 5), 0.8 + rnd() * 1, 0.24 + rnd() * 0.16);
+  }
+  const d = x.getImageData(0, 0, N, N).data, out = new Float32Array(N * N);
+  // 稍微柔化，邊緣才不會像刀割
+  const at4 = (i, j) => d[(((j + N) % N) * N + (i + N) % N) * 4];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) out[j * N + i] = (at4(i, j) * 2 + at4(i - 1, j) + at4(i + 1, j) + at4(i, j - 1) + at4(i, j + 1)) / 1530;
+  return out;
+}
+
 function detailHeight(type, TILE) {
-  const maze = type === 'fine' && mazeLayer(TILE);
+  const maze = type === 'fine' && mazeLayer(TILE), fold = type === 'cloud' && foldLayer(TILE);
   const h = new Float32Array(TILE * TILE);
   const fib = type === 'fiber' ? fiberLayer(900, 8, 26, 0.8, 11) : type === 'speck' ? fiberLayer(12000, 6, 24, 1.6, 11, TILE, 0.3)
     : type === 'offset' ? fiberLayer(5200, 6, 24, 0.8, 19, TILE, 0.2) : type === 'kraft' ? fiberLayer(9000, 6, 28, 0.9, 23, TILE, 0.3) : type === 'cotton' ? fiberLayer(9000, 10, 36, 2, 29, TILE, 0.25) : null;
@@ -371,13 +403,10 @@ function detailHeight(type, TILE) {
       }
       case 'cotton': // 棉絮紙（依紙樣實拍）：很細的短纖維壓出來的淺皺紋
         val = fib[i] * 0.55 + fbm(u, v, 90, 2, 111) * 0.5 + fbm(u, v, 30, 2, 112) * 0.3; break;
-      case 'cloud': { // 雲彩紙（依紙樣實拍）：像皮革，一叢一叢、大致同方向的不規則細摺紋，中間留著平滑的地方。一塊 64 mm（見 DETAIL_MM）
-        const w = (fbm(u, v, 7, 2, 121) - 0.5) * 6, q = (pnoise(u * 70, v * 70, 70, 122) - 0.5) * 0.75;
-        const crease = (n, k) => Math.max(0, 1 - Math.abs(n - 0.5) * k), part = (P, seed, a, b) => ramp(fbm(u, v, P, 3, seed), a, b);
-        const fine = crease(skewNoise(u * 22, v * 96 - u * 38 + w + q, 22, 96, 38, 123), 5) * (0.12 + 0.88 * part(8, 124, 0.4, 0.68));
-        const deep = crease(skewNoise(u * 8, v * 30 - u * 11 + w * 0.6 + q * 0.5, 8, 30, 11, 125), 9) * part(6, 126, 0.5, 0.68);
-        const cross = crease(skewNoise(v * 7, u * 34 - v * 9 + w * 0.5 + q * 0.4, 7, 34, 9, 127), 7) * part(5, 128, 0.56, 0.72);
-        val = 0.9 - fine * 0.4 - deep * 0.5 - cross * 0.4 + (skewNoise(u * 60, v * 190 - u * 76 + w * 2, 60, 190, 76, 130) - 0.5) * 0.16 + (fbm(u, v, 200, 2, 129) - 0.5) * 0.08; break;
+      case 'cloud': { // 雲彩紙（依紙樣實拍）：往下凹的摺紋，邊緣帶顆粒、斷斷續續；摺紋之間還有一片片細顆粒的淺凹痕。一塊 64 mm（見 DETAIL_MM）
+        const g = pnoise(u * 230, v * 230, 230, 121) * 0.6 + pnoise(u * 110, v * 110, 110, 122) * 0.4, f = fold[i];
+        const patch = ramp(fbm(u, v, 8, 3, 123), 0.4, 0.7), pit = ramp(pnoise(u * 120, v * 210, 30, 124) * 0.6 + g * 0.4, 0.46, 0.66);
+        val = 0.9 - clamp(f * (0.35 + g * 1.15)) * 0.6 - patch * pit * 0.17 * (1 - f) - (g - 0.5) * 0.08; break;
       }
       case 'satin': { // 絲絨紋（紅包紙）：很細、略斜的短橫紋，像緞面的織理
         const s = v * 100 + u * 30 + (pnoise(u * 20, v * 20, 20, 81) - 0.5) * 1.6;
@@ -398,7 +427,7 @@ function detailShade(type, h, TILE) {
   if (!['kraft', 'speck', 'linen', 'cotton', 'cloud'].includes(type)) return null;
   const out = new Float32Array(TILE * TILE);
   if (type === 'linen') { for (let i = 0; i < out.length; i++) out[i] = (h[i] - 0.4) * 2; return out; }
-  if (type === 'cloud') { for (let i = 0; i < out.length; i++) out[i] = Math.min(0, h[i] - 0.85) * 2.4; return out; } // 摺紋裡稍微深一點
+  if (type === 'cloud') { for (let i = 0; i < out.length; i++) out[i] = (h[i] - 0.86) * 2.6; return out; } // 凹下去的地方顏色深一階
   if (type === 'cotton') { // 底色只有很淡的深淺；種子與草絲是另外散佈的（patterns.js 的 seed）
     const lite = fiberLayer(5000, 10, 40, 1.6, 83, TILE, 0.25), deep = fiberLayer(2600, 12, 60, 1.3, 89, TILE, 0.1);
     for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) out[y * TILE + x] = (fbm(x / TILE, y / TILE, 20, 3, 141) - 0.5) * 0.9 + lite[y * TILE + x] * 0.8 - deep[y * TILE + x] * 1.1;
@@ -455,7 +484,7 @@ export function getDetail(type) {
     const l = Math.hypot(dx, dy, 1);
     const i = (y * TILE + x) * 4;
     data[i] = (-dx / l * 0.5 + 0.5) * 255;
-    data[i + 1] = (dy / l * 0.5 + 0.5) * 255;
+    data[i + 1] = (-dy / l * 0.5 + 0.5) * 255; // 這張貼圖沒有上下翻轉（和圖稿的法線貼圖不同），所以兩個方向都取負
     data[i + 2] = (1 / l * 0.5 + 0.5) * 255;
     data[i + 3] = shade ? clamp(0.5 + shade[y * TILE + x] / 8) * 255 : 127.5; // 紙色深淺（0.5 = 不變）
   }
