@@ -1,8 +1,8 @@
 // 材質室：每一種材質做成一張樣卡，拖曳轉動看光澤，可以並排比較。
 // 樣卡用工作台同一套材質合成（textures.js）與攝影棚反射（studio.js），看到的質感會和打樣時一樣
 import * as THREE from 'three';
-import { PAPERS, PAPER_ALIAS, paperSpec, PAPER_GROUPS, FOILS, FOIL_GROUPS, LAMINATIONS, FINISHES, FOIL3D_WAYS, TILE_MM, getDetail, hexToRgb, readPixels, coverage, surfaceFromData, composeBoth, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
-import { paperPattern } from './patterns.js';
+import { PAPERS, PAPER_ALIAS, paperSpec, PAPER_GROUPS, FOILS, FOIL_GROUPS, LAMINATIONS, FINISHES, FOIL3D_WAYS, TILE_MM, getDetail, detailReady, warmDetails, hexToRgb, readPixels, coverage, surfaceFromData, composeBoth, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { fillPrints, patternSource } from './patterns.js';
 import { studioEnvironment, studioHDRI } from './studio.js';
 import { fillMenu, pageHref } from './catalog.js';
 
@@ -140,7 +140,7 @@ function makeJob(kind, id, thumb) {
   // 有顏色的紙：插畫左半鋪白墨、右半直接印，看得出差別
   let white = null;
   if (pap.white && !R.art.bare) { white = new Float32Array(w * h); for (let i = 0; i < white.length; i++) if (i % w < w / 2 && i / w < 47 * ppm) white[i] = art.data[i * 4 + 3] / 255; }
-  const print = (flip) => (pap.print && (!flip || pap.print.both) ? { mask: paperPattern(pap.print.kind, W, H, w, h, flip), rgb: hexToRgb(pap.print.color), metal: pap.print.metal, relief: pap.print.relief, rough: pap.print.rough } : null);
+  const print = (flip) => (pap.print && (!flip || pap.print.both) ? { kind: pap.print.kind, W, H, flip, rgb: hexToRgb(pap.print.color), metal: pap.print.metal, relief: pap.print.relief, rough: pap.print.rough } : null);
   const back = pap.core ? { ...pap, metal: 0, irid: 0, holo: 0, coat: 0, foil: false, rough: 0.72, color: pap.core } : pap;
   return { pap, lam, job: { w, h, ppm, lam, cut,
     out: { paper: pap, paperRGB: hexToRgb(pap.color), art: art.data, layers, white, print: print(false) },
@@ -149,15 +149,16 @@ function makeJob(kind, id, thumb) {
 
 /* ---------- 背景合成 ---------- */
 
-let worker = createTextureWorker(), seq = 0;
+let worker = createTextureWorker(patternSource()), seq = 0;
 const waits = new Map();
 if (worker) {
   worker.onmessage = (e) => { const p = waits.get(e.data.id); waits.delete(e.data.id); if (e.data.error) p?.no(new Error(e.data.error)); else p?.ok(e.data.r); };
   worker.onerror = () => { worker = null; for (const p of waits.values()) p.no(new Error('worker')); waits.clear(); };
 }
 async function compose(job) {
+  if (!worker?.drawsPrints) fillPrints(job);
   if (worker) try { return await new Promise((ok, no) => { const id = ++seq; waits.set(id, { ok, no }); worker.postMessage({ id, job }); }); } catch (e) { console.warn(e); }
-  return composeBoth(job);
+  return composeBoth(fillPrints(job));
 }
 
 /* ---------- 3D ---------- */
@@ -371,6 +372,7 @@ async function pump() {
     try {
       const saved = [opt.printed, opt.ground]; opt.printed = false; opt.ground = 'auto';
       const m = makeJob(q.kind, q.id, true); [opt.printed, opt.ground] = saved;
+      await detailReady(m.pap.detail);
       const r = await compose(m.job), c = cards[3];
       dress(c, r, m); c.userData.key = 'thumb';
       cards.forEach((x, k) => { x.visible = k === 3; });
@@ -418,6 +420,7 @@ try {
   await Promise.race([Promise.all([document.fonts.load('600 20px Montserrat', 'Paper'), document.fonts.load('400 20px "Noto Sans TC"', '印刷與紙張的細節值得慢慢看加工')]).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   renderList();
   show();
+  warmDetails(PAPERS.map((p) => p.detail));
   requestAnimationFrame(loop);
   if (innerWidth > 900) $('#list').querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'center' });
 } catch (e) {

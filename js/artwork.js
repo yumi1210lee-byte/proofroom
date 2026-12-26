@@ -91,13 +91,13 @@ export async function reviveArt({ blob, src, name, phys, vector, page, pages }) 
 const ratioOff = (a, W, H) => Math.abs((a.img.naturalWidth / a.img.naturalHeight) / (W / H) - 1);
 // 版面 w × h（mm），四邊出血 b。沒有指定時：PDF 的尺寸大致相符就用實際尺寸（裁切標記會自動落在外面），
 // 比例差不多就直接對齊，差太多則填滿，不讓圖稿變形
-export function fitOf(a, w, h, b = 0) {
+function fitOf(a, w, h, b = 0) {
   if (a.fit && (a.fit !== 'actual' || a.phys)) return a.fit;
   if (a.phys && a.phys.w >= w - 1 && a.phys.h >= h - 1 && a.phys.w <= w + 60 && a.phys.h <= h + 60) return 'actual';
   return ratioOff(a, w + 2 * b, h + 2 * b) <= 0.02 ? 'stretch' : 'cover';
 }
 // 版面（含出血）對應到圖檔上的範圍（px）；可以超出圖檔，超出的地方留白
-export function sourceRect(a, w, h, b = 0) {
+function sourceRect(a, w, h, b = 0) {
   const iw = a.img.naturalWidth, ih = a.img.naturalHeight, W = w + 2 * b, H = h + 2 * b, fit = fitOf(a, w, h, b);
   if (fit === 'stretch') return { x: 0, y: 0, w: iw, h: ih };
   const s = fit === 'actual' ? iw / a.phys.w : fit === 'contain' ? Math.max(iw / W, ih / H) : Math.min(iw / W, ih / H); // 每 mm 幾 px

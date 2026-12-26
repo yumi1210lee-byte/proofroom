@@ -64,7 +64,7 @@ export const FLUTE = {
 };
 // 折 90° 時的外側半徑：卡紙是 1.5 倍紙厚；浪板的壓線會把楞壓扁，折得比較利落
 const foldR = (flute, t) => (FLUTE[flute] ? 1.15 : 1.5) * t;
-export const boardT = (d) => Math.min(FLUTE[d.flute]?.t ?? 0.8, Math.min(d.w, d.h, d.d) * 0.06); // 刀模預留的紙厚；盒子很小時跟著變薄
+const boardT = (d) => Math.min(FLUTE[d.flute]?.t ?? 0.8, Math.min(d.w, d.h, d.d) * 0.06); // 刀模預留的紙厚；盒子很小時跟著變薄
 // 芯紙（中間那層波浪）的顏色；面紙的顏色就是「紙材」選的紙
 export const CORES = { kraft: ['牛皮芯', '#a9804f'], semi: ['再生灰芯', '#8d8880'], white: ['白芯', '#e9e5da'], black: ['黑芯', '#2c2a28'] };
 const FLUTE_NAMES = { F: 'F 楞（0.9 mm・精緻彩盒）', E: 'E 楞（1.6 mm・電商彩盒）', B: 'B 楞（3 mm・一般紙箱）', C: 'C 楞（4 mm・外銷紙箱）', A: 'A 楞（5 mm・緩衝佳）', EB: 'EB 雙層（4.6 mm）', BC: 'BC 雙層（7 mm・重物）', AB: 'AB 雙層（8 mm・重物）' };
@@ -786,7 +786,7 @@ function trayPieces(L, W, H, ox, oy, { pre = '', group, double, rim, th = 0.8, r
       piece('in' + sd, rSide, '內牆', ix, oy, c - a, W, P([[a, m], [b, m], [b, W / 2 - tw], [c, W / 2 - tw + 0.6], [c, W / 2 + tw - 0.6], [b, W / 2 + tw], [b, W - m], [a, W - m]]));
     }
   }
-  return { pieces: out, folds, FL, sideW: 2 * H + rim + FG, wallH: double ? 2 * H + rim + FG : H };
+  return { pieces: out, folds, FL };
 }
 
 // 折出一個盤：底板朝下（z = 0），四面牆往上。hinge：背面牆頂端接上蓋的那一段的半寬；回傳那裡的座標系
@@ -887,7 +887,7 @@ function mailerLayout(d) {
 const ease = (v, a, b) => { const u = clamp((v - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
 
 function buildMailer(k) {
-  const g = new THREE.Group(), { t } = k, Q = Math.PI / 2, P = (id) => k.piece(id);
+  const g = new THREE.Group(), Q = Math.PI / 2, P = (id) => k.piece(id);
   const lid = P('lid'), tk = P('lidTuck'), Lw = lid.w, Lt = tk.w, TH = tk.h;
   const { hinge, panel, crease, ball, back, R, cut } = buildTray(k, g, { rim: k.layout.tray.rim, hinge: Lw / 2 });
   const cx = lid.x + Lw / 2;

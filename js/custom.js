@@ -384,7 +384,7 @@ function tied(cut, fold) {
   const sum = new Map(); let all = 0; list.forEach((f, i) => { if (f.area > 0) { sum.set(root(i), (sum.get(root(i)) || 0) + f.area); all += f.area; } });
   const near = new Set(); for (const [e, a, b] of E) if (e.kind !== 3 && real(a) && real(b)) { if (fed.has(a)) near.add(b); if (fed.has(b)) near.add(a); }
   const gone = (i) => !real(i) || (!fed.has(i) && rim.has(i) && near.has(i)), P = (e) => [net.x[e.a], net.y[e.a], net.x[e.b], net.y[e.b]];
-  const keep = E.filter(([e, a, b]) => !(gone(a) && gone(b)));
+  const keep = E.filter(([, a, b]) => !(gone(a) && gone(b)));
   // 同一張檔案上的正面與背面各是一群，加起來算
   return { share: all ? [...sum].filter(([k]) => fed.has(k) || [...fed].some((i) => root(i) === k)).reduce((n, [, v]) => n + (v > all * 0.25 ? v : 0), 0) / all : 0, kept: [[...keep.map(([e]) => e), ...stub].filter((e) => e.kind !== 3).map(P), fold] };
 }

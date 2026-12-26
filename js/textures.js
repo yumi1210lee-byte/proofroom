@@ -39,10 +39,10 @@ export const PAPERS = [
   { id: 'watercolor', g: 'emboss', name: '水彩紙', note: '水彩畫紙紋・無光', color: '#f8f6ef', rough: 1, spec: 0.15, detail: 'water', detailStrength: 0.27, bulk: 1.45, inkDull: 0.18, gsm: '約 220 g', use: '插畫、明信片、藝術微噴', tip: '幾乎不反光，顏色柔和；紙面有起伏，小字要稍微加粗。' },
   { id: 'streak', g: 'emboss', name: '儷紋紙', note: '直紋・斑駁條紋', color: '#f6f3ea', rough: 0.84, detail: 'streak', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '216–240 g', use: '喜帖、名片、封套', tip: '條紋有方向，拼版時要注意；細線與紋路同方向時容易斷。' },
   // 珠光與金屬
-  { id: 'pearl', g: 'shine', name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9, gsm: '120–300 g', use: '喜帖、邀請卡', tip: '淺色才看得出珠光，滿版深色會蓋住。' },
-  { id: 'starlight', g: 'shine', name: '星幻紙', note: '珍珠光・細皺粒', color: '#e9e4da', rough: 0.36, detail: 'pearl', detailStrength: 0.06, bulk: 1.3, inkDull: 0.05, metal: 0.55, irid: 0.05, pearl: true, pearlT: 0.72, gsm: '約 285 g', use: '名片、卡片', tip: '偏暖的珍珠色，配燙金很搭。' },
-  { id: 'champagne', g: 'shine', name: '彩幻紙', note: '象牙白・細珍珠光', color: '#f3ecdf', rough: 0.36, detail: 'dust', detailStrength: 0.1, colorVar: 0.26, bulk: 1.15, inkDull: 0.05, metal: 0.45, irid: 0.1, pearl: true, pearlT: 0.6, gsm: '約 220 g', use: '喜帖、邀請卡', tip: '底色微黃，藍色與紫色印上去會稍微偏灰。' },
-  { id: 'lavender', g: 'shine', name: '奇幻紙', note: '淡粉紫金屬光', color: '#e2d3e4', rough: 0.36, detail: 'coated', detailStrength: 0.1, bulk: 1.2, inkDull: 0.05, metal: 0.5, irid: 0.14, pearl: true, pearlT: 1.0, gsm: '約 250 g', use: '卡片、美妝包裝', tip: '紙本身有顏色，膚色與黃色會改變。' },
+  { id: 'pearl', g: 'shine', name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearlT: 0.9, gsm: '120–300 g', use: '喜帖、邀請卡', tip: '淺色才看得出珠光，滿版深色會蓋住。' },
+  { id: 'starlight', g: 'shine', name: '星幻紙', note: '珍珠光・細皺粒', color: '#e9e4da', rough: 0.36, detail: 'pearl', detailStrength: 0.06, bulk: 1.3, inkDull: 0.05, metal: 0.55, irid: 0.05, pearlT: 0.72, gsm: '約 285 g', use: '名片、卡片', tip: '偏暖的珍珠色，配燙金很搭。' },
+  { id: 'champagne', g: 'shine', name: '彩幻紙', note: '象牙白・細珍珠光', color: '#f3ecdf', rough: 0.36, detail: 'dust', detailStrength: 0.1, colorVar: 0.26, bulk: 1.15, inkDull: 0.05, metal: 0.45, irid: 0.1, pearlT: 0.6, gsm: '約 220 g', use: '喜帖、邀請卡', tip: '底色微黃，藍色與紫色印上去會稍微偏灰。' },
+  { id: 'lavender', g: 'shine', name: '奇幻紙', note: '淡粉紫金屬光', color: '#e2d3e4', rough: 0.36, detail: 'coated', detailStrength: 0.1, bulk: 1.2, inkDull: 0.05, metal: 0.5, irid: 0.14, pearlT: 1.0, gsm: '約 250 g', use: '卡片、美妝包裝', tip: '紙本身有顏色，膚色與黃色會改變。' },
   { id: 'dazzle', g: 'shine', name: '炫光紙', note: '細金屬粉光', color: '#cfcfca', rough: 0.36, detail: 'dust', detailStrength: 0.24, colorVar: 1, bulk: 1.15, inkDull: 0.05, metal: 0.6, white: 'whites', under: '紙面的底色', gsm: '120–285 g', use: '紅包、賀卡、禮盒', tip: '有多種顏色；選深色時要鋪白墨，圖稿顏色才準。',
     tones: [['銀白', '#cfcfca'], ['淡金', '#d8c08a'], ['金銅', '#bd8a4e'], ['酒紅', '#6e423a'], ['深褐', '#453a31'], ['墨綠', '#3b4128']] },
   { id: 'hide', g: 'shine', name: '金綺紙', note: '細顆粒・微光', color: '#eee8d8', rough: 0.42, detail: 'grain', detailStrength: 0.06, bulk: 1.25, inkDull: 0.07, metal: 0.35, gsm: '約 310 g', use: '名片、證書、封面', tip: '紋路加上光澤，小字建議加粗一點。' },
@@ -212,13 +212,19 @@ function fbm(u, v, P, oct, seed) {
 /* ---------- 紙紋細節貼圖（無縫、實體尺寸 TILE_MM） ---------- */
 
 export const TILE_MM = 24;
-const TILE = 512, FINE = 1024; // 牛皮紙的纖維與萊妮紙的布紋很細，用兩倍的解析度
+const FINE = ['kraft', 'linen', 'foil', 'satin', 'offset', 'grain', 'dust', 'pearl', 'cotton', 'speck', 'cloud']; // 纖維與布紋很細的紙，用兩倍的解析度
 const detailCache = {};
+
+// 背景執行緒裡沒有 document，改用 OffscreenCanvas
+export function blankCanvas(w, h) {
+  if (typeof document === 'undefined') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  return c;
+}
 
 // flow：纖維順著抄紙方向的程度（0 = 任意方向）
 function fiberLayer(count, lenMin, lenMax, width, seed, TILE = 512, flow = 0) {
-  const c = document.createElement('canvas');
-  c.width = c.height = TILE;
+  const c = blankCanvas(TILE, TILE);
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, TILE, TILE);
   let s = seed;
@@ -297,7 +303,7 @@ function mazeLayer(N, bias = -0.27, seed = 77) {
 
 // 雲彩紙的摺紋：一束束大致平行、微微彎曲的線，每束方向不同，有的會往同一端收攏。四邊無縫，值越大越凹
 function foldLayer(N) {
-  const c = document.createElement('canvas'); c.width = c.height = N;
+  const c = blankCanvas(N, N);
   const x = c.getContext('2d'), px = N / 64, TAU = Math.PI * 2;
   x.fillStyle = '#000'; x.fillRect(0, 0, N, N); x.lineCap = x.lineJoin = 'round';
   let s = 4127; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
@@ -471,12 +477,12 @@ function dustTile(N) {
 // 紙紋貼圖一塊的邊長（mm）；紋路尺度大的紙用大一點的一塊，才看不出重複
 const DETAIL_MM = { cloud: 64, dust: 18, pearl: 16 };
 
-export function getDetail(type) {
-  if (detailCache[type]) return detailCache[type];
-  const TILE = ['kraft', 'linen', 'foil', 'satin', 'offset', 'grain', 'dust', 'pearl', 'cotton', 'speck', 'cloud'].includes(type) ? FINE : 512, dust = type === 'dust';
+// 一塊紙紋的像素：法線（紅綠藍）與紙色深淺（透明度）。最久的要算半秒，平常由 warmDetails 在背景先算好
+function detailTile(type) {
+  const TILE = FINE.includes(type) ? 1024 : 512, dust = type === 'dust';
   const h = dust ? null : detailHeight(type, TILE), shade = dust ? null : detailShade(type, h, TILE);
   const data = dust ? dustTile(TILE) : new Uint8Array(TILE * TILE * 4);
-  const mm = DETAIL_MM[type] || TILE_MM, k = 7 * (TILE / 512) * (TILE_MM / mm); // 高度轉法線的強度
+  const k = 7 * (TILE / 512) * (TILE_MM / (DETAIL_MM[type] || TILE_MM)); // 高度轉法線的強度
   if (!dust) for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
     const xl = (x + TILE - 1) % TILE, xr = (x + 1) % TILE, yu = (y + TILE - 1) % TILE, yd = (y + 1) % TILE;
     const dx = (h[y * TILE + xr] - h[y * TILE + xl]) * k;
@@ -488,16 +494,46 @@ export function getDetail(type) {
     data[i + 2] = (1 / l * 0.5 + 0.5) * 255;
     data[i + 3] = shade ? clamp(0.5 + shade[y * TILE + x] / 8) * 255 : 127.5; // 紙色深淺（0.5 = 不變）
   }
-  const tex = new THREE.DataTexture(data, TILE, TILE);
-  tex.userData.dust = dust ? 1 : 0;
-  tex.userData.scale = TILE_MM / mm;
+  return data;
+}
+
+function detailTexture(type, data) {
+  const N = Math.sqrt(data.length / 4), tex = new THREE.DataTexture(data, N, N);
+  tex.userData.dust = type === 'dust' ? 1 : 0;
+  tex.userData.scale = TILE_MM / (DETAIL_MM[type] || TILE_MM);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 8;
   tex.needsUpdate = true;
-  return (detailCache[type] = { tex });
+  return { tex };
+}
+
+export const getDetail = (type) => (detailCache[type] ||= detailTexture(type, detailTile(type)));
+
+const waiting = new Map(); // 正在背景算的紙紋 → 算好時要通知的人
+export const detailReady = (type) => (detailCache[type] || !waiting.has(type) ? Promise.resolve() : new Promise((ok) => { waiting.get(type).push(ok); }));
+const tellReady = (type) => { const l = waiting.get(type) || []; waiting.delete(type); for (const ok of l) ok(); };
+
+// 先把紙紋算好，之後第一次切換紙材就不會停頓。在背景執行緒算，畫面照常操作；不支援時改在閒置時一種一種算
+export function warmDetails(types) {
+  const list = [...new Set(types)].filter((k) => !detailCache[k]);
+  if (!list.length) return;
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+  const slow = () => { const k = list.shift(); if (!k) return; getDetail(k); idle(slow, { timeout: 4000 }); };
+  const w = typeof OffscreenCanvas === 'undefined' ? null : sourceWorker(
+    [hash2, pnoise, fbm, blankCanvas, fiberLayer, ramp, linenHeight, pebble, mazeLayer, foldLayer, detailHeight, detailShade, dustTile, detailTile], { TILE_MM, FINE, THREADS, DETAIL_MM },
+    `self.onmessage = (e) => { const data = detailTile(e.data); self.postMessage({ type: e.data, data }, [data.buffer]); };`);
+  if (!w) { idle(slow, { timeout: 4000 }); return; }
+  for (const k of list) waiting.set(k, []);
+  w.onmessage = ({ data: { type, data } }) => {
+    detailCache[type] ||= detailTexture(type, data);
+    list.shift(); tellReady(type);
+    if (list.length) w.postMessage(list[0]); else w.terminate();
+  };
+  w.onerror = (e) => { e.preventDefault?.(); w.terminate(); for (const k of list) tellReady(k); idle(slow, { timeout: 4000 }); };
+  w.postMessage(list[0]);
 }
 
 /* ---------- 影像 → 陣列 ---------- */
@@ -602,7 +638,7 @@ function foilRelief(L, w, h, ppm) {
 /* ---------- 合成 ---------- */
 
 // 某一面所有壓凸／壓凹／立體燙金造成的高度（mm），用來同時算正面與背面透出的起伏
-export function reliefHeight(layers, w, h, ppm) {
+function reliefHeight(layers, w, h, ppm) {
   let H = null;
   for (const L of layers) {
     const f3 = L.type === 'foil3d'; // 立體浮金沒有壓到紙，背面看不出來，不算在這裡
@@ -631,7 +667,7 @@ function dataTexture(u8, w, h, srgb) {
  * o: { w, h, ppm, paper, paperRGB, print(紙上印的花紋：{ mask: 0–255, rgb, metal, rough }|null), lam, art(RGBA Uint8ClampedArray|null), white(白墨底的範圍 0–1|null), layers:[{type,params,mask}], relief, through, cut }
  * 所有陣列皆為畫布順序（第 0 列在上）；回傳各貼圖的 RGBA 位元組（第 0 列在下）與預覽圖的像素
  */
-export function composeSideData(o) {
+function composeSideData(o) {
   const { w, h, ppm, paper, lam, layers } = o;
   const N = w * h;
   const col = new Float32Array(N * 3);
@@ -865,22 +901,14 @@ export function composeBoth(job) {
 
 // 材質合成的背景執行緒：程式碼直接取自這個檔案的函式（不另外載入檔案，單檔版也能用）。
 // 瀏覽器不允許時回傳 null，由呼叫端改在主執行緒計算
-export function createTextureWorker() {
+// 用現有的函式組出一個背景執行緒：不需要另外的檔案，離線單檔也能用。瀏覽器不允許時回傳 null
+function sourceWorker(fns, consts, main) {
   try {
-    const fns = [hash2, cellHue, boxPass, blur, mirrorX, edgeDistance, foilRelief, reliefHeight, composeSideData, composeBoth];
     const src = [
       `const clamp = ${clamp.toString()};`,
-      `const FOILS = ${JSON.stringify(FOILS)};`,
-      ...fns.map((f) => f.toString()),
-      `self.onmessage = (e) => {
-        const { id, job } = e.data;
-        try {
-          const r = composeBoth(job);
-          const list = [];
-          for (const s of [r.out, r.in]) for (const k of ['cU', 'ormU', 'nU', 'coatU', 'iridU', 'alphaU', 'P']) if (s[k]) list.push(s[k].buffer);
-          self.postMessage({ id, r }, list);
-        } catch (err) { self.postMessage({ id, error: String(err && err.stack || err) }); }
-      };`,
+      ...Object.entries(consts).map(([k, v]) => `const ${k} = ${JSON.stringify(v)};`),
+      ...fns.map((f) => (/^(async )?function/.test(f.toString()) ? f.toString() : `const ${f.name} = ${f.toString()};`)),
+      main,
     ].join('\n');
     const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
     const w = new Worker(url);
@@ -889,6 +917,23 @@ export function createTextureWorker() {
   } catch {
     return null;
   }
+}
+
+// 材質合成。patterns：紙張花紋的函式（patterns.js 的 patternSource），讓花紋也在背景畫
+export function createTextureWorker(patterns = '') {
+  const own = !!patterns && typeof OffscreenCanvas !== 'undefined';
+  const w = sourceWorker([hash2, cellHue, boxPass, blur, mirrorX, edgeDistance, foilRelief, reliefHeight, composeSideData, composeBoth, blankCanvas], { FOILS }, `${own ? patterns : ''}
+    self.onmessage = (e) => {
+      const { id, job } = e.data;
+      try {
+        const r = composeBoth(${own ? 'fillPrints(job)' : 'job'});
+        const list = [];
+        for (const s of [r.out, r.in]) for (const k of ['cU', 'ormU', 'nU', 'coatU', 'iridU', 'alphaU', 'P']) if (s[k]) list.push(s[k].buffer);
+        self.postMessage({ id, r }, list);
+      } catch (err) { self.postMessage({ id, error: String(err && err.stack || err) }); }
+    };`);
+  if (w) w.drawsPrints = own;
+  return w;
 }
 
 /* ---------- 紙張材質（含紙紋細節法線注入） ---------- */

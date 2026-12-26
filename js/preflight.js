@@ -576,7 +576,7 @@ async function openPdfFile(file) {
   try { doc = await L.PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false }); } catch (e) {
     throw new Error(/encrypt/i.test(e?.message || '') ? '這份 PDF 有加密或權限保護，請先解除再檢查。' : '無法讀取這份 PDF，檔案可能損壞。');
   }
-  let hidden, n = 0;
+  let hidden, n;
   try { hidden = hiddenLayers(doc); n = doc.getPageCount(); } catch { throw new Error('無法讀取這份 PDF，檔案可能損壞。'); }
   const cache = new Map();
   if (!n) throw new Error('這份 PDF 沒有頁面。');
@@ -671,7 +671,7 @@ export function trimOf(info, set = {}, fixed = null) {
 }
 
 // 從分色版量墨量與單色黑面積；over：超過上限的地方（畫在總墨量圖上）
-export function measure(r, trim, limit) {
+function measure(r, trim, limit) {
   const w = r.cmy.width, h = r.cmy.height, a = r.cmy.getContext('2d').getImageData(0, 0, w, h).data, b = r.key.getContext('2d').getImageData(0, 0, w, h).data, t = r.toPx(trim).map(Math.round);
   const pxmm2 = (r.scale * MM) ** 2, G = Math.max(4, Math.round(r.scale * MM * 4)), cells = new Map();
   let max = 0, over = 0, kOnly = 0, ink = 0, rgb = 0, spot = 0, n = 0;
@@ -685,7 +685,7 @@ export function measure(r, trim, limit) {
     if (s > max) max = s;
     if (s > limit * 2.55 + 3) { over++; const key = `${(x / G) | 0},${(y / G) | 0}`; cells.set(key, (cells.get(key) || 0) + 1); }
   }
-  return { max: Math.round(max / 2.55), over: over / pxmm2, overShare: over / Math.max(1, n), kOnly: kOnly / Math.max(1, n), kArea: kOnly / pxmm2, ink: ink / Math.max(1, n), rgb: rgb / Math.max(1, n), spot: spot / Math.max(1, n), overBoxes: merge([...cells].filter(([, v]) => v > G * G * 0.08).map(([k]) => { const [x, y] = k.split(',').map(Number); return [x * G, y * G, (x + 1) * G, (y + 1) * G]; })) };
+  return { max: Math.round(max / 2.55), over: over / pxmm2, kOnly: kOnly / Math.max(1, n), kArea: kOnly / pxmm2, ink: ink / Math.max(1, n), rgb: rgb / Math.max(1, n), spot: spot / Math.max(1, n), overBoxes: merge([...cells].filter(([, v]) => v > G * G * 0.08).map(([k]) => { const [x, y] = k.split(',').map(Number); return [x * G, y * G, (x + 1) * G, (y + 1) * G]; })) };
 }
 // 相鄰的小方格合成一個框
 function merge(list) {
@@ -699,7 +699,7 @@ function merge(list) {
 }
 
 // 出血：沿著裁切線看，線內有顏色、往外 3 mm 卻是白的，就是沒做到。回傳四邊缺的比例與位置（畫面座標）
-export function bleedCheck(r, trim) {
+function bleedCheck(r, trim) {
   const c = r.view, w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data, t = r.toPx(trim), u = r.scale * MM;
   const dark = (x, y) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= w || y >= h) return false; const i = (y * w + x) * 4; return d[i] < 247 || d[i + 1] < 247 || d[i + 2] < 247; };
   const sides = [], boxes = [];

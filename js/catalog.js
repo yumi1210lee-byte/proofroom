@@ -25,7 +25,7 @@ export function pageCategory() {
 
 // 各類別頁的網址：打包版是同資料夾的獨立檔案，開發版是 app.html 加參數
 export const pageHref = (id) => (typeof window !== 'undefined' && (window.__PROOFROOM_CATEGORY__ || window.__PROOFROOM_DIST__) ? getCategory(id).page : `app.html?c=${id}`);
-export const HUB_HREF = 'index.html';
+const HUB_HREF = 'index.html';
 
 // 頁首的切換選單：各工作台、兩個工具頁與主頁。cur 是目前頁面的 id
 export function fillMenu(cur) {

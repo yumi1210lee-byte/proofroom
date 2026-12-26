@@ -445,7 +445,7 @@ function hubTexture() {
 // tex = { map, orm }：印刷色與金屬度／粗糙度（銀底時未印刷處為金屬）
 // 鏡面金屬（光碟銀面）只接收一部分反光板的光：反光板是為了讓燙金、局部光出現亮光，
 // 但鏡面會把它整片映成純白、失去金屬的層次
-export function dimGlint(mat, k = 0.3) {
+function dimGlint(mat, k = 0.3) {
   mat.onBeforeCompile = (sh) => {
     // onBeforeCompile 時 include 還沒展開，所以換成展開後、改過的片段
     sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>',
@@ -864,12 +864,6 @@ function clippedCirclePath(cx, R, x0, x1, y0, y1, cy = 0) {
     if (i === 0) path.moveTo(x, y); else path.lineTo(x, y);
   }
   return path;
-}
-
-function box(w, h, d, mat) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-  m.castShadow = true; m.receiveShadow = true;
-  return m;
 }
 
 /* ---------- 歌本 ---------- */

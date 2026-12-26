@@ -11,8 +11,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves, plasticMat } from './products.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
 import { PUNCH_DIAS, PUNCH_POS, OVAL_POS, ROUND_R, ROUND_MIN, applyTrim, holeSpots, gapRange, fitRadius } from './trim.js';
-import { PAPERS, PAPER_ALIAS, paperSpec, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
-import { paperPattern } from './patterns.js';
+import { PAPERS, PAPER_ALIAS, paperSpec, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, warmDetails, blankCanvas, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { fillPrints, patternSource } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
 import { PART_ROLES } from './layers.js';
@@ -22,7 +22,7 @@ import { askDie } from './diedialog.js';
 import { ART_ACCEPT, FITS, loadArt, loadPdfPage, reviveArt, drawArt, checkArt } from './artwork.js';
 import { FILE_EXT, saveLocal, loadLocal, packProject, unpackProject, safeDoc, safeDie } from './project.js';
 import { studioEnvironment, studioHDRI } from './studio.js';
-import { CATEGORIES, getCategory, pageCategory, pageHref, fillMenu } from './catalog.js';
+import { getCategory, pageCategory, pageHref, fillMenu } from './catalog.js';
 
 // 這一頁的類別（專輯包裝／一般印刷／刀模包裝／自訂刀模）：只列出該類別的品項。null = 所有類別同頁（以類別膠囊切換）
 const PAGE_CAT = pageCategory();
@@ -1950,12 +1950,6 @@ function artOnSheet(a, w, h) {
   return c;
 }
 
-function blankCanvas(w, h) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  return c;
-}
-
 // 子版面：只含某個部件，座標移到原點（刀模 SVG 分開輸出用）
 function groupLayout(g) {
   const { x, y, w, h } = g.rect, e = 0.01, move = (q) => q.map(([a, b]) => [a - x, b - y]);
@@ -2011,7 +2005,7 @@ const texPending = new Map();
 function textureWorker() {
   if (!texWorkerTried) {
     texWorkerTried = true;
-    texWorker = createTextureWorker();
+    texWorker = createTextureWorker(patternSource());
     if (texWorker) {
       texWorker.onmessage = (e) => {
         const cb = texPending.get(e.data.id);
@@ -2047,12 +2041,13 @@ function runTextures() {
   const done = (r) => {
     if (texAgain) { finish(); return; }
     try {
-      prep.apply(r || composeBoth(prep.job));
+      prep.apply(r || composeBoth(fillPrints(prep.job)));
       finish();
     } catch (e) { finish(e); }
   };
   const w = textureWorker();
   if (!w) { done(null); return; }
+  if (!w.drawsPrints) fillPrints(prep.job);
   const id = ++texSeq;
   texPending.set(id, done);
   w.postMessage({ id, job: prep.job });
@@ -2179,7 +2174,7 @@ function prepareTextures() {
   const printOf = (k) => {
     const p = pap.print;
     if (!p || (k === 'in' && !p.both)) return null;
-    return { mask: cached(`print-${p.kind}-${k}`, () => paperPattern(p.kind, layout.W, layout.H, w, h, k === 'in')), rgb: hexToRgb(p.color), metal: p.metal, rough: p.rough, relief: p.relief };
+    return { kind: p.kind, W: layout.W, H: layout.H, flip: k === 'in', rgb: hexToRgb(p.color), metal: p.metal, rough: p.rough, relief: p.relief };
   };
   const side = (k) => ({ ...face(k), art: artData[k] ? artData[k].data : null, layers: bySide[k].map((L) => ({ type: L.type, params: L.params, mask: L.mask })) });
   const job = { w, h, ppm, lam, out: side('out'), in: side('in'), cut };
@@ -5106,11 +5101,9 @@ async function init() {
   requestAnimationFrame(() => setTimeout(() => { history.cur = savedDoc = snapshot(); syncHistory(); try { localStorage.removeItem(BOOT_KEY); } catch { /* 無法存取 */ } }, 300));
   requestAnimationFrame(loop);
   setTimeout(useMaterial, 700);
-  // 閒置時預先產生各紙材的紙紋（每種第一次用到時要畫上千條纖維），之後第一次切換紙材也不會停頓
-  const idle = window.requestIdleCallback || ((f) => setTimeout(() => f({ timeRemaining: () => 50 }), 200));
-  const kinds = [...new Set([...PAPERS.map((p) => p.detail), ...Object.values(TABLES).map((t) => t.detail).filter(Boolean)])];
-  const warm = () => { const k = kinds.shift(); if (!k) return; getDetail(k); idle(warm, { timeout: 4000 }); };
-  setTimeout(() => idle(warm, { timeout: 4000 }), 3000);
+  // 第一張貼圖做好之後，在背景把其他紙材的紙紋算好（太早開始會和它搶效能）
+  const warm = () => { if (texBusy) setTimeout(warm, 300); else warmDetails([...PAPERS.map((p) => p.detail), ...Object.values(TABLES).map((t) => t.detail).filter(Boolean)]); };
+  setTimeout(warm, 1500);
   // 攝影棚 HDRI 在第一個畫面出來後才解碼，先用內建柔光箱顯示
   setTimeout(() => loadHDRI().then(applyEnv).catch((e) => console.warn('HDRI 載入失敗，改用內建柔光箱', e)), 50);
 }

@@ -1,6 +1,6 @@
 // 紅包專用紙的花紋：紅紙上用淡金色油墨印的紋路。整張展開圖一次畫好，跨過摺線仍然連續，也看不出重複。
 // 依紅包廠商的紙樣畫：鳳花紋、楓葉紋、金絲紋、滿天星（絲絨紋與萊妮紋沒有印花，靠紙的壓紋）
-import { blur, clamp } from './textures.js';
+import { blankCanvas, blur, clamp } from './textures.js';
 
 const random = (s) => () => ((s = (s * 16807) % 2147483647) / 2147483647);
 const TAU = Math.PI * 2;
@@ -55,7 +55,7 @@ function phoenix(out, W, H, rnd) {
   const ux = new Float32Array(n), uy = new Float32Array(n);
   const sm = blur(sx, w, h, 2), cm = blur(cx, w, h, 2); // 兩股毛流交會的地方轉順，不留鋸齒
   for (let k = 0; k < n; k++) { const q = Math.atan2(sm[k], cm[k]) / 2; ux[k] = Math.cos(q); uy[k] = Math.sin(q); }
-  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const cv = blankCanvas(w, h);
   const c = cv.getContext('2d'), img = c.createImageData(w, h), STEP = 1.9, N = 4;
   // 沿毛流平均一次：first 取自雜訊，第二次取自第一次的結果，線才會連貫、粗細均勻
   const comb = (first) => {
@@ -171,7 +171,6 @@ const DRAW = {
     scatter(W, H, 11, rnd, (x, y) => { const len = 4 + Math.pow(rnd(), 1.6) * 12, a = R(0, TAU), bend = R(-0.45, 0.45), k = R(0.25, 0.75); wisp(x, y, a, len, R(0.12, 0.42), bend, k); if (rnd() < 0.4) wisp(x + R(-0.5, 0.5), y + R(-0.5, 0.5), a + R(-0.15, 0.15), len * R(0.5, 0.9), R(0.08, 0.2), bend * R(0.5, 1.2), k * 0.8); });
     scatter(W, H, 6, rnd, (x, y) => { if (rnd() < 0.55) wisp(x, y, R(0, TAU), R(0.8, 3.6), R(0.07, 0.2), R(-0.4, 0.4), R(0.2, 0.6)); });
   },
-  // 金箔碎紋：不規則的箔片，加上很細的金粉
   // 棉絮紙：融在紙裡的草籽與草絲。大多是 0.3–0.8 mm 的小段，夾雜一些細點與 2–5 mm、很淡的細絲
   seed(c, W, H, rnd) {
     c.strokeStyle = c.fillStyle = '#fff'; c.lineCap = 'round';
@@ -195,6 +194,7 @@ const DRAW = {
     scatter(W, H, 15, rnd, (x, y) => { if (rnd() < 0.6) { c.globalAlpha = 0.6 + rnd() * 0.4; c.beginPath(); c.arc(x, y, 0.06 + rnd() * 0.08, 0, TAU); c.fill(); } });
     scatter(W, H, 24, rnd, (x, y) => { if (rnd() < 0.6) hair(x, y, 1 + rnd() * rnd() * 2.6, 0.05 + rnd() * 0.05, 0.35 + rnd() * 0.35); });
   },
+  // 金箔碎紋：不規則的箔片，加上很細的金粉
   flake(c, W, H, rnd) {
     c.fillStyle = '#fff';
     scatter(W, H, 11, rnd, (x, y) => {
@@ -208,9 +208,8 @@ const DRAW = {
 };
 
 // 回傳每個像素的花紋濃度（0–255）；W、H 為展開圖的尺寸（mm），w、h 為像素
-export function paperPattern(kind, W, H, w, h, flip = false) {
-  const cv = document.createElement('canvas');
-  cv.width = w; cv.height = h;
+function paperPattern(kind, W, H, w, h, flip = false) {
+  const cv = blankCanvas(w, h);
   const c = cv.getContext('2d', { willReadFrequently: true });
   c.fillStyle = '#000'; c.fillRect(0, 0, w, h);
   c.scale(w / W, h / H);
@@ -220,3 +219,19 @@ export function paperPattern(kind, W, H, w, h, flip = false) {
   for (let i = 0; i < out.length; i++) out[i] = clamp(d[i * 4], 0, 255);
   return out;
 }
+
+// 合成前把花紋畫好填進去。花紋和圖稿、加工無關，改別的設定時沿用上次的
+const drawn = new Map();
+export function fillPrints(job) {
+  for (const { print } of [job.out, job.in]) {
+    if (!print) continue;
+    const { kind, W, H, flip } = print, key = [kind, W, H, job.w, job.h, flip].join();
+    if (!drawn.has(key)) { if (drawn.size > 3) drawn.clear(); drawn.set(key, paperPattern(kind, W, H, job.w, job.h, flip)); }
+    print.mask = drawn.get(key);
+  }
+  return job;
+}
+
+// 給背景執行緒的原始碼（blur、clamp、blankCanvas 由 textures.js 提供）
+export const patternSource = () => [`const random = ${random}, TAU = Math.PI * 2, drawn = new Map();`, flow, scatter, phoenix,
+  `const DRAW = { ${Object.entries(DRAW).map(([k, f]) => (f === phoenix ? k : f.toString())).join(',\n')} };`, paperPattern, fillPrints].join('\n');

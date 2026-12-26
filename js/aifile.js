@@ -45,7 +45,7 @@ function translate(text) {
   const lines = text.split(/\r\n|\r|\n/), missing = new Set(), layers = [], spots = new Map(), states = new Map(), out = [];
   const box = /%AI3_Cropmarks:\s*([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)/.exec(text.slice(0, 20000)), all = /%%HiResBoundingBox:\s*([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)/.exec(text.slice(0, 20000));
   const s = { fill: '0 g', line: '0 G', w: 1, J: 0, j: 0, M: 10, dash: '[]0', blend: 0, op: 1, rule: 0 };
-  let path = [], deep = 0, clip = false, pend = '', closed = false, dict = 0, hide = 0, off = false, i = lines.findIndex((l) => l.startsWith('%%EndSetup')), painted = 0;
+  let path = [], deep = 0, clip = false, pend = '', dict = 0, hide = 0, off = false, i = lines.findIndex((l) => l.startsWith('%%EndSetup')), painted = 0;
   const stack = [], groups = []; // 圖層（null 是隱藏的）；裁切群組在輸出裡的位置
   const spot = (cmyk, name, tint) => { const key = `${name}|${cmyk.join()}`; if (!spots.has(key)) spots.set(key, { id: `S${spots.size}`, name, cmyk }); return [spots.get(key).id, f4(1 - tint)]; };
   const look = () => { const key = `${s.blend}|${s.op}`; if (s.blend === 0 && s.op === 1) return ''; if (!states.has(key)) states.set(key, { id: `G${states.size}`, blend: BLEND[s.blend] || 'Normal', op: s.op }); return `/${states.get(key).id} gs `; };
@@ -55,7 +55,7 @@ function translate(text) {
       if (clip) { const v = `${path.join('\n')}\nW${even} n`; if (groups.length) out[groups.at(-1)] = `q\n${v}`; else out.push(v); } // 遮罩寫在群組內容的後面，要移到群組開頭
       if (o !== 'n') { out.push(`q ${look()}${s.fill} ${s.line} ${f4(s.w)} w ${s.J} J ${s.j} j ${f4(s.M)} M ${s.dash} d\n${path.join('\n')}\n${o === 'f' ? `f${even}` : o === 's' ? 'S' : `B${even}`} Q`); painted++; }
     }
-    path = []; clip = false; pend = ''; closed = false;
+    path = []; clip = false; pend = '';
   };
   let ext = null; // 有些檔案沒寫範圍，用路徑自己量
   const put = (n, op) => { path.push(`${n.map(f4).join(' ')} ${op}`); if (off || hide) return; for (let q = 0; q < n.length; q += 2) ext = ext ? [Math.min(ext[0], n[q]), Math.min(ext[1], n[q + 1]), Math.max(ext[2], n[q]), Math.max(ext[3], n[q + 1])] : [n[q], n[q + 1], n[q], n[q + 1]]; };
@@ -85,8 +85,7 @@ function translate(text) {
         case 'Y': case 'y': if (n.length >= 4 && path.length) put(n.slice(-4), 'y'); break;
         case 'h': case 'H': break;
         case 'W': clip = true; break;
-        case 'n': case 'f': case 's': case 'b': if (path.length) path.push('h'); closed = true; // 小寫：路徑是封閉的
-        // eslint-disable-next-line no-fallthrough
+        case 'n': case 'f': case 's': case 'b': if (path.length) path.push('h'); // 小寫：路徑是封閉的，接著照大寫處理
         case 'N': case 'F': case 'S': case 'B': if (deep) pend = pend && pend !== 'N' && pend !== 'n' ? pend : k; else paint(k); break;
         case '*u': if (!deep++) { path = []; pend = ''; } break;
         case '*U': if (deep && !--deep) paint(pend || 'N'); break;
@@ -215,7 +214,7 @@ async function convert(file) {
   let src, stub;
   try { src = await L.PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false }); stub = isStub(L, src.getPage(0)); } catch { return null; } // 讀不懂就照一般的 PDF 處理
   if (!stub) return null;
-  let r = null;
+  let r;
   try { const t = privateText(L, src.getPage(0)); r = t && translate(t); } catch { r = null; }
   if (!r?.painted) throw new Error(`這個 AI 檔沒有附上 PDF 內容，讀不到圖形。${HINT}`);
   // 多個工作區域時沒辦法分開，改用全部內容的範圍

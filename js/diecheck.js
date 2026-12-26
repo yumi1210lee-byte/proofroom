@@ -369,7 +369,7 @@ export function findDie(info, roles = {}) {
     for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) if (region.at(b[0] + ((b[2] - b[0]) * i) / 6, b[1] + ((b[3] - b[1]) * j) / 6) === 3) return true;
     return false;
   };
-  die.judge = (r) => judgeDie(die, info, r, [...cutG, ...foldG, ...mixG], cutG.length ? cutG : mixG);
+  die.judge = (r) => judgeDie(die, info, r, [...cutG, ...foldG, ...mixG]);
   return die;
 }
 
@@ -387,7 +387,7 @@ const crossing = (b, segs, pad) => { // 線從圖文中間穿過（不只是擦�
 };
 const inPoly = (geo, x, y) => { let n = false; for (let i = 0; i < geo.length; i += 4) { const y1 = geo[i + 1], y2 = geo[i + 3]; if (y1 > y !== y2 > y && x < geo[i] + ((y - y1) / (y2 - y1)) * (geo[i + 2] - geo[i])) n = !n; } return n; };
 
-function judgeDie(die, info, r, used, cutG) {
+function judgeDie(die, info, r, used) {
   const out = [], add = (lv, id, title, text, fix, more = {}) => out.push({ lv, id, title, text, fix, ...more }), { region, cut, fold } = die, around = (x, y, d = 1.5 * MM) => [x - d, y - d, x + d, y + d], cap = (l) => l.slice(0, 300);
   const art = info.items.filter((o) => !die.items.has(o) && o.box && (o.t === 'text' || !o.ink?.white) && die.hits(o.box));
 
