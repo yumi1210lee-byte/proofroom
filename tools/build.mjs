@@ -15,7 +15,7 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 // 類別清單直接從 catalog.js 讀，主頁連結與頁面標題都跟著它
 const { CATEGORIES, TOOLS } = await import(new URL('../js/catalog.js', import.meta.url));
 
-const APP = ['catalog', 'aifile', 'artwork', 'preflight', 'layers', 'net', 'lineedit', 'diecheck', 'boxes', 'arch', 'hooks', 'foldup', 'blister', 'custom', 'foldui', 'folds', 'envelopes', 'trim', 'products', 'textures', 'dieview', 'kindicons', 'diedialog', 'patterns', 'sample', 'dieline', 'project', 'studio', 'main'];
+const APP = ['catalog', 'aifile', 'artwork', 'preflight', 'layers', 'net', 'lineedit', 'diecheck', 'boxes', 'arch', 'hooks', 'foldup', 'blister', 'custom', 'foldui', 'folds', 'envelopes', 'trim', 'products', 'textures', 'dieview', 'kindicons', 'diedialog', 'patterns', 'sample', 'dieline', 'boxup', 'project', 'studio', 'main'];
 const TOOL_JS = { check: ['catalog', 'aifile', 'artwork', 'preflight', 'layers', 'net', 'diecheck', 'check'], materials: ['catalog', 'textures', 'patterns', 'studio', 'materials'] };
 
 // 離線檔旁邊沒有 vendor 資料夾：PDF 讀取與影片封裝等程式也改從 CDN 載入
@@ -32,6 +32,7 @@ function bundle(order) {
     src = src.replace(/^import\s+(.+?)\s+from\s+'([^']+)';\s*$/gm, (_, what, from) => {
       if (!from.startsWith('./')) { externals.add(`import ${what} from '${from}';`); return ''; }
       const mod = from.replace('./', '').replace('.js', '');
+      if (order.indexOf(mod) < 0 || order.indexOf(mod) > order.indexOf(name)) throw new Error(`打包順序錯了：${name}.js 用到 ${mod}.js，要排在它前面`);
       return `const ${what.replace(/\s+as\s+/g, ': ')} = __${mod};`;
     });
     src = src.replace(/^export\s+(const|let|async function|function|class)\s+([A-Za-z_$][\w$]*)/gm, (_, kw, id) => {

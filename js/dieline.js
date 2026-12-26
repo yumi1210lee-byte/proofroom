@@ -70,6 +70,12 @@ function pieceEdges(p) {
   return [...[pts, ...(p.slots || [])].flatMap((ring) => ring.map((q, i) => { const r = ring[(i + 1) % ring.length]; return [q[0], q[1], r[0], r[1]]; })), ...(p.slits || [])];
 }
 
+// 折盒動畫用：這幾片的刀線與折線（外側，mm）
+export const dieLines = (layout, pieces) => {
+  const at = (f) => pieces.some((p) => { const x = (f.x1 + f.x2) / 2, y = (f.y1 + f.y2) / 2; return x > p.x - 0.5 && x < p.x + p.w + 0.5 && y > p.y - 0.5 && y < p.y + p.h + 0.5; }), folds = trimFolds(layout).filter(at);
+  return { cut: cutSegments(pieces, folds), fold: folds.map((f) => [f.x1, f.y1, f.x2, f.y2]) };
+};
+
 // 圓角的四段圓弧：{ cx, cy, r, a: 起始角 }，各掃 90°
 function arcsOf(p) {
   if (!p.corners) return [];

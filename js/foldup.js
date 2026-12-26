@@ -826,6 +826,30 @@ function makePlan(d, t, look) {
   }
   // 另外一件（同一張刀模上分開的紙）沒有接在盒身上
   const onTube = (i) => { while (i !== undefined && !tube.set.has(i)) i = up[i]?.join.kind === 'fold' ? up[i].from : undefined; return i !== undefined; };
+  // 盒身的一端有哪幾片：有的帶著插舌，其他就是防塵翼；四片一樣長（A 型箱）時，接在窄面上的先收
+  const onEnd = (i) => { while (!tube.set.has(hinge[i].from)) i = hinge[i].from; return i; };
+  const ends = (q) => { const l = order.filter((i) => hinge[i]?.d && !tube.set.has(i) && tube.set.has(hinge[i].from) && Math.abs(hinge[i].angle) > 1 && hinge[i].d.dot(hinge[q].d) > 0.9), m = Math.max(...l.map((i) => cells[i].area)); return l.filter((i) => cells[i].area > 0.06 * m); }; // 很小的是鎖舌，另外處理
+  const isTuck = (i) => { const q = hinge[i].from; return tube.set.has(hinge[q]?.from) && Math.abs(Math.abs(hinge[i].angle) - 90) < 1 && Math.abs(up[i].join.u[0] * up[q].join.u[1] - up[i].join.u[1] * up[q].join.u[0]) < 0.05; };
+  const tucks = (q) => ends(q).filter((i) => order.some((k) => up[k]?.from === i && hinge[k]?.d && isTuck(k)));
+  // 接在窄的那兩面上；正方形的盒子四面一樣寬，以主面左右兩側的為準
+  const faceOf = (i) => { let a = 0; while (hinge[i]?.d && tube.set.has(hinge[i].from)) { a += hinge[i].angle; i = hinge[i].from; } return Math.round(Math.abs(a) / 90) % 2; }; // 0：和主面平行的面、1：和主面垂直的面
+  const onSide = (q) => { const l = ends(q), avg = (k) => { const g = l.filter((i) => faceOf(hinge[i].from) === k).map((i) => up[i].join.len); return g.reduce((n, v) => n + v, 0) / g.length; }, a = avg(0), b = avg(1); return a > 0 && b > 0 && faceOf(hinge[q].from) === (a < 0.95 * b ? 0 : 1); };
+  // 同一端的翼片分幾步收，才不會半路互相穿過：側邊的先，再來前後的，帶插舌的蓋子和連著大片的最後。同一步的兩片長到會疊在一起時，小的先收、大的蓋在外面
+  const steps = new Map();
+  const stepsOf = (q) => {
+    if (steps.has(q)) return steps.get(q);
+    const l = ends(q), t = tucks(q), out = [], huge = (i) => big[i] > cells[base].area * 0.45;
+    const last = (i) => t.includes(i) || (huge(i) && (!onSide(i) || (!t.length && l.every((j) => j === i || cells[i].area > 1.6 * cells[j].area)))); // 側邊的翼片再大也先收，除非只有它是蓋子
+    const deep = (i) => Math.max(1, ...[...tube.set].filter((m) => faceOf(m) !== faceOf(hinge[i].from)).map((m) => wide(cells[m], -tube.u[1], tube.u[0])));
+    for (const g of [l.filter((i) => !last(i) && onSide(i)), l.filter((i) => !last(i) && !onSide(i)), l.filter(last)]) {
+      if (!g.length) continue;
+      const r = g.map((i) => reach(cells[i], up[i].join)).sort((x, y) => y - x), lids = g.some((i) => last(i) && !t.includes(i));
+      if (g.length > 1 && !lids && r[0] + r[1] > deep(g[0]) * 1.02) for (const i of g.sort((x, y) => cells[x].area - cells[y].area || x - y)) out.push([i]); else out.push(g);
+    }
+    const m = { n: out.length, at: new Map(out.flatMap((g, k) => g.map((i) => [i, k]))) }; for (const i of l) steps.set(i, m); return m;
+  };
+  // 第幾步 → 時間。盒底收完才收上面；最後一步（上蓋）慢一點
+  const stepWin = (q, k) => { const { n, at } = stepsOf(q), i = at.get(q) ?? n - 1, [a, b] = k ? [0.54, n > 1 ? 0.7 : 0.6] : [0.31, 0.5]; if (n === 1) return k ? [0.62, 1] : [0.42, 0.64]; const s = (b - a) / (n - 1); return i < n - 1 ? [a + s * i, a + s * (i + 1)] : k ? [b, 1] : [b, 0.64]; };
   // 動作的先後：盒身先圍起來，再收小翼片，最後蓋上大片；插舌在蓋子闔上之前就先折好
   for (const i of order) {
     const h = hinge[i]; if (!h) continue;
@@ -839,10 +863,15 @@ function makePlan(d, t, look) {
     else if (feet.has(i)) h.win = wide(cells[i], -tube.u[1], tube.u[0]) < 0.6 * wide(B, -tube.u[1], tube.u[0]) ? [0.45, 0.62] : up[i].root === base && (up[i].from === base || up[up[i].from]?.from === base) ? [0.6, 0.76] : [0.72, 0.88]; // 兩側先、前後兩片再蓋上
     else if (tube && vertical && onTube(i)) {
       // 盒底（立起來時在下面的那一端）先收好，上蓋留到最後：滑桿停在中間時就是打開上蓋的樣子
-      let q = i; while (!tube.set.has(hinge[q].from)) q = hinge[q].from;
+      const q = onEnd(i);
       const a = hinge[q].d.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), ((d.turn || 0) + lead) * DEG).y, k = a < 0 ? 0 : 1;
       const cover = lid || reach(cells[q], hinge[q].join) > 0.8 * sideOf(tube, cells, q, hinge);
-      h.win = (q !== i ? [[0.4, 0.62], [0.5, 0.78]] : cover ? [[0.45, 0.68], [0.64, 1]] : [[0.32, 0.55], [0.52, 0.76]])[k];
+      if (gable && k) h.win = q !== i ? [0.5, 0.78] : cover ? [0.64, 1] : [0.52, 0.76];
+      else {
+        const w = stepWin(q, k); h.win = w;
+        if (q !== i) h.win = [w[0] - 0.08, w[0] + (w[1] - w[0]) * 0.45]; // 插舌與小翼片在蓋下來的途中先彎好
+        if (up[i].from === q && !h.set && isTuck(i)) { h.swing = 'tuck'; h.lid = q; }
+      }
       if (gable && (i === gable.cap || i === gable.flap)) h.win = i === gable.cap ? [0.74, 0.94] : [0.82, 1];
       else if (gussets.some((g) => g.T === i || g.g === i || g.g === h.from)) h.win = [0.6, 0.9];
       else if (gable && slope.has(i)) h.win = gable.ears.includes(i) ? [0.86, 1] : [0.6, 0.9]; // 提把跟著斜面同步轉，過程中一直是直立的
@@ -855,6 +884,16 @@ function makePlan(d, t, look) {
       const along = f?.join.u && Math.abs(f.join.u[0] * h.join.u[1] - f.join.u[1] * h.join.u[0]) < 0.05;
       h.win = !f ? (huge(i) ? [0.4, 0.95] : [0.08, 0.5]) : huge(i) ? [0.58, 1] : lidUp(h.from) ? [0.36, 0.6] : !along ? [0, 0.4] : [Math.min(0.5, 0.18 + 0.13 * depth[i]), Math.min(0.85, 0.42 + 0.14 * depth[i])];
     }
+  }
+  // 飛機盒、橫放的盒子：四面的牆先立，內牆翻進去，蓋子的耳朵折好，最後才蓋上蓋子。兩片蓋子會疊到時小的先蓋
+  if (!flat && !wal && !book && !zig && !folder && !tube?.poly && !(tube && vertical)) for (const R of roots) {
+    const kid = (i) => order.filter((k) => up[k]?.from === i && hinge[k]?.d), dot = (a, b) => Math.abs(up[a].join.u[0] * up[b].join.u[0] + up[a].join.u[1] * up[b].join.u[1]), under = (i) => kid(i).flatMap((k) => [k, ...under(k)]);
+    const walls = kid(R).filter((i) => Math.abs(hinge[i].angle) > 1), lids = walls.flatMap((A) => kid(A).filter((k) => dot(k, A) > 0.99 && Math.abs(hinge[A].angle + hinge[k].angle) === 180 && Math.abs(hinge[k].angle) === 90 && cells[k].area > 0.4 * cells[R].area && reach(cells[A], up[A].join) > 5));
+    if (!lids.length || lids.length > 2 || walls.some((i) => hinge[i].set || Math.abs(hinge[i].angle) !== 90) || lids.some((i) => hinge[i].set)) continue;
+    lids.sort((a, b) => cells[a].area - cells[b].area || a - b);
+    const stack = lids.length > 1 && dot(...lids) > 0.99 && lids.reduce((n, i) => n + reach(cells[i], up[i].join), 0) > 1.02 * wide(cells[R], -up[lids[0]].join.u[1], up[lids[0]].join.u[0]), span = (n) => (!stack ? [0.68, 1] : n ? [0.82, 1] : [0.62, 0.82]);
+    for (const A of walls) { hinge[A].win = [0.06, 0.4]; for (const k of under(A)) if (!lids.includes(k) && !lids.some((l) => under(l).includes(k)) && !hinge[k].set) hinge[k].win = dot(k, A) < 0.1 && up[k].from === A ? [0, 0.34] : [0.42 + 0.04 * Math.min(2, depth[k] - depth[A] - 1), 0.62]; }
+    lids.forEach((l, n) => { const [a, b] = (hinge[l].win = span(n)); for (const k of under(l)) if (!hinge[k].set) { const tuck = dot(k, l) > 0.99 && up[k].from === l && Math.abs(hinge[k].angle) === 90; hinge[k].win = tuck ? [a - 0.06, a + (b - a) * 0.45] : [a - 0.16, a]; if (tuck && !kid(l).some((e) => dot(e, l) < 0.1)) { hinge[k].swing = 'tuck'; hinge[k].lid = l; } } }); // 蓋子兩側有耳朵的，插舌多彎會撞到耳朵
   }
   // 鎖舌等對面的蓋子闔上之後才壓進去；蓋子還沒過來之前先往外掀開讓路
   if (locks.length) {
@@ -915,14 +954,25 @@ function makePlan(d, t, look) {
   // 框型的內牆（外牆、窄邊、內牆）兩頭伸出長臂：帶著長臂的先翻進去，長臂貼著隔壁的牆互相勾住，隔壁的內牆再翻進來蓋住
   if (!flat && !wal && !tube) for (const R of roots) {
     const kid = (i) => order.filter((k) => up[k]?.from === i && hinge[k]?.d), dot = (a, b) => Math.abs(up[a].join.u[0] * up[b].join.u[0] + up[a].join.u[1] * up[b].join.u[1]), mid = (i, j) => { const { b } = cells[i]; return ((b[0] + b[2]) / 2 - j.p[0]) * -j.u[1] + ((b[1] + b[3]) / 2 - j.p[1]) * j.u[0]; };
-    const walls = kid(R), rows = walls.flatMap((A) => kid(A).filter((s) => dot(s, A) > 0.99 && reach(cells[s], up[s].join) < 0.45 * reach(cells[A], up[A].join)).flatMap((s) => kid(s).filter((I) => dot(I, A) > 0.99 && reach(cells[I], up[I].join) > 0.6 * reach(cells[A], up[A].join)).map((I) => ({ A, s, I, ears: kid(I).filter((k) => dot(k, I) < 0.1 && Math.abs(hinge[k].angle) === 90 && reach(cells[k], up[k].join) > 1.2 * up[k].join.len) }))));
+    const walls = kid(R), rows = walls.flatMap((A) => kid(A).filter((s) => dot(s, A) > 0.99 && reach(cells[s], up[s].join) < 0.45 * reach(cells[A], up[A].join)).flatMap((s) => kid(s).filter((I) => dot(I, A) > 0.99 && reach(cells[I], up[I].join) > 0.6 * reach(cells[A], up[A].join)).map((I) => ({ A, s, I, ears: kid(I).filter((k) => dot(k, I) < 0.1 && Math.abs(hinge[k].angle) === 90 && reach(cells[k], up[k].join) > 0.75 * up[k].join.len) }))));
     const first = rows.filter((q) => q.ears.length), last = rows.filter((q) => !q.ears.length), lined = book && R === base && book.wall !== undefined; if (!first.length || (!last.length && !lined)) continue;
     const beside = (e, A) => dot(e, A) < 0.1 || mid(e, up[A].join) * mid(A, up[A].join) > 0; // 長臂貼著哪一面牆
     if ([...walls, ...rows.flatMap((q) => [q.s, q.I, ...q.ears])].some((i) => hinge[i].set)) continue;
     for (const i of walls) hinge[i].win = [0.04, 0.28]; for (const { A, B, P } of webs) if (walls.includes(P.to)) A.win = B.win = [0.28, 0.36];
     for (const q of first) { hinge[q.s].win = [0.34, 0.5]; hinge[q.I].win = [0.35, 0.52]; for (const k of kid(q.I)) hinge[k].win = q.ears.includes(k) ? [0, 0.22] : [0.3, 0.46]; for (const e of q.ears) { const A = walls.find((w) => dot(w, q.A) < 0.1 && beside(e, w)); if (A !== undefined) layer.set(e, { wall: A, at: 3 }); } }
     for (const q of last) { hinge[q.s].win = [0.52, 0.64]; hinge[q.I].win = [0.54, 0.68]; for (const k of kid(q.I)) hinge[k].win = [0.46, 0.6]; layer.set(q.I, { wall: q.A, at: 4 }); }
-    if (lined) { hinge[book.cover].win = [0.06, 0.32]; if (up[book.ledge].from === book.cover) hinge[book.ledge].win = [0.52, 0.64]; hinge[book.wall].win = [0.54, 0.68]; if (book.flap !== undefined) hinge[book.flap].win = [0.4, 0.52]; layer.set(book.wall, { wall: book.spine, at: 4 }); }
+    // 內襯的窄邊和封面內襯一起先折好，不然會垂到盒底下面
+    if (lined) { hinge[book.cover].win = [0.06, 0.32]; if (up[book.ledge].from === book.cover) hinge[book.ledge].win = [0.06, 0.26]; hinge[book.wall].win = [0.08, 0.28]; if (book.flap !== undefined) hinge[book.flap].win = [0, 0.16]; layer.set(book.wall, { wall: book.spine, at: 4 }); }
+  }
+  // 內牆往盒裡翻的時候，左右和前後兩對會在轉角撞在一起：還是同時翻的話，錯開成先一對、再一對
+  if (!flat && !wal && !book && !tube) for (const R of roots) {
+    const kid = (i) => order.filter((k) => up[k]?.from === i && hinge[k]?.d), dot = (a, b) => Math.abs(up[a].join.u[0] * up[b].join.u[0] + up[a].join.u[1] * up[b].join.u[1]);
+    const inner = (A) => { const go = (i, sum, off) => kid(i).filter((k) => dot(k, A) > 0.99).flatMap((k) => { const s = sum + hinge[k].angle, r = reach(cells[k], up[k].join); return Math.abs(Math.abs(s) - 180) < 1 && r > 0.4 * reach(cells[A], up[A].join) ? [k] : go(k, s, off + r); }); return go(A, 0, 0)[0]; };
+    const l = kid(R).map((A) => ({ A, I: inner(A) })).filter((q) => q.I !== undefined), one = l.filter((q) => dot(q.A, l[0].A) > 0.99), two = l.filter((q) => dot(q.A, l[0].A) < 0.1); if (!one.length || !two.length) continue;
+    if ([...l.map((q) => q.I), ...l.map((q) => q.A)].some((i) => hinge[i].set) || Math.abs(hinge[one[0].I].win[0] - hinge[two[0].I].win[0]) > 0.08) continue;
+    const under = (i) => kid(i).flatMap((k) => [k, ...under(k)]), move = (g, a, b) => { for (const { A } of g) for (const k of under(A)) if (!hinge[k].web && hinge[k].win[0] > 0.41) hinge[k].win = hinge[k].win.map((v) => a + ((v - 0.44) / 0.42) * (b - a)); };
+    const side = (g) => g.some((q) => under(q.I).some((k) => dot(k, q.I) < 0.1)); // 帶著耳朵的先翻，耳朵才會被另一對蓋住
+    const [p, q] = side(two) && !side(one) ? [two, one] : [one, two]; for (const { A } of l) hinge[A].win = [Math.min(0.06, hinge[A].win[0]), Math.min(0.4, hinge[A].win[1])]; move(p, 0.4, 0.62); move(q, 0.62, 0.86);
   }
   // 書型盒封面上下的小翼片夾在封面和內襯中間
   if (book) for (const i of order) if (up[i]?.from === book.front && i !== book.cover && hinge[i]?.d && Math.abs(hinge[i].angle) === 180) { hinge[i].win = [0, 0.12]; layer.set(i, { wall: book.front, at: 1 }); layer.set(book.cover, { wall: book.front, at: 2 }); }
@@ -1122,6 +1172,8 @@ function angles(plan, p, lid) {
     else if (h.swing === 'ledge') h.phi = ((h.angle + s * 90) * w - s * (90 - th)) * DEG;
     else if (h.swing === 'tongue') { h.w = ease(1 - th / 50, 0, 1); h.phi = h.angle * DEG * (0.12 + 0.88 * h.w) * ease(p, 0.5, 0.7); }
     else h.phi = h.angle * DEG * w;
+    // 蓋子快蓋好時插舌多彎一點、保持直直向下，才會從盒口裡面插進去
+    if (h.swing === 'tuck' && w > 0) { const l = plan.hinge[h.lid], left = Math.abs(l.angle) * DEG * (1 - ease(p, ...l.win)); h.phi += Math.sign(h.angle) * w * Math.min(left, 0.6); }
     if (h.lock) h.phi += h.lock.turn * 32 * DEG * s * ease(p, h.lock.win[0], h.lock.win[1]) * (1 - ease(p, h.lock.win[2], h.lock.win[3]));
   }
   // 牛奶盒的屋頂：斜面折 f 度時，側面三角形與角片剛好接得上的角度
@@ -1179,7 +1231,7 @@ function stackUp(plan) {
   const hits = (a, b, Ma, inv) => probe[a].some((q) => { v.set(q.x, q.y, 0).applyMatrix4(Ma).applyMatrix4(inv); return inRing(ring[b][0], v.x, v.y) && !ring[b].slice(1).some((r) => inRing(r, v.x, v.y)); });
   const touch = (a, b, M) => hits(a, b, M[a], M[b].clone().invert()) || hits(b, a, M[b], M[a].clone().invert());
   // 前後順序：信封依動作先後；其他小的在裡面
-  const outer = (a, b) => { const A = hinge[a], B = hinge[b]; if (flat && A?.win && B?.win && A.win[0] !== B.win[0]) return A.win[0] > B.win[0] ? a : b; return cells[a].area > cells[b].area * 1.001 ? a : cells[b].area > cells[a].area * 1.001 ? b : Math.min(a, b); };
+  const outer = (a, b) => { const A = hinge[a], B = hinge[b]; if (flat && A?.win && B?.win && A.win[0] !== B.win[0]) return A.win[0] > B.win[0] ? a : b; return cells[a].area > cells[b].area * 1.001 ? a : cells[b].area > cells[a].area * 1.001 ? b : A?.win && B?.win && Math.abs(A.win[0] - B.win[0]) > 0.01 ? (A.win[0] > B.win[0] ? a : b) : Math.min(a, b); }; // 一樣大的，後折的在外面
   for (let pass = 0; pass < Math.min(160, 4 * n + 20); pass++) {
     const M = place(plan, 1), N = M.map((m) => m && nor(m)); let moved = false;
     for (let a = 0; a < n && !moved; a++) for (let b = a + 1; b < n; b++) {
@@ -1219,9 +1271,14 @@ function stackUp(plan) {
 const STEPS = 7;
 // 擺放：lie 主面朝上、down 主面朝下貼著桌面、stand 主面朝前立起來；turn 是先在展開圖上轉幾度。
 // 攤平時一律外側朝上，折起來的過程才轉過去；刀模有好幾張時各自在原地轉，再一起落到桌面（z = 0）
+// 主面翻到下面：最後的方向如果差了半圈，改成往前翻（繞左右軸），中途才不會整張在桌上打轉
+function tipped(w, turn) {
+  const a = turn - 360 * Math.round(turn / 360), far = Math.abs(a) > 90.5;
+  return far ? new THREE.Euler(Math.PI * w, 0, (a - 180 * Math.sign(a)) * DEG * w) : new THREE.Euler(0, Math.PI * w, a * DEG * w);
+}
 function turnedBy(plan, p, { pose, turn = 0 }) { // 弧形折線的盒子整個一起轉
   const flip = pose === 'down', w = ease(p, 0, 0.45); if (flip || plan.side) turn += plan.lead;
-  return new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(pose === 'stand' ? (Math.PI / 2) * w : 0, flip ? Math.PI * w : 0, turn * DEG * w));
+  return new THREE.Matrix4().makeRotationFromEuler(flip ? tipped(w, turn) : new THREE.Euler(pose === 'stand' ? (Math.PI / 2) * w : 0, 0, turn * DEG * w));
 }
 function posed(plan, M, p, { pose, turn = 0 }) {
   const flip = pose === 'down' || ((plan.book || plan.wallet) && pose === 'stand'); // 書型盒立起來時封面朝前，主面（底）在後面
@@ -1229,7 +1286,7 @@ function posed(plan, M, p, { pose, turn = 0 }) {
   const w = ease(p, 0, 0.45), foot = plan.wallet && plan.hinge[plan.wallet.lowSpine]?.d,
     // 卡夾立起來打開：下片碰到桌面之後貼著桌面，底往後靠
     lean = pose === 'stand' && foot && foot.x * Math.sin(turn * DEG) + foot.y * Math.cos(turn * DEG) < -0.7 ? Math.max(0, plan.low - 90) * DEG : 0,
-    rot = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(pose === 'stand' ? (Math.PI / 2 - lean) * w : 0, flip ? Math.PI * w : 0, turn * DEG * w)), v = new THREE.Vector3(), all = new THREE.Box3();
+    rot = new THREE.Matrix4().makeRotationFromEuler(pose === 'down' ? tipped(w, turn) : new THREE.Euler(pose === 'stand' ? (Math.PI / 2 - lean) * w : 0, flip ? Math.PI * w : 0, turn * DEG * w)), v = new THREE.Vector3(), all = new THREE.Box3();
   for (const root of plan.roots) {
     const mine = plan.order.filter((i) => i === root || plan.up[i]?.root === root), flat = new THREE.Box2(), box = new THREE.Box3();
     for (const i of mine) for (const q of plan.faces[i].xy) flat.expandByPoint(q);

@@ -699,7 +699,7 @@ const creaseMat = () => (creaseMat.m ||= (() => {
   return m;
 })());
 // 所有壓痕合成一張網格，正反面各一份。lines：[{ line: [x1, y1, x2, y2], m：所在那一片的位置（攤平時不用） }]
-function creases(d, lines, t) {
+export function creases(d, lines, t) {
   const pos = [], uv = [], idx = [], hw = 0.7, v = new THREE.Vector3();
   for (const { line: [x1, y1, x2, y2], m } of lines) for (const s of [1, -1]) {
     const l = Math.hypot(x2 - x1, y2 - y1) || 1, nx = (-(y2 - y1) / l) * hw, ny = ((x2 - x1) / l) * hw, c = pos.length / 3;

@@ -468,7 +468,7 @@ function fluteMat(id, mats) {
   m.customProgramCacheKey = () => 'flute';
   return (fluteMats[id] = m);
 }
-function boarded(k) {
+export function boarded(k) {
   const f = FLUTE[k.d.flute];
   if (!f) return k;
   return { ...k, t: boardT(k.d), flute: f.period, mats: { ...k.mats, edge: fluteMat(k.d.flute, k.mats) } };
