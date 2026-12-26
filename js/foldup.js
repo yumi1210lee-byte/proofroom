@@ -870,9 +870,18 @@ function makePlan(d, t, look) {
     for (const h of hinge) if (h?.d) { h.win = wal.inside.includes(h.to) ? [0, 0.36] : [0.42, 1]; if (wallet) h.swing = h.to === wal.cover || h.to === wal.spine ? 'cover' : h.to === wal.low || h.to === wal.lowSpine ? 'low' : h.from === wal.cover && h.to !== wal.pair.get(wal.cover) ? 'tongue' : undefined; }
   }
   const webs = flat || wal || tube?.poly || gussets.length ? [] : webOf(S, up, hinge, sign);
-  // 雙層牆的夾層：一面內牆兩頭帶著耳朵，翻進去之後耳朵貼著隔壁的外牆，隔壁的內牆最後才翻進來蓋住它（角片也夾在裡面）
   const layer = new Map(); // 夾在牆裡的片 → 貼著哪一面外牆、由外往內第幾層
   for (const { A, B, P } of webs) { layer.set(A.to, { wall: P.to, at: 1 }); layer.set(B.to, { wall: P.to, at: 2 }); }
+  // 角片的斜折線是連著的：兩面牆都立好之後才能壓平，早一步折線兩邊就裂開了。高的牆原本當成盒蓋、比較晚才立，這裡提前；接在牆上的內牆等角片收好再翻進來
+  if (!flat && !wal && !book && !tube) for (const R of roots) {
+    const mine = webs.filter((w) => w.P.from === R), walls = new Set(mine.flatMap((w) => [w.P, w.Q])); if (!mine.length || ![...walls].some((h) => h.win[1] > mine[0].A.win[0] + 0.01) || [...walls].some((h) => h.set)) continue;
+    for (const h of walls) h.win = [0.05, 0.42];
+    // 同一面牆兩頭的角片長得過了中線：是卡榫，一片先貼上，另一片再壓過去勾住
+    for (const w of mine) { const { A, B, P } = w, o = mine.find((q) => q !== w && q.P === P), late = o && mine.indexOf(o) < mine.indexOf(w) && [o, w].every((q) => wide(cells[q.B.to], ...P.join.u) > 0.52 * wide(cells[P.to], ...P.join.u)); A.win = B.win = late ? [0.5, 0.64] : [0.43, 0.57]; if (late) layer.set(B.to, { wall: P.to, at: 2.5 }); }
+    const kids = (i, n) => { for (const k of order) if (up[k]?.from === i && hinge[k]?.d && !hinge[k].web && !hinge[k].set) { hinge[k].win = n ? [0.74, 0.98] : [0.66, 0.9]; kids(k, n + 1); } };
+    for (const h of walls) kids(h.to, 0);
+  }
+  // 雙層牆的夾層：一面內牆兩頭帶著耳朵，翻進去之後耳朵貼著隔壁的外牆，隔壁的內牆最後才翻進來蓋住它（角片也夾在裡面）
   if (!flat && !wal && !book && !tube) for (const R of roots) {
     const kid = (i) => order.filter((k) => up[k]?.from === i && hinge[k]?.d), dot = (a, b) => Math.abs(a.join.u[0] * b.join.u[0] + a.join.u[1] * b.join.u[1]);
     const rows = kid(R).map((A) => ({ A, I: kid(A).find((k) => Math.abs(hinge[k].angle) === 180 && dot(up[k], up[A]) > 0.99 && up[k].join.len > 0.6 * up[A].join.len) })).filter((q) => q.I !== undefined);
