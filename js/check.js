@@ -44,10 +44,12 @@ async function open(file) {
 }
 
 // 算好的畫面只留最近幾頁，頁數多時不佔記憶體
-async function shot(i) {
-  if (shots.has(i)) { const s = shots.get(i); shots.delete(i); shots.set(i, s); return s; }
-  const s = await doc.render(i);
-  s.views = {};
+// 分色版不含刀模線；改了哪些線是刀模線，分色版要重算
+async function shot(i, die) {
+  const skip = die?.on ? die.items : null, sig = skip ? [...skip].map((o) => o.i).sort((a, b) => a - b).join() : '', old = shots.get(i);
+  if (old?.sig === sig) { shots.delete(i); shots.set(i, old); return old; }
+  const s = await doc.render(i, skip, old);
+  s.views = {}; s.sig = sig;
   shots.set(i, s);
   for (const k of shots.keys()) { if (shots.size <= 4) break; if (k !== page) shots.delete(k); }
   return s;
@@ -55,7 +57,7 @@ async function shot(i) {
 // 刀模線認不出來時照一般印刷品檢查，不影響其他項目
 function dieOf(info) { try { return findDie(info, set.roles); } catch (e) { console.warn(e); return null; } }
 async function judgePage(i) {
-  const info = doc.inspect(i), r = await shot(i), die = dieOf(info), trim = die?.on ? { box: die.box, how: '刀線的外圍（展開尺寸）' } : trimOf(info, set);
+  const info = doc.inspect(i), die = dieOf(info), r = await shot(i, die), trim = die?.on ? { box: die.box, how: '刀線的外圍（展開尺寸）' } : trimOf(info, set);
   return { info, trim, die, ...judge(doc, info, r, trim, set, die) };
 }
 async function analyse(my) {
@@ -83,7 +85,7 @@ async function goPage(i) {
   if (i < 0 || i >= doc.count || i === page) return;
   page = i; picked = null;
   const my = job;
-  if (!results[i] || !shots.has(i)) { busy(`檢查第 ${i + 1} 頁`); await breathe(); try { if (results[i] && !results[i].failed) await shot(i); else results[i] = await judgePage(i); } catch (e) { console.warn(e); toast('這一頁無法顯示'); } if (my === job) busy(''); }
+  if (!results[i] || !shots.has(i)) { busy(`檢查第 ${i + 1} 頁`); await breathe(); try { if (results[i] && !results[i].failed) await shot(i, results[i].die); else results[i] = await judgePage(i); } catch (e) { console.warn(e); toast('這一頁無法顯示'); } if (my === job) busy(''); }
   if (page !== i) return;
   if (!tabs().some(([k]) => k === view)) view = 'view';
   fit(); draw();
@@ -208,7 +210,7 @@ function draw() {
   else ov.innerHTML = `<path class="out" fill-rule="evenodd" d="M${-w} ${-h}h${w * 3}v${h * 3}h${-w * 3}zM${B[0]} ${B[1]}V${B[3]}H${B[2]}V${B[1]}z"/>` + rect(B, 'bleed') + rect(grow(-3 * u), 'safe') + rect(T, 'trim') + marks.map((b) => rect(b, 'hit')).join('');
   const lg = view === 'view' && die ? LEGEND.die : LEGEND[view], box = $('#legend');
   box.hidden = !lg;
-  if (lg) box.innerHTML = typeof lg === 'function' ? lg() : lg;
+  if (lg) box.innerHTML = (typeof lg === 'function' ? lg() : lg) + (die && view === 'tac' ? '<span>刀模線不列入</span>' : '');
 }
 function renderPages() {
   const box = $('#pages');

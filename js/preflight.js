@@ -195,7 +195,7 @@ function inspectPage(page, hidden, drop = null) {
   const media = page.getMediaBox(), full = [media.x, media.y, media.x + media.width, media.y + media.height];
   let segs = 0; const layers = [];
   let budget = 400000; // 指令上限：極複雜的向量圖不讓頁面卡死
-  const push = (o) => { if (items.length < 60000 && o.box) items.push(o); };
+  const push = (o) => { if (items.length < 60000 && o.box) { o.i = items.length; items.push(o); } };
   const seen = (c) => { if (c?.spots) for (const s in c.spots) spots.add(s); return c; };
   const isHidden = (o) => { // 圖層（OCG），或多個圖層的組合（OCMD）
     if (!o) return false;
@@ -589,10 +589,18 @@ async function openPdfFile(file) {
       inspectPage(d.getPage(i), hiddenLayers(d), drop);
       return platePage(d, i, '');
     },
-    async render(i) {
+    // skip：不列入分色版的物件（刀模線不會印出來，不能算進墨量）；old：上次算好的，完稿不用再算一次
+    async render(i, skip = null, old = null) {
       const info = this.inspect(i), W = info.media[2] - info.media[0], H = info.media[3] - info.media[1], turn = info.rotate % 180 !== 0;
-      const scale = Math.min(200 / 72, 2200 / Math.max(W, H)), out = { scale, W: turn ? H : W, H: turn ? W : H };
-      for (const pass of ['', 'cmy', 'key']) out[pass || 'view'] = await raster(await platePage(doc, i, pass), scale, out);
+      const scale = Math.min(200 / 72, 2200 / Math.max(W, H)), out = old ? { ...old } : { scale, W: turn ? H : W, H: turn ? W : H };
+      let src = doc;
+      if (skip?.size) try {
+        const d = await L.PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false }), no = new Set([...skip].map((o) => o.i));
+        inspectPage(d.getPage(i), hiddenLayers(d), (o) => no.has(o.i));
+        src = d;
+      } catch (e) { console.warn(e); }
+      if (!old) out.view = await raster(await platePage(doc, i, ''), scale, out);
+      for (const pass of ['cmy', 'key']) out[pass] = await raster(await platePage(src, i, pass), scale, out);
       return out;
     },
   };
@@ -602,6 +610,7 @@ async function raster(bytes, scale, out) {
   c.width = Math.max(1, Math.round(view.width)); c.height = Math.max(1, Math.round(view.height));
   await pg.render({ canvasContext: c.getContext('2d', { willReadFrequently: true }), viewport: view, background: '#ffffff', annotationMode: 0 }).promise;
   out.toPx = (b) => { const r = view.convertToViewportRectangle(b); return [Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])]; };
+  out.toPdf = (b) => { const p = view.convertToPdfPoint(b[0], b[1]), q = view.convertToPdfPoint(b[2], b[3]); return [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])]; };
   pdf.destroy();
   return c;
 }
@@ -670,10 +679,11 @@ export function trimOf(info, set = {}, fixed = null) {
   return info.trim ? { box: m.slice(), how: '裁切框和頁面一樣大', unsure: true } : { box: inset(3 * MM), how: '檔案沒有標示成品尺寸，先當作含 3 mm 出血', unsure: true };
 }
 
-// 從分色版量墨量與單色黑面積；over：超過上限的地方（畫在總墨量圖上）
-function measure(r, trim, limit) {
+// 從分色版量墨量與單色黑面積；over：超過上限的地方（畫在總墨量圖上）。有刀模時，墨量只看刀線內與 3 mm 出血，外面的圖例不會印在成品上
+function measure(r, trim, limit, die) {
   const w = r.cmy.width, h = r.cmy.height, a = r.cmy.getContext('2d').getImageData(0, 0, w, h).data, b = r.key.getContext('2d').getImageData(0, 0, w, h).data, t = r.toPx(trim).map(Math.round);
-  const pxmm2 = (r.scale * MM) ** 2, G = Math.max(4, Math.round(r.scale * MM * 4)), cells = new Map();
+  const pxmm2 = (r.scale * MM) ** 2, G = Math.max(4, Math.round(r.scale * MM * 4)), cells = new Map(), seen = new Map(), e = 3 * r.scale * MM;
+  const used = (x, y) => { if (!die) return true; const cx = (x / G) | 0, cy = (y / G) | 0, k = cy * 1e5 + cx; if (!seen.has(k)) seen.set(k, die.hits(r.toPdf([cx * G - e, cy * G - e, (cx + 1) * G + e, (cy + 1) * G + e]))); return seen.get(k); };
   let max = 0, over = 0, kOnly = 0, ink = 0, rgb = 0, spot = 0, n = 0;
   for (let y = Math.max(0, t[1]); y < Math.min(h, t[3]); y++) for (let x = Math.max(0, t[0]); x < Math.min(w, t[2]); x++) {
     const i = (y * w + x) * 4, c = 255 - a[i], m = 255 - a[i + 1], ye = 255 - a[i + 2], k = 255 - b[i], s = c + m + ye + k;
@@ -682,8 +692,8 @@ function measure(r, trim, limit) {
     if (b[i + 1] < 128) rgb++;
     if (b[i + 2] < 250) spot++;
     if (k > 242 && c + m + ye < 26 && b[i + 1] > 128) kOnly++;
-    if (s > max) max = s;
-    if (s > limit * 2.55 + 3) { over++; const key = `${(x / G) | 0},${(y / G) | 0}`; cells.set(key, (cells.get(key) || 0) + 1); }
+    if (s > max && used(x, y)) max = s;
+    if (s > limit * 2.55 + 3 && used(x, y)) { over++; const key = `${(x / G) | 0},${(y / G) | 0}`; cells.set(key, (cells.get(key) || 0) + 1); }
   }
   return { max: Math.round(max / 2.55), over: over / pxmm2, kOnly: kOnly / Math.max(1, n), kArea: kOnly / pxmm2, ink: ink / Math.max(1, n), rgb: rgb / Math.max(1, n), spot: spot / Math.max(1, n), overBoxes: merge([...cells].filter(([, v]) => v > G * G * 0.08).map(([k]) => { const [x, y] = k.split(',').map(Number); return [x * G, y * G, (x + 1) * G, (y + 1) * G]; })) };
 }
@@ -729,7 +739,7 @@ export function judge(file, info, r, trim, set, die = null) {
   const out = [], T = trim.box, W = T[2] - T[0], H = T[3] - T[1], limit = set.limit || 300, bleed = [T[0] - 3 * MM, T[1] - 3 * MM, T[2] + 3 * MM, T[3] + 3 * MM];
   const on = info.items.filter((o) => (die ? !die.items.has(o) && die.hits(o.box) : cross(o.box, T))), texts = on.filter((o) => o.t === 'text'), images = on.filter((o) => o.t === 'image'), add = (lv, id, title, text, fix, more = {}) => out.push({ lv, id, title, text, fix, ...more });
   const boxes = (l) => l.slice(0, 400).map((o) => cross(o.box, bleed) || o.box);
-  const big = Math.max(W, H) / MM >= 500, m = r && measure(r, T, limit), rgbish = (o) => (o.sp ? o.sp.kind === 'rgb' : !!o.ink?.rgb && !o.ink.white);
+  const big = Math.max(W, H) / MM >= 500, m = r && measure(r, T, limit, die), rgbish = (o) => (o.sp ? o.sp.kind === 'rgb' : !!o.ink?.rgb && !o.ink.white);
 
   // 尺寸與出血（有刀模線時沿著刀線檢查）
   if (die) out.push(...die.judge(r));
@@ -758,8 +768,8 @@ export function judge(file, info, r, trim, set, die = null) {
   else if (texts.some((o) => o.ink && !o.ink.rgb && o.ink.k > 0.9)) add('ok', 'black4', '黑色文字', '黑字沒有用四色黑。');
 
   if (m) {
-    if (m.max > limit && m.over > 2) add('warn', 'tac', `總墨量超過 ${limit}%`, `最高 ${m.max}%，超過的面積約 ${m.over >= 100 ? `${(m.over / 100).toFixed(m.over > 1000 ? 0 : 1)} cm²` : `${Math.round(m.over)} mm²`}。墨太多會乾得慢、背面沾墨。`, '降低暗部的 C、M、Y，或轉換 CMYK 時選總墨量較低的設定檔。', { px: m.overBoxes, view: 'tac' });
-    else if (m.ink > 0.001 && m.rgb < 0.98) add('ok', 'tac', '總墨量', `最高 ${m.max}%，沒有超過 ${limit}%。`);
+    if (m.max > limit && m.over > 2) add('warn', 'tac', `總墨量超過 ${limit}%`, `最高 ${m.max}%${die ? '（不含刀模線）' : ''}，超過的面積約 ${m.over >= 100 ? `${(m.over / 100).toFixed(m.over > 1000 ? 0 : 1)} cm²` : `${Math.round(m.over)} mm²`}。墨太多會乾得慢、背面沾墨。`, '降低暗部的 C、M、Y，或轉換 CMYK 時選總墨量較低的設定檔。', { px: m.overBoxes, view: 'tac' });
+    else if (m.ink > 0.001 && m.rgb < 0.98) add('ok', 'tac', '總墨量', `最高 ${m.max}%${die ? '（不含刀模線）' : ''}，${m.max > limit ? `超過 ${limit}% 的只有不到 2 mm² 的小點，不影響印刷` : `沒有超過 ${limit}%`}。`);
     if (m.kArea > 900 && m.kOnly > 0.08) add('tip', 'kflat', '大面積只用單色黑', `約 ${Math.round(m.kOnly * 100)}% 的版面是純 K100。大面積時看起來會偏灰、不夠黑。`, '想要更深可以改用複色黑，例如 C50 M0 Y0 K100；細字與細線維持 K100。', { view: 'k' });
   }
   const hideW = on.filter((o) => o.op && o.ink?.white && !o.ink.rgb && o.t !== 'image');
