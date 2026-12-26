@@ -68,6 +68,27 @@ function trimOf(cut, fold, all, tol) {
   const free = (s) => !(hug(s[0], s[1]) && hug(s[2], s[3]) && hug((s[0] + s[2]) / 2, (s[1] + s[3]) / 2)), mine = new Set(own), fold2 = fold.filter((s) => mine.has(s) && free(s)), cut2 = cut.filter((s) => mine.has(s) && free(s));
   return { cut: [...segs, ...cut2], fold: fold2 };
 }
+// 開孔的線少畫了一小段，差一點沒圍起來（內襯上卡瓶罐的橢圓孔常見）：順著兩端的方向補一段弧，才會挖空，不會當成切口
+function mended(cut, fold, all, tol) {
+  const net = new Net(tol).add(cut), { x, y } = net, star = net.star(), out = [], used = new Set(), whole = (all[2] - all[0]) * (all[3] - all[1]), D = (a, b) => Math.hypot(x[a] - x[b], y[a] - y[b]);
+  const ends = net.ends(); if (ends.length > 400) return out;
+  for (const a of ends) {
+    if (used.has(a)) continue;
+    const far = new Map([[a, 0]]), from = new Map(), done = new Set(), q = [a];
+    while (q.length && far.size < 1500) { let k = 0; for (let i = 1; i < q.length; i++) if (far.get(q[i]) < far.get(q[k])) k = i; const [v] = q.splice(k, 1); if (done.has(v)) continue; done.add(v); for (const e of star.get(v)) { const o = e.a === v ? e.b : e.a, l = far.get(v) + D(v, o); if (!(far.get(o) <= l)) { far.set(o, l); from.set(o, v); q.push(o); } } }
+    const b = bboxOf([...far.keys()].map((v) => [x[v], y[v]])); if (far.size < 8 || far.size >= 1500 || (b[2] - b[0]) * (b[3] - b[1]) > 0.3 * whole) continue;
+    let to = -1, top = 0; for (const [v, l] of far) { const g = D(a, v); if (l > 40 && g > tol && g < 0.08 * l && (l - 6 * g > top)) { top = l - 6 * g; to = v; } }
+    if (to < 0) continue;
+    const ring = []; for (let v = to; v !== undefined; v = from.get(v)) ring.push(v);
+    let area = 0; ring.forEach((v, i) => { const o = ring[(i + 1) % ring.length]; area += (x[v] * y[o] - x[o] * y[v]) / 2; });
+    const L = far.get(to), g = D(a, to), mid = [(x[a] + x[to]) / 2, (y[a] + y[to]) / 2]; if ((4 * Math.PI * Math.abs(area)) / (L + g) ** 2 < 0.55) continue;
+    if (fold.some((s) => { const l = len(s) || 1, t = ((mid[0] - s[0]) * (s[2] - s[0]) + (mid[1] - s[1]) * (s[3] - s[1])) / (l * l); return t > 0 && t < 1 && Math.abs((mid[0] - s[0]) * (s[3] - s[1]) - (mid[1] - s[1]) * (s[2] - s[0])) / l < 1.5; })) continue; // 缺口靠著折線：是掀開的翼片
+    const dir = (v, i) => { let k = i; const s = i ? -1 : 1; while (ring[k + s] !== undefined && D(v, ring[k]) < 2) k += s; const d = D(v, ring[k]) || 1; return [((x[v] - x[ring[k]]) / d) * g, ((y[v] - y[ring[k]]) / d) * g]; }, m = dir(a, ring.length - 1), n = dir(to, 0);
+    let was = [x[a], y[a]]; for (let i = 1; i <= 8; i++) { const t = i / 8, h = [2 * t ** 3 - 3 * t * t + 1, t ** 3 - 2 * t * t + t, -2 * t ** 3 + 3 * t * t, t ** 3 - t * t], now = i === 8 ? [x[to], y[to]] : [h[0] * x[a] + h[1] * m[0] + h[2] * x[to] - h[3] * n[0], h[0] * y[a] + h[1] * m[1] + h[2] * y[to] - h[3] * n[1]]; out.push([...was, ...now]); was = now; }
+    used.add(a); used.add(to);
+  }
+  return out;
+}
 export function shapeOf(cut, fold, tol = TOL) {
   const base = { ok: false, rings: [], holes: [], folds: [], slits: [], panels: [], w: 0, h: 0, box: null, gaps: [], loose: [] };
   if (!cut.length) return base;
@@ -75,6 +96,7 @@ export function shapeOf(cut, fold, tol = TOL) {
   const all = cut.reduce((b, s) => [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])], [1e9, 1e9, -1e9, -1e9]);
   const trim = trimOf(cut, fold, all, tol); if (trim) return shapeOf(trim.cut, trim.fold, tol);
   fold = noFrames(cut, fold);
+  cut = [...cut, ...mended(cut, fold, all, tol)];
   let r = loopsOf(cut, fold, all, tol);
   // 有些刀模把黏合邊或撕線畫成折線，只靠刀線圍不起來，加上折線再試一次
   const got = (q) => q.rings.reduce((n, l) => n + areaOf(l), 0), thin = r.ok && fold.length && got(r) < (all[2] - all[0]) * (all[3] - all[1]) * 0.25; // 只圍到零星的開孔也不算
@@ -269,6 +291,25 @@ function viewOf(info) {
 }
 // 一頁的線條與外形；roles 是使用者改過的用途
 // uses：使用者改過的圖層用途 { 圖層: 代號 }（見 layers.js）
+// 折線和尺寸標註畫成同一種線，整組被當成標註：兩端都剛好落在盒角（外形的轉角或另一條折線的端點）、又橫過整片紙的，還是折線
+function hidden({ rings, folds, box: [x0, y0] }, groups) {
+  if (!folds.length) return [];
+  const edges = [...folds, ...rings.flatMap((r) => r.map((p, i) => [...p, ...r[(i + 1) % r.length]]))];
+  const knots = [...rings.flat(), ...folds.flatMap((q) => [[q[0], q[1]], [q[2], q[3]]])], near = (x, y, r = 4.2) => knots.some((k) => Math.hypot(k[0] - x, k[1] - y) < r), out = [];
+  for (const g of groups) {
+    if (g.role !== 'none' || g.lines.length > 400) continue;
+    for (const q of g.lines) {
+      const [a, b, c, e] = [q[0] - x0, q[1] - y0, q[2] - x0, q[3] - y0], l = Math.hypot(c - a, e - b); if (l < 15 || !near(a, b) || !near(c, e) || !(near(a, b, 1) || near(c, e, 1))) continue;
+      const u = (c - a) / l, v = (e - b) / l, off = (x, y) => Math.abs((x - a) * v - (y - b) * u), at = (x, y) => (x - a) * u + (y - b) * v;
+      if (![0.2, 0.5, 0.8].every((k) => rings.some((r) => inRing(r, a + (c - a) * k, b + (e - b) * k)))) continue;
+      const square = (x, y) => edges.some((f) => Math.abs((f[2] - f[0]) * u + (f[3] - f[1]) * v) < 0.03 * len(f) && len(f) > 4 && Math.min(Math.hypot(f[0] - x, f[1] - y), Math.hypot(f[2] - x, f[3] - y)) < 4.2);
+      const beside = rings.some((r) => r.some((p, i) => { const n = r[(i + 1) % r.length]; return off(...p) < 6 && off(...n) < 6 && Math.min(l, Math.max(at(...p), at(...n))) - Math.max(0, Math.min(at(...p), at(...n))) > 0.2 * l; }));
+      if (beside || !square(a, b) || !square(c, e) || folds.some((f) => off(f[0], f[1]) < 6 && off(f[2], f[3]) < 6 && Math.min(l, Math.max(at(f[0], f[1]), at(f[2], f[3]))) - Math.max(0, Math.min(at(f[0], f[1]), at(f[2], f[3]))) > 0.2 * l)) continue;
+      out.push(q);
+    }
+  }
+  return out.length > 24 ? [] : out;
+}
 export function readDie(src, i, roles = {}, uses = {}) {
   const { info, real } = src.page(i), T = viewOf(info), go = (l) => l.map((s) => [...T(s[0], s[1]), ...T(s[2], s[3])]);
   let die = findDie(info, roles), auto = null;
@@ -282,7 +323,9 @@ export function readDie(src, i, roles = {}, uses = {}) {
     if (tied(cut, fold).share > 0.55) { auto = Object.fromEntries(die.groups.map((g) => [g.key, g.role === 'mix' ? 'cut' : g.role])); die = findDie(info, auto); die.waste = true; }
   }
   if (!die) return { info, real, die: null, groups: [], parts: { list: [] }, shape: shapeOf([], []) };
-  const groups = die.groups.map((g) => ({ ...g, lines: go(g.segs) })), mix = groups.some((g) => g.role === 'mix') ? freeLoops(go(die.cut), go(die.fold)) : strays(go(die.cut), go(die.fold)), shape = shapeOf(...(die.waste ? tied(...mix).kept : mix), snapOf(die));
+  const groups = die.groups.map((g) => ({ ...g, lines: go(g.segs) })), mix = groups.some((g) => g.role === 'mix') ? freeLoops(go(die.cut), go(die.fold)) : strays(go(die.cut), go(die.fold));
+  let shape = shapeOf(...(die.waste ? tied(...mix).kept : mix), snapOf(die));
+  if (shape.ok && !die.waste && !Object.keys(roles).length) { const more = hidden(shape, groups); if (more.length) { const q = shapeOf(mix[0], [...mix[1], ...more], snapOf(die)); if (q.ok && Math.abs(q.w - shape.w) < 0.5 && Math.abs(q.h - shape.h) < 0.5) shape = q; } }
   const b = die.box, e = 2 * MM, line = lineTest(die), parts = shape.ok && die.hits ? partsOf(info.items, { inside: die.hits, covers: (q) => q[0] <= b[0] + e && q[1] <= b[1] + e && q[2] >= b[2] - e && q[3] >= b[3] - e, skip: line }) : { list: [] };
   for (const p of parts.list) p.role = uses[p.key] || p.role;
   return { info, real, die, auto, groups, shape, parts, art: hasArt(info, die, T, shape, parts) };
