@@ -653,6 +653,14 @@ function makePlan(d, t, look) {
     }
     root = -1; cells.forEach((c, i) => { if (!done.has(i) && (root < 0 || c.area > cells[root].area)) root = i; });
   }
+  // 角落的角片接在兩面牆之間，中間一條斜折線：兩半各跟著自己那面牆，不要整塊都掛在同一面牆上
+  const swap = []; for (const i of order) {
+    const a = up[i]?.from, p = up[a]?.from, j = up[i]?.join, o = up[p]?.from; if (o === undefined || !roots.includes(o) || [j, up[a].join, up[p].join].some((q) => q.kind !== 'fold')) continue;
+    const k = Math.abs(j.u[0] * up[a].join.u[0] + j.u[1] * up[a].join.u[1]); if (k < 0.2 || k > 0.98 || Math.abs(up[a].join.u[0] * up[p].join.u[0] + up[a].join.u[1] * up[p].join.u[1]) > 0.1) continue;
+    const q = joins.find((v) => v.kind === 'fold' && v.len > 5 && (v.a === i || v.b === i) && v !== j && up[v.a === i ? v.b : v.a]?.from === o && (v.a === i ? v.b : v.a) !== p); if (q) swap.push([i, q]);
+  }
+  for (const [i, q] of swap) up[i] = { join: q, from: q.a === i ? q.b : q.a, root: up[i].root };
+  if (swap.length) { const l = order.splice(0), seen = new Set(); while (l.length) { const k = l.findIndex((i) => !up[i] || seen.has(up[i].from)), [i] = l.splice(Math.max(0, k), 1); seen.add(i); order.push(i); } }
   const depth = cells.map(() => 0), sub = cells.map((c) => c.area), big = cells.map((c) => c.area);
   for (const i of order) if (up[i]) depth[i] = depth[up[i].from] + 1;
   for (const i of [...order].reverse()) if (up[i]) { const f = up[i].from; sub[f] += sub[i]; big[f] = Math.max(big[f], big[i]); }
@@ -709,6 +717,7 @@ function makePlan(d, t, look) {
     return out;
   }
   // 內牆：隔著一條窄邊（或直接對折）貼在外牆裡面的那一片
+  const main = (k) => k === base || roots.includes(k); // 一張刀模有好幾件時，每一件都有自己的底
   const inner = (i) => { const a = up[i], b = a && up[a.from], c = b && up[b.from]; return !!a && a.join.kind === 'fold' && !(vertical && tube.set.has(i)) && (hinge[i]?.def === 180 || (!!c && b.join.kind === 'fold' && b.from !== base && reach(cells[a.from], a.join) < 0.45 * Math.min(reach(cells[i], a.join), reach(cells[b.from], a.join)))); };
   const thin = (c) => (2 * c.area) / perim(c) < 0.3;
   const auto = (i) => {
@@ -728,9 +737,9 @@ function makePlan(d, t, look) {
     const skew = Math.abs(j.u[0] * axis[1] - j.u[1] * axis[0]);
     if (!tube?.poly && from !== base && skew > 0.06 && skew < 0.998) return 0; // 斜的折線多半是糊底、角片，成形後是平的
     // 雙層的牆：和外牆差不多高的內牆，對折貼回去。中間夾著很窄的雙折線時，跳過去看真正的外牆
-    const skip = (k, q) => { while (up[k] && k !== base && thin(cells[k]) && up[k].join.kind === 'fold' && Math.abs(up[k].join.u[0] * q.u[1] - up[k].join.u[1] * q.u[0]) < 0.03) k = up[k].from; return k; };
+    const skip = (k, q) => { while (up[k] && !main(k) && thin(cells[k]) && up[k].join.kind === 'fold' && Math.abs(up[k].join.u[0] * q.u[1] - up[k].join.u[1] * q.u[0]) < 0.03) k = up[k].from; return k; };
     const outer = skip(from, j), wallJ = up[outer]?.join, root = wallJ && skip(up[outer].from, wallJ), hi = reach(c, j), lo = reach(cells[outer], j), r = hi / lo;
-    if (!(vertical && tube.set.has(i)) && root === base && wallJ.kind === 'fold' && Math.abs(wallJ.u[0] * j.u[1] - wallJ.u[1] * j.u[0]) < 0.03 && r > 0.72 && (r < 1.08 || hi - lo < 0.8) && sub[i] < cells[base].area * 0.8 && lo < 0.5 * wide(B, -j.u[1], j.u[0])) return 180;
+    if (!(vertical && tube.set.has(i)) && main(root) && wallJ.kind === 'fold' && Math.abs(wallJ.u[0] * j.u[1] - wallJ.u[1] * j.u[0]) < 0.03 && r > 0.72 && (r < 1.08 || hi - lo < 0.8) && sub[i] < cells[root].area * 0.8 && lo < 0.5 * wide(cells[root], -j.u[1], j.u[0])) return 180;
     if (vertical && tube.set.has(from) && !tube.set.has(i) && skew > 0.99 && reach(c, j) > 0.9 * reach(p, j) && reach(c, j) > 3 * Math.min(...[...tube.set].map((k) => wide(cells[k], -tube.u[1], tube.u[0])).filter((v, n, l) => v > 3 && l.some((w, m) => m !== n && Math.abs(w / v - 1) < 0.12)))) return 180; // 吊卡：比盒子的厚度長得多，和背板一樣高，是對折貼到背板上的
     if (inner(from)) return -90; // 內牆的翼片往盒子裡面折，不會穿過外牆
     return 90;
@@ -861,6 +870,20 @@ function makePlan(d, t, look) {
     for (const h of hinge) if (h?.d) { h.win = wal.inside.includes(h.to) ? [0, 0.36] : [0.42, 1]; if (wallet) h.swing = h.to === wal.cover || h.to === wal.spine ? 'cover' : h.to === wal.low || h.to === wal.lowSpine ? 'low' : h.from === wal.cover && h.to !== wal.pair.get(wal.cover) ? 'tongue' : undefined; }
   }
   const webs = flat || wal || tube?.poly || gussets.length ? [] : webOf(S, up, hinge, sign);
+  // 雙層牆的夾層：一面內牆兩頭帶著耳朵，翻進去之後耳朵貼著隔壁的外牆，隔壁的內牆最後才翻進來蓋住它（角片也夾在裡面）
+  const layer = new Map(); // 夾在牆裡的片 → 貼著哪一面外牆、由外往內第幾層
+  for (const { A, B, P } of webs) { layer.set(A.to, { wall: P.to, at: 1 }); layer.set(B.to, { wall: P.to, at: 2 }); }
+  if (!flat && !wal && !book && !tube) for (const R of roots) {
+    const kid = (i) => order.filter((k) => up[k]?.from === i && hinge[k]?.d), dot = (a, b) => Math.abs(a.join.u[0] * b.join.u[0] + a.join.u[1] * b.join.u[1]);
+    const rows = kid(R).map((A) => ({ A, I: kid(A).find((k) => Math.abs(hinge[k].angle) === 180 && dot(up[k], up[A]) > 0.99 && up[k].join.len > 0.6 * up[A].join.len) })).filter((q) => q.I !== undefined);
+    for (const q of rows) q.ears = kid(q.I).filter((k) => dot(up[k], up[q.I]) < 0.1 && Math.abs(hinge[k].angle) === 90);
+    const mid = (i, j) => { const { b } = cells[i]; return ((b[0] + b[2]) / 2 - j.p[0]) * -j.u[1] + ((b[1] + b[3]) / 2 - j.p[1]) * j.u[0]; }; // 在某條折線的哪一側
+    const last = rows.filter((q) => !q.ears.length), first = rows.filter((q) => q.ears.length); if (!first.length || !last.length) continue;
+    const all = [...rows.flatMap((q) => [q.A, q.I, ...q.ears, ...kid(q.I)])]; if (all.some((i) => hinge[i].set)) continue;
+    for (const q of last) { const j = up[q.A].join; layer.set(q.I, { wall: q.A, at: 4 }); for (const e of first.flatMap((f) => f.ears)) if (mid(e, j) * mid(q.A, j) > 0) layer.set(e, { wall: q.A, at: 3 }); }
+    for (const { A, B, P } of webs) { const q = rows.find((v) => v.A === P.to); if (q) { layer.set(q.I, { wall: q.A, at: 4 }); A.win = B.win = [0.34, 0.44]; } }
+    for (const q of rows) { hinge[q.A].win = [0.04, 0.36]; hinge[q.I].win = q.ears.length ? [0.44, 0.66] : [0.68, 0.94]; for (const k of kid(q.I)) hinge[k].win = q.ears.includes(k) ? [0.2, 0.42] : [0.24, 0.46]; }
+  }
   // 盒蓋朝哪邊開：底面貼著桌面時，把盒蓋轉到後面
   const top = tube && !vertical && order.find((i) => i !== base && tube.set.has(i) && cells[i].area > cells[base].area * 0.6), t0 = { v: 0 };
   if (top) { let q = top; while (up[q].from !== base) q = up[q].from; const { x, y } = hinge[q].d; t0.v = Math.abs(y) >= Math.abs(x) ? (y > 0 ? 0 : 180) : x > 0 ? 90 : 270; }
@@ -870,7 +893,7 @@ function makePlan(d, t, look) {
   if (tube?.poly && !vertical) t0.v = order.some((i) => up[i]?.from === base && tube.set.has(i) && hinge[i].d.y > 0.7) ? 180 : 0;
   if (tube?.tent) { const i = order.find((k) => up[k]?.from === base && tube.set.has(k)), { x, y } = hinge[i].d; if (Math.abs(x) > Math.abs(y)) t0.v = x > 0 ? 270 : 90; }
   if (tube?.side) t0.v = lead;
-  const plan = { is, kind, ring: tube?.set, side: !!tube?.side, S, base, lead: t0.v, roots, order, up, hinge, depth, flat, mail, tube: !!tube, vertical, axis, t, d, book, wallet, webs, gussets, sign, gone, cup: cup.length > 0 };
+  const plan = { is, kind, ring: tube?.set, side: !!tube?.side, S, base, lead: t0.v, roots, order, up, hinge, depth, flat, mail, tube: !!tube, vertical, axis, t, d, book, wallet, webs, gussets, sign, gone, layer, cup: cup.length > 0 };
   shape(plan);
   stackUp(plan);
   if (book || wallet) tuckIn(plan);
@@ -1093,12 +1116,13 @@ function stackUp(plan) {
       if (Math.abs(pb.clone().sub(pa).dot(N[a])) > gap * 0.96) continue;
       if (hinge[b]?.from === a || hinge[a]?.from === b) continue; // 相鄰的兩片由折角隔開
       if (!touch(a, b, M)) continue;
-      const big = outer(a, b), small = big === a ? b : a, movable = (i) => !!hinge[i]?.d && Math.abs(hinge[i].angle) > 1;
+      const deep = (i, o) => { const l = plan.layer.get(i), k = plan.layer.get(o); return l && (o === l.wall || (k && k.wall === l.wall && k.at < l.at)); }, lay = deep(a, b) ? a : deep(b, a) ? b : -1; // 夾層裡的：裡面那一層往盒內讓
+      const big = lay >= 0 ? a + b - lay : outer(a, b), small = big === a ? b : a, movable = (i) => !!hinge[i]?.d && Math.abs(hinge[i].angle) > 1;
       // 讓開的那一片：不能動到主面，也不能動到對方的上游
       const folded = Math.abs(hinge[big]?.angle || 0) > 135;
-      let m = folded && movable(big) && !isUp(big, small) ? big : small; if (!movable(m) || isUp(m, m === big ? small : big)) m = m === big ? small : big;
+      let m = folded && lay < 0 && movable(big) && !isUp(big, small) ? big : small; if (!movable(m) || isUp(m, m === big ? small : big)) m = m === big ? small : big;
       if (!movable(m)) continue;
-      const o = m === a ? b : a, h = hinge[m], u = N[m].clone().multiplyScalar(Math.sign(h.angle) * (m === big ? 1 : -1)), have = (m === a ? pa.clone().sub(pb) : pb.clone().sub(pa)).dot(u), need = gap - have;
+      const o = m === a ? b : a, h = hinge[m], u = lay === m ? N[plan.layer.get(m).wall].clone().multiplyScalar(-plan.sign) : N[m].clone().multiplyScalar(Math.sign(h.angle) * (m === big ? 1 : -1)), have = (m === a ? pa.clone().sub(pb) : pb.clone().sub(pa)).dot(u), need = gap - have;
       if (need < 0.005) continue;
       const inv = new THREE.Matrix3().setFromMatrix4(M[h.from]).transpose();
       h.T.add(u.multiplyScalar(need).applyMatrix3(inv));

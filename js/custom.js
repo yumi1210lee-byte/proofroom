@@ -291,6 +291,13 @@ function viewOf(info) {
 }
 // 一頁的線條與外形；roles 是使用者改過的用途
 // uses：使用者改過的圖層用途 { 圖層: 代號 }（見 layers.js）
+// 刀線裡有一小段畫成別的顏色：兩端剛好都接在刀線的斷頭上，補回去才圍得起來
+function strayCuts(cut, groups) {
+  const net = new Net().add(cut), ends = net.ends(); if (ends.length < 2 || ends.length > 200) return [];
+  const at = (x, y) => ends.find((v) => Math.hypot(net.x[v] - x, net.y[v] - y) < 0.5), out = [];
+  for (const g of groups) if (g.role === 'none' && g.lines.length < 400) for (const q of g.lines) { if (len(q) < 3) continue; const a = at(q[0], q[1]), b = at(q[2], q[3]); if (a !== undefined && b !== undefined && a !== b) out.push(q); }
+  return out.length > 12 ? [] : out;
+}
 // 折線和尺寸標註畫成同一種線，整組被當成標註：兩端都剛好落在盒角（外形的轉角或另一條折線的端點）、又橫過整片紙的，還是折線
 function hidden({ rings, folds, box: [x0, y0] }, groups) {
   if (!folds.length) return [];
@@ -324,6 +331,7 @@ export function readDie(src, i, roles = {}, uses = {}) {
   }
   if (!die) return { info, real, die: null, groups: [], parts: { list: [] }, shape: shapeOf([], []) };
   const groups = die.groups.map((g) => ({ ...g, lines: go(g.segs) })), mix = groups.some((g) => g.role === 'mix') ? freeLoops(go(die.cut), go(die.fold)) : strays(go(die.cut), go(die.fold));
+  if (!die.waste && !Object.keys(roles).length) { const more = strayCuts(mix[0], [...groups, ...(info.dieShort || []).map((g) => ({ role: 'none', lines: go(g.segs) }))]); if (more.length) mix[0] = [...mix[0], ...more]; }
   let shape = shapeOf(...(die.waste ? tied(...mix).kept : mix), snapOf(die));
   if (shape.ok && !die.waste && !Object.keys(roles).length) { const more = hidden(shape, groups); if (more.length) { const q = shapeOf(mix[0], [...mix[1], ...more], snapOf(die)); if (q.ok && Math.abs(q.w - shape.w) < 0.5 && Math.abs(q.h - shape.h) < 0.5) shape = q; } }
   const b = die.box, e = 2 * MM, line = lineTest(die), parts = shape.ok && die.hits ? partsOf(info.items, { inside: die.hits, covers: (q) => q[0] <= b[0] + e && q[1] <= b[1] + e && q[2] >= b[2] - e && q[3] >= b[3] - e, skip: line }) : { list: [] };

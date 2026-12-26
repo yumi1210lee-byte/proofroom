@@ -98,6 +98,7 @@ export function lineGroups(info) {
   for (const g of map.values()) g.segs = tidy(g.segs);
   mend([...map.values()].filter((g) => g.len > 80 * MM && g.segs.length < 3000));
   // 太短的（標註、圖示裡的線）不可能是刀模；特別色有命名的一定留著
+  info.dieShort = [...map.values()].filter((g) => !g.name && !g.ours && g.len <= 80 * MM && g.len > 3 * MM); // 刀線裡漏了一段畫成別色的，會從這裡補（custom.js）
   return [...map.values()].filter((g) => g.name || g.ours || g.len > 80 * MM).sort((a, b) => b.len - a.len).slice(0, 12);
 }
 
