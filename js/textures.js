@@ -41,9 +41,9 @@ export const PAPERS = [
   // 珠光與金屬
   { id: 'pearl', g: 'shine', name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9, gsm: '120–300 g', use: '喜帖、邀請卡', tip: '淺色才看得出珠光，滿版深色會蓋住。' },
   { id: 'starlight', g: 'shine', name: '星幻紙', note: '珍珠光・細皺粒', color: '#e9e4da', rough: 0.36, detail: 'pearl', detailStrength: 0.06, bulk: 1.3, inkDull: 0.05, metal: 0.55, irid: 0.05, pearl: true, pearlT: 0.72, gsm: '約 285 g', use: '名片、卡片', tip: '偏暖的珍珠色，配燙金很搭。' },
-  { id: 'champagne', g: 'shine', name: '彩幻紙', note: '象牙白・細珍珠光', color: '#f3ecdf', rough: 0.36, detail: 'dust', detailStrength: 0.1, colorVar: 0.32, bulk: 1.15, inkDull: 0.05, metal: 0.45, irid: 0.1, pearl: true, pearlT: 0.6, gsm: '約 220 g', use: '喜帖、邀請卡', tip: '底色微黃，藍色與紫色印上去會稍微偏灰。' },
+  { id: 'champagne', g: 'shine', name: '彩幻紙', note: '象牙白・細珍珠光', color: '#f3ecdf', rough: 0.36, detail: 'dust', detailStrength: 0.1, colorVar: 0.26, bulk: 1.15, inkDull: 0.05, metal: 0.45, irid: 0.1, pearl: true, pearlT: 0.6, gsm: '約 220 g', use: '喜帖、邀請卡', tip: '底色微黃，藍色與紫色印上去會稍微偏灰。' },
   { id: 'lavender', g: 'shine', name: '奇幻紙', note: '淡粉紫金屬光', color: '#e2d3e4', rough: 0.36, detail: 'coated', detailStrength: 0.1, bulk: 1.2, inkDull: 0.05, metal: 0.5, irid: 0.14, pearl: true, pearlT: 1.0, gsm: '約 250 g', use: '卡片、美妝包裝', tip: '紙本身有顏色，膚色與黃色會改變。' },
-  { id: 'dazzle', g: 'shine', name: '炫光紙', note: '細金屬粉光', color: '#cfcfca', rough: 0.36, detail: 'dust', detailStrength: 0.18, colorVar: 1, bulk: 1.15, inkDull: 0.05, metal: 0.6, white: 'whites', under: '紙面的底色', gsm: '120–285 g', use: '紅包、賀卡、禮盒', tip: '有多種顏色；選深色時要鋪白墨，圖稿顏色才準。',
+  { id: 'dazzle', g: 'shine', name: '炫光紙', note: '細金屬粉光', color: '#cfcfca', rough: 0.36, detail: 'dust', detailStrength: 0.24, colorVar: 1, bulk: 1.15, inkDull: 0.05, metal: 0.6, white: 'whites', under: '紙面的底色', gsm: '120–285 g', use: '紅包、賀卡、禮盒', tip: '有多種顏色；選深色時要鋪白墨，圖稿顏色才準。',
     tones: [['銀白', '#cfcfca'], ['淡金', '#d8c08a'], ['金銅', '#bd8a4e'], ['酒紅', '#6e423a'], ['深褐', '#453a31'], ['墨綠', '#3b4128']] },
   { id: 'hide', g: 'shine', name: '金綺紙', note: '細顆粒・微光', color: '#eee8d8', rough: 0.42, detail: 'grain', detailStrength: 0.06, bulk: 1.25, inkDull: 0.07, metal: 0.35, gsm: '約 310 g', use: '名片、證書、封面', tip: '紋路加上光澤，小字建議加粗一點。' },
   { id: 'willow', g: 'shine', name: '柳葉紙', note: '銀色柳絮紋', color: '#f0ece0', rough: 0.6, detail: 'offset', detailStrength: 0.1, bulk: 1.2, inkDull: 0.08, print: { kind: 'willow', color: '#dfe0df', metal: 0.75, rough: 0.3, both: true }, gsm: '約 209 g', use: '喜帖、書衣', tip: '柳絮長短不一，斜光下才會亮起來。' },
@@ -393,7 +393,7 @@ function detailHeight(type, TILE) {
         const p = v * 40 + (pnoise(u * 10, v * 10, 10, 7) - 0.5) * 0.5 + (pnoise(u * 40, v * 40, 40, 8) - 0.5) * 0.3, on = ramp(pnoise(u * 20, v * 40, 20, 92), 0.2, 0.8);
         val = (0.5 + 0.5 * Math.sin(2 * Math.PI * p)) * (0.12 + 0.5 * on) + fbm(u, v, 128, 2, 93) * 0.24; break;
       }
-      case 'pearl': { // 星幻紙（依名片實拍）：珠光塗層下面有很細的皺粒，0.4–0.5 mm 一顆、大小不一，每顆各自反光
+      case 'pearl': { // 星幻紙（依名片實拍）：珠光塗層下面有很細的皺粒，0.3 mm 左右一顆、大小不一（一塊 16 mm，見 DETAIL_MM），每顆各自反光
         const w = (pnoise(u * 80, v * 80, 80, 81) - 0.5) * 0.009, q = (pnoise(u * 80, v * 80, 80, 85) - 0.5) * 0.009;
         val = pebble(u + w, v + q, 46, 42, 82) * 0.42 + pnoise(u * 96 + w * 40, v * 72, 24, 83) * 0.34 + pnoise(u * 24, v * 24, 24, 84) * 0.3; break;
       }
@@ -450,14 +450,14 @@ function detailShade(type, h, TILE) {
   return out;
 }
 
-// 炫光紙（彩幻紙用同一種、但淡很多）的細粉：表面是平的，佈滿 0.1–0.2 mm 的金屬粉片，每一片的朝向與深淺略有不同，少數幾片特別亮
+// 炫光紙（彩幻紙用同一種、但淡很多）的細粉：表面是平的，佈滿 0.06–0.12 mm 的金屬粉片，每一片的朝向與深淺略有不同，少數幾片特別亮
 function dustTile(N) {
-  const data = new Uint8Array(N * N * 4), px = N / 24, rnd = (k, s) => hash2(k & 1023, k >> 10, s), n = 34000;
+  const data = new Uint8Array(N * N * 4), px = N / DETAIL_MM.dust, rnd = (k, s) => hash2(k & 1023, k >> 10, s), n = 48000;
   for (let i = 0; i < N * N; i++) { data[i * 4] = data[i * 4 + 1] = 127; data[i * 4 + 2] = 255; data[i * 4 + 3] = 126; }
   for (let k = 0; k < n; k++) {
-    const star = rnd(k, 5) > 0.98, R = (0.05 + 0.055 * rnd(k, 1)) * px * (star ? 1.15 : 1), cx = rnd(k, 2) * N, cy = rnd(k, 3) * N;
+    const star = rnd(k, 5) > 0.965, R = (0.03 + 0.032 * rnd(k, 1)) * px * (star ? 1.15 : 1), cx = rnd(k, 2) * N, cy = rnd(k, 3) * N;
     const a = rnd(k, 4) * Math.PI * 2, t = Math.pow(rnd(k, 6), 1.5) * 0.6, nx = Math.cos(a) * t, ny = Math.sin(a) * t, q = 0.65 + 0.35 * rnd(k, 7), A = rnd(k, 8) * Math.PI, ca = Math.cos(A), sa = Math.sin(A);
-    const tone = star ? 0.6 : 0.5 + (rnd(k, 9) - 0.35) * 0.045;
+    const tone = star ? 0.64 : 0.5 + (rnd(k, 9) - 0.35) * 0.06;
     for (let y = Math.floor(cy - R); y <= cy + R; y++) for (let x = Math.floor(cx - R); x <= cx + R; x++) {
       const dx = x + 0.5 - cx, dy = y + 0.5 - cy, e = (dx * ca + dy * sa) / R, f = (dy * ca - dx * sa) / (R * q);
       if (e * e + f * f > 1) continue;
@@ -469,7 +469,7 @@ function dustTile(N) {
 }
 
 // 紙紋貼圖一塊的邊長（mm）；紋路尺度大的紙用大一點的一塊，才看不出重複
-const DETAIL_MM = { cloud: 64 };
+const DETAIL_MM = { cloud: 64, dust: 18, pearl: 16 };
 
 export function getDetail(type) {
   if (detailCache[type]) return detailCache[type];
@@ -769,11 +769,11 @@ export function composeSideData(o) {
   }
 
   if (pt && pt.relief) { // 壓紋的紅包紙：花紋以外的地方被壓下去，羽毛留在上面；燙金會把紋路壓平
-    const m = new Float32Array(N); for (let i = 0; i < N; i++) m[i] = Math.min(1, pt.mask[i] / 190);
-    const e = blur(m, w, h, 0.07 * ppm);
+    const m = new Float32Array(N); for (let i = 0; i < N; i++) m[i] = Math.min(1, pt.mask[i] / 200);
+    const e = blur(m, w, h, 0.05 * ppm);
     const flat = new Float32Array(N); for (const L of layers) if (/foil/.test(L.type) && L.type !== 'coldfoil') for (let i = 0; i < N; i++) if (L.mask[i] > flat[i]) flat[i] = L.mask[i];
-    const f = blur(flat, w, h, 0.15 * ppm);
-    for (let i = 0; i < N; i++) height[i] -= e[i] * pt.relief * (1 - 0.92 * Math.min(1, f[i] * 1.6));
+    const f = blur(flat, w, h, 0.3 * ppm);
+    for (let i = 0; i < N; i++) height[i] -= e[i] * pt.relief * (1 - 0.92 * Math.min(1, f[i] * 2.4));
   }
   if (o.relief) for (let i = 0; i < N; i++) height[i] += o.relief[i];
   if (o.through) for (let i = 0; i < N; i++) height[i] += o.through[i];

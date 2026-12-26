@@ -20,9 +20,10 @@ function scatter(W, H, gap, rnd, fn) {
 
 // 鳳花紋（依實體紅包袋的比例，80 × 160 mm）：圓潤的長橢圓、逗號、S 形，大小差很多，擠在一起但不相疊；
 // 之間像木刻的毛流，細線貼著每一朵繞過去、往尾端甩開。縫隙是帶細顆粒的珍珠光底（反光與凹凸見 textures.js 的 relief）。
-// 做法：先由大到小把每一朵排進空位，記下各點離輪廓多遠、毛流往哪個方向；再把細雜訊沿著毛流拉成線，離輪廓越遠線越細
-function phoenix(W, H, rnd) {
-  const S = 6.5, w = Math.ceil(W * S), h = Math.ceil(H * S), n = w * h, dir = flow(rnd), REACH = 3.2;
+// 做法：先由大到小把每一朵排進空位，記下各點離輪廓多遠、毛流往哪個方向；再把細雜訊沿著毛流拉成線，離輪廓越遠線越細。
+// 花與底的交界留到最終解析度才切，邊緣才會乾淨俐落
+function phoenix(out, W, H, rnd) {
+  const S = 7, w = Math.ceil(W * S), h = Math.ceil(H * S), n = w * h, dir = flow(rnd), REACH = 3.2;
   const own = new Float32Array(n).fill(9), cx = new Float32Array(n), sx = new Float32Array(n); // 離最近輪廓的距離（mm，內側為負）；毛流方向（兩倍角的加權和）
   const free = (x, y) => { const i = Math.round(x * S), j = Math.round(y * S); return i < 0 || j < 0 || i >= w || j >= h ? 9 : own[j * w + i]; };
   const place = (x, y, half, r) => {
@@ -49,41 +50,61 @@ function phoenix(W, H, rnd) {
   };
   for (const [gap, make] of [[6.4, () => [2.2 + rnd() * 2.6, 1.95 + rnd() * 0.75]], [4, () => [1.2 + rnd() * 1.8, 1.7 + rnd() * 0.8]], [2.2, () => [rnd() < 0.5 ? 0.5 : 1.8, 1.4 + rnd() * 0.7]]]) scatter(W, H, gap, rnd, (x, y) => place(x, y, ...make()));
   // 細雜訊（去掉大塊的起伏，線距才會平均，約 0.75 mm），沿毛流前後各拉 1.2 mm
-  const CELL = 0.29, gw = Math.ceil(W / CELL) + 3, gh = Math.ceil(H / CELL) + 3, raw = Float32Array.from({ length: gw * gh }, () => rnd() - 0.5), low = blur(raw, gw, gh, 1.15), grid = raw.map((v, i) => v - low[i]), noise = new Float32Array(n);
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const X = i / S / CELL, Y = j / S / CELL, I = X | 0, J = Y | 0, fx = X - I, fy = Y - J, p = J * gw + I; noise[j * w + i] = (grid[p] * (1 - fx) + grid[p + 1] * fx) * (1 - fy) + (grid[p + gw] * (1 - fx) + grid[p + gw + 1] * fx) * fy; }
+  const CELL = 0.25, gw = Math.ceil(W / CELL) + 3, gh = Math.ceil(H / CELL) + 3, raw = Float32Array.from({ length: gw * gh }, () => rnd() - 0.5), low = blur(raw, gw, gh, 1.15), grid = raw.map((v, i) => v - low[i]), cell = 1 / S / CELL;
+  const at = (x, y) => { const X = x * cell, Y = y * cell, I = X | 0, J = Y | 0, fx = X - I, fy = Y - J, p = J * gw + I; return (grid[p] * (1 - fx) + grid[p + 1] * fx) * (1 - fy) + (grid[p + gw] * (1 - fx) + grid[p + gw + 1] * fx) * fy; };
   const ux = new Float32Array(n), uy = new Float32Array(n);
-  for (let k = 0; k < n; k++) { const q = Math.atan2(sx[k], cx[k]) / 2; ux[k] = Math.cos(q); uy[k] = Math.sin(q); }
+  const sm = blur(sx, w, h, 2), cm = blur(cx, w, h, 2); // 兩股毛流交會的地方轉順，不留鋸齒
+  for (let k = 0; k < n; k++) { const q = Math.atan2(sm[k], cm[k]) / 2; ux[k] = Math.cos(q); uy[k] = Math.sin(q); }
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-  const c = cv.getContext('2d'), img = c.createImageData(w, h), STEP = 2, N = 4;
-  const line = new Float32Array(n);
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const k = j * w + i; if (own[k] > 2.5 || own[k] < -1.1) continue;
-    let sum = noise[k];
-    for (const s of [1, -1]) {
-      let x = i, y = j, px = ux[k] * s, py = uy[k] * s;
-      for (let m = 0; m < N; m++) {
-        x += px * STEP; y += py * STEP;
-        const I = Math.round(x), J = Math.round(y); if (I < 0 || J < 0 || I >= w || J >= h) break;
-        const p = J * w + I; sum += noise[p];
-        const o = ux[p] * px + uy[p] * py < 0 ? -1 : 1; px = ux[p] * o; py = uy[p] * o;
+  const c = cv.getContext('2d'), img = c.createImageData(w, h), STEP = 1.9, N = 4;
+  // 沿毛流平均一次：first 取自雜訊，第二次取自第一次的結果，線才會連貫、粗細均勻
+  const comb = (first) => {
+    const line = new Float32Array(n), reach = first ? N : N - 1;
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const k = j * w + i; if (own[k] > 2.8 || own[k] < -1.4) continue;
+      let sum = first ? first[k] : at(i, j), c = 1;
+      for (const s of [1, -1]) {
+        let x = i, y = j, px = ux[k] * s, py = uy[k] * s;
+        for (let m = 0; m < reach; m++) {
+          x += px * STEP; y += py * STEP;
+          const I = Math.round(x), J = Math.round(y); if (I < 0 || J < 0 || I >= w - 1 || J >= h - 1) break;
+          const p = J * w + I;
+          if (first) { const X = Math.max(0, x), Y = Math.max(0, y), a = X | 0, b = Y | 0, fx = X - a, fy = Y - b, q = b * w + a; sum += (first[q] * (1 - fx) + first[q + 1] * fx) * (1 - fy) + (first[q + w] * (1 - fx) + first[q + w + 1] * fx) * fy; }
+          else sum += at(Math.max(0, x), Math.max(0, y));
+          c++;
+          const o = ux[p] * px + uy[p] * py < 0 ? -1 : 1; px = ux[p] * o; py = uy[p] * o;
+        }
       }
+      line[k] = sum / c;
     }
-    line[k] = sum;
-  }
+    return line;
+  };
+  const line = comb(comb());
+  let dev = 0, cnt = 0; for (let k = 0; k < n; k += 7) if (own[k] > -0.5 && own[k] < 1.5) { dev += line[k] * line[k]; cnt++; }
+  const GAIN = 0.72 / Math.sqrt(dev / (cnt || 1)); // 不論長短，線的深淺都一致
+  const soft = blur(line, w, h, 1), F = new Float32Array(n); // F：正的是花、負的是底
   for (let k = 0; k < n; k++) {
-    const d = own[k]; let red = d < 0 ? 1 : 0;
-    if (d > -1 && d < 2.4) {
-      const v = (line[k] * 4 + (line[k - 1] || 0) + (line[k + 1] || 0) + (line[k - w] || 0) + (line[k + w] || 0)) / 8; // 修順取樣的毛邊
-      red = clamp((v * 1.75 + 1.2 - clamp((d + 1) / 0.75) * 1 - clamp((d + 0.2) / 2.6) * 1.05) * 2.6 + 0.5);
-    }
-    img.data[k * 4] = img.data[k * 4 + 1] = img.data[k * 4 + 2] = (1 - red) * (0.64 + rnd() * 0.32) * 255; img.data[k * 4 + 3] = 255;
+    const d = own[k];
+    F[k] = d < -1 ? 1.4 : d > 2.4 ? -1.4 : (line[k] * 0.5 + soft[k] * 0.5) * GAIN + 1.2 - clamp((d + 1) / 0.75) - clamp((d + 0.2) / 2.6) * 1.05;
+    img.data[k * 4] = img.data[k * 4 + 1] = img.data[k * 4 + 2] = clamp(F[k] / 2.8 + 0.5) * 255; img.data[k * 4 + 3] = 255;
   }
   c.putImageData(img, 0, 0);
-  return cv;
+  out.imageSmoothingQuality = 'high'; out.drawImage(cv, 0, 0, W, H);
+  const ow = out.canvas.width, oh = out.canvas.height, big = out.getImageData(0, 0, ow, oh), a = big.data, f = new Uint8Array(ow * oh);
+  for (let k = 0; k < f.length; k++) f[k] = a[k * 4];
+  for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) {
+    const k = y * ow + x, v = f[k] - 127.5; let g = v < 0 ? 1 : 0;
+    if (v > -90 && v < 90) { // 交界只留一個像素的柔邊
+      const gx = f[x < ow - 1 ? k + 1 : k] - f[x ? k - 1 : k], gy = f[y < oh - 1 ? k + ow : k] - f[y ? k - ow : k];
+      g = clamp(0.5 - v / Math.max(6, Math.sqrt(gx * gx + gy * gy) * 0.6));
+    }
+    a[k * 4] = a[k * 4 + 1] = a[k * 4 + 2] = g * (0.8 + rnd() * 0.16) * 255;
+  }
+  out.putImageData(big, 0, 0);
 }
 
 const DRAW = {
-  phoenix(c, W, H, rnd) { c.imageSmoothingQuality = 'high'; c.drawImage(phoenix(W, H, rnd), 0, 0, W, H); },
+  phoenix,
   // 楓葉紋：葉片前後相疊，每片由順著葉形的平行細線組成，一側亮、往另一側淡掉，像摺起的緞面
   maple(c, W, H, rnd) {
     const dir = flow(rnd), m = 44;
