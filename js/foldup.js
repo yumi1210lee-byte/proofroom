@@ -940,13 +940,14 @@ function hookUp(plan) {
     const inn = flat ? -sign : Math.sign(heart.get(root(h.a)).clone().sub(mid(h.a)).dot(nor(h.a))) || -sign; // 盒子裡面在這一片的哪一側
     if (!h.open) plan.above.set(h.a, h.s);
     const f = faces[h.a]; f.tip ||= { to: h.open && !h.both ? -inn : inn, k: h.both ? 1 : flat ? 1.5 : 2, with: new Set(), chain: [] }; f.tip.with.add(h.s); splitAt(f, h, plan.d);
-    for (let i of [h.a, h.s]) for (; hinge[i]?.d; i = up[i].from) if (!f.tip.chain.includes(i)) f.tip.chain.push(i);
+    for (let i of h.open && !h.both ? [] : [h.a, h.s]) for (; hinge[i]?.d; i = up[i].from) if (!f.tip.chain.includes(i)) f.tip.chain.push(i);
+    if (h.open && !h.both && !f.tip.chain.length) f.tip.chain.push(h.a); // 耳朵一折好，倒鉤就在外側，跟著牆滑進凹處
     plan.hooks.push(h);
     if (h.both || hinge[h.a].set || hinge[h.s]?.set || !hinge[h.s]?.d) continue;
     const A = l.filter((q) => q.s === h.s).map((q) => q.a), S = hinge[h.s];
-    if (h.open) { // 有長臂的牆先立好，開了切口的牆再立起來套上去
+    if (h.open) { // 牆的上緣開了凹處：這面牆先立好，帶倒鉤的牆再翻上來，倒鉤從上面滑進凹處勾住
       const w = new Set(A.map((a) => up[a].from)); if (seen.has(h.s) || [...w].some((i) => up[i]?.from !== root(i)) || S.from !== root(h.s)) continue; seen.add(h.s);
-      for (const i of A) hinge[i].win = [0.04, 0.34]; for (const i of w) hinge[i].win = [0.14, 0.56]; S.win = [0.5, 1];
+      for (const i of A) hinge[i].win = [0.04, 0.36]; S.win = [0.04, 0.42]; for (const i of w) hinge[i].win = [0.4, 1];
     } else if (!seen.has(h.s)) {
       seen.add(h.s);
       const n = nor(h.s), top = hinge.filter((q) => q?.d && q.to !== h.s && !A.includes(q.to) && cells[q.to].area > cells[h.s].area && !up[h.s] === !up[q.to] && root(q.to) === root(h.s) && q.to !== base && Math.abs(nor(q.to).dot(n)) > 0.99 && Math.abs(mid(q.to).sub(mid(h.s)).dot(n)) < 4 && !f.tip.chain.includes(q.to)), all = [S, ...A.map((a) => hinge[a]), ...(flat ? [] : top)], a = Math.min(...all.map((q) => q.win[0])), b = Math.max(...all.map((q) => q.win[1])), L = b - a;
