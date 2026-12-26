@@ -2179,7 +2179,7 @@ function prepareTextures() {
   const printOf = (k) => {
     const p = pap.print;
     if (!p || (k === 'in' && !p.both)) return null;
-    return { mask: cached(`print-${p.kind}-${k}`, () => paperPattern(p.kind, layout.W, layout.H, w, h, k === 'in')), rgb: hexToRgb(p.color), metal: p.metal, rough: p.rough };
+    return { mask: cached(`print-${p.kind}-${k}`, () => paperPattern(p.kind, layout.W, layout.H, w, h, k === 'in')), rgb: hexToRgb(p.color), metal: p.metal, rough: p.rough, relief: p.relief };
   };
   const side = (k) => ({ ...face(k), art: artData[k] ? artData[k].data : null, layers: bySide[k].map((L) => ({ type: L.type, params: L.params, mask: L.mask })) });
   const job = { w, h, ppm, lam, out: side('out'), in: side('in'), cut };

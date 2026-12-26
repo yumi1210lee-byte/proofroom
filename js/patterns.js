@@ -18,7 +18,7 @@ function scatter(W, H, gap, rnd, fn) {
   for (const p of pts) fn(...p);
 }
 
-// 鳳花紋：一撇一撇的紅色羽毛擠在一起，中心是實心的紅，越往外越被順著羽枝的細線切開（像木刻的梳線），縫隙是帶細顆粒的金色。
+// 鳳花紋：一撇一撇的紅色羽毛擠在一起，中心是實心的紅，越往外越被順著羽枝的細線切開（像木刻的梳線），縫隙是帶細顆粒的珍珠光底（反光與凹凸見 textures.js 的 relief）。
 // 梳線要跟著每根羽毛彎，用畫線的方式湊不自然，所以逐點計算；固定每 mm 8 點，再放大到需要的解析度
 function phoenix(W, H, rnd) {
   const S = 8, w = Math.ceil(W * S), h = Math.ceil(H * S), dir = flow(rnd);

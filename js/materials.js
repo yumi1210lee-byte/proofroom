@@ -140,7 +140,7 @@ function makeJob(kind, id, thumb) {
   // 有顏色的紙：插畫左半鋪白墨、右半直接印，看得出差別
   let white = null;
   if (pap.white && !R.art.bare) { white = new Float32Array(w * h); for (let i = 0; i < white.length; i++) if (i % w < w / 2 && i / w < 47 * ppm) white[i] = art.data[i * 4 + 3] / 255; }
-  const print = (flip) => (pap.print && (!flip || pap.print.both) ? { mask: paperPattern(pap.print.kind, W, H, w, h, flip), rgb: hexToRgb(pap.print.color), metal: pap.print.metal, rough: pap.print.rough } : null);
+  const print = (flip) => (pap.print && (!flip || pap.print.both) ? { mask: paperPattern(pap.print.kind, W, H, w, h, flip), rgb: hexToRgb(pap.print.color), metal: pap.print.metal, relief: pap.print.relief, rough: pap.print.rough } : null);
   const back = pap.core ? { ...pap, metal: 0, irid: 0, holo: 0, coat: 0, foil: false, rough: 0.72, color: pap.core } : pap;
   return { pap, lam, job: { w, h, ppm, lam, cut,
     out: { paper: pap, paperRGB: hexToRgb(pap.color), art: art.data, layers, white, print: print(false) },

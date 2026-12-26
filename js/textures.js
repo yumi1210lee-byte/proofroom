@@ -62,7 +62,7 @@ export const PAPERS = [
   { id: 'cloud', g: 'raw', name: '雲彩紙', note: '不規則細凹紋', color: '#f4f2ec', rough: 0.86, detail: 'cloud', detailStrength: 0.34, bulk: 1.25, inkDull: 0.13, colorVar: 0.16, white: 'none', under: '紙面的底色', gsm: '185–230 g', use: '證書、封面、名片', tip: '摺紋的位置不規則，細線與小字要避開太淺的顏色。',
     tones: [['白', '#f4f2ec'], ['米黃', '#f3e3a4'], ['淺灰', '#c3bdac'], ['黃', '#f5c518'], ['橘', '#f0a21c'], ['紅', '#b51d2f'], ['粉紅', '#eab4b6'], ['淺綠', '#c3e79c'], ['薄荷', '#b0e3dc'], ['水藍', '#a5e0ee'], ['藍', '#62b8e2'], ['紫', '#9188cb']] },
   // 紅包紙：紙的原色當底，只用在紅包袋
-  { id: 'red-phoenix', g: 'red', red: true, name: '鳳花紋', note: '金羽紋・背白', color: '#d91c0a', rough: 0.6, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'phoenix', color: '#f08a4e', metal: 0.35, rough: 0.4 } },
+  { id: 'red-phoenix', g: 'red', red: true, name: '鳳花紋', note: '壓紋・珍珠光・背白', color: '#d91c0a', rough: 0.66, spec: 0.6, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'phoenix', color: '#ea5628', metal: 0.62, rough: 0.36, relief: 0.026 } },
   { id: 'red-maple', g: 'red', red: true, name: '楓葉紋', note: '細線葉片・背白', color: '#d6261c', rough: 0.58, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'maple', color: '#f3957a', metal: 0.3, rough: 0.4 } },
   { id: 'red-strand', g: 'red', red: true, name: '金絲紋', note: '棉絲紋・背白', color: '#cf1607', rough: 0.68, detail: 'coated', detailStrength: 0.12, bulk: 1.2, inkDull: 0.06, white: 'none', core: '#f3efec', print: { kind: 'strand', color: '#f0ab78', metal: 0.3, rough: 0.42 } },
   { id: 'red-velvet', g: 'red', red: true, name: '絲絨紋', note: '素面細壓紋', color: '#c61518', rough: 0.74, detail: 'satin', detailStrength: 0.6, bulk: 1.3, inkDull: 0.08, white: 'none' },
@@ -768,6 +768,13 @@ export function composeSideData(o) {
     }
   }
 
+  if (pt && pt.relief) { // 壓紋的紅包紙：花紋以外的地方被壓下去，羽毛留在上面；燙金會把紋路壓平
+    const m = new Float32Array(N); for (let i = 0; i < N; i++) m[i] = Math.min(1, pt.mask[i] / 190);
+    const e = blur(m, w, h, 0.07 * ppm);
+    const flat = new Float32Array(N); for (const L of layers) if (/foil/.test(L.type) && L.type !== 'coldfoil') for (let i = 0; i < N; i++) if (L.mask[i] > flat[i]) flat[i] = L.mask[i];
+    const f = blur(flat, w, h, 0.15 * ppm);
+    for (let i = 0; i < N; i++) height[i] -= e[i] * pt.relief * (1 - 0.92 * Math.min(1, f[i] * 1.6));
+  }
   if (o.relief) for (let i = 0; i < N; i++) height[i] += o.relief[i];
   if (o.through) for (let i = 0; i < N; i++) height[i] += o.through[i];
   // 立體燙金轉折很急的邊緣：反光散開一點，斜看時才不會變成一排閃爍的小點
