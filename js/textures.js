@@ -42,12 +42,14 @@ export const PAPERS = [
   { id: 'champagne', g: 'shine', name: '彩幻紙', note: '淡鵝黃金屬光', color: '#eee3bf', rough: 0.36, detail: 'coated', detailStrength: 0.1, bulk: 1.15, inkDull: 0.05, metal: 0.5, irid: 0.06, pearl: true, pearlT: 0.5, gsm: '約 220 g', use: '喜帖、邀請卡', tip: '藍色與紫色印上去會偏灰。' },
   { id: 'lavender', g: 'shine', name: '奇幻紙', note: '淡粉紫金屬光', color: '#e2d3e4', rough: 0.36, detail: 'coated', detailStrength: 0.1, bulk: 1.2, inkDull: 0.05, metal: 0.5, irid: 0.14, pearl: true, pearlT: 1.0, gsm: '約 250 g', use: '卡片、美妝包裝', tip: '紙本身有顏色，膚色與黃色會改變。' },
   { id: 'dazzle', g: 'shine', name: '炫光紙', note: '反射金黃', color: '#d8b45f', rough: 0.32, detail: 'coated', detailStrength: 0.1, bulk: 1.15, inkDull: 0.05, metal: 0.75, white: 'whites', under: '金色紙面', gsm: '約 250 g', use: '紅包、賀卡、禮盒', tip: '底色深，要鋪白墨顏色才準。' },
-  { id: 'hide', g: 'shine', name: '金綺紙', note: '細密顆粒・微金屬光', color: '#eee8d8', rough: 0.42, detail: 'grain', detailStrength: 0.06, bulk: 1.25, inkDull: 0.07, metal: 0.35, gsm: '約 310 g', use: '名片、證書、封面', tip: '紋路加上光澤，小字建議加粗一點。' },
+  { id: 'hide', g: 'shine', name: '金綺紙', note: '細顆粒・微光', color: '#eee8d8', rough: 0.42, detail: 'grain', detailStrength: 0.06, bulk: 1.25, inkDull: 0.07, metal: 0.35, gsm: '約 310 g', use: '名片、證書、封面', tip: '紋路加上光澤，小字建議加粗一點。' },
   { id: 'willow', g: 'shine', name: '柳葉紙', note: '銀色柳絮紋', color: '#f0ece0', rough: 0.6, detail: 'offset', detailStrength: 0.1, bulk: 1.2, inkDull: 0.08, print: { kind: 'willow', color: '#dfe0df', metal: 0.75, rough: 0.3, both: true }, gsm: '約 209 g', use: '喜帖、書衣', tip: '柳絮長短不一，斜光下才會亮起來。' },
   { id: 'goldleaf', g: 'shine', name: '金陽紙', note: '金箔碎紋', color: '#f1e8d3', rough: 0.82, detail: 'offset', detailStrength: 0.12, bulk: 1.25, inkDull: 0.12, print: { kind: 'flake', color: '#d9ae52', metal: 0.95, rough: 0.28, both: true }, gsm: '約 120 g', use: '包裝紙、書衣、紅包', tip: '金箔的位置每一張都不同，不會剛好對到圖案。' },
-  { id: 'silver', g: 'shine', name: '銀箔卡', note: '白卡裱銀箔', color: '#bcbec1', rough: 0.17, detail: 'foil', detailStrength: 0.055, bulk: 1.05, inkDull: 0, foil: true, metal: 0.7, white: 'whites', core: '#f3f2ee', under: '銀箔', gsm: '約 300 g', use: '彩盒、卡片', tip: '直接印會有金屬色，要正常的顏色就鋪白墨。' },
-  { id: 'gold', g: 'shine', name: '金箔卡', note: '白卡裱金箔', color: '#cfa450', rough: 0.19, detail: 'foil', detailStrength: 0.055, bulk: 1.05, inkDull: 0, foil: true, metal: 0.72, white: 'whites', core: '#f3f2ee', under: '金箔', gsm: '約 300 g', use: '禮盒、賀卡', tip: '藍、綠印上去會變濁，建議鋪白墨。' },
-  { id: 'laser', g: 'shine', name: '雷射卡', note: '彩虹炫光', color: '#c3c4c9', rough: 0.16, detail: 'foil', detailStrength: 0.045, bulk: 1.05, inkDull: 0, foil: true, metal: 0.72, irid: 0.15, holo: 1, white: 'whites', core: '#f3f2ee', under: '雷射膜', gsm: '約 300 g', use: '卡牌、貼紙、美妝盒', tip: '彩虹會隨角度改變，圖文要夠大、夠深才看得清楚。' },
+  { id: 'silver', g: 'shine', name: '銀箔卡', note: '亮銀・近似鏡面', color: '#c0c1c2', rough: 0.14, detail: 'foil', detailStrength: 0.03, bulk: 1.05, inkDull: 0, foil: true, metal: 0.84, white: 'whites', core: '#f3f2ee', under: '銀箔', gsm: '約 300 g', use: '彩盒、卡片', tip: '直接印會有金屬色，要正常的顏色就鋪白墨。' },
+  { id: 'gold', g: 'shine', name: '金箔卡', note: '亮金・近似鏡面', color: '#d4ad4f', rough: 0.15, detail: 'foil', detailStrength: 0.03, bulk: 1.05, inkDull: 0, foil: true, metal: 0.84, white: 'whites', core: '#f3f2ee', under: '金箔', gsm: '約 300 g', use: '禮盒、賀卡', tip: '藍、綠印上去會變濁，建議鋪白墨。' },
+  { id: 'silver-matte', g: 'shine', name: '霧銀卡', note: '霧面・細直紋', color: '#c2c7ca', rough: 0.44, detail: 'satin', detailStrength: 0.036, bulk: 1.05, inkDull: 0, foil: 'matte', metal: 0.72, white: 'whites', core: '#f3f2ee', under: '霧銀', gsm: '約 300 g', use: '彩盒、酒盒、卡片', tip: '反光柔和，比亮銀不容易看到刮痕與指紋；要正常的顏色就鋪白墨。' },
+  { id: 'gold-matte', g: 'shine', name: '霧金卡', note: '霧面・細直紋', color: '#d0b676', rough: 0.44, detail: 'satin', detailStrength: 0.036, bulk: 1.05, inkDull: 0, foil: 'matte', metal: 0.72, white: 'whites', core: '#f3f2ee', under: '霧金', gsm: '約 300 g', use: '禮盒、賀卡、證書', tip: '有淡金也有深金，可以用紙色調整；藍、綠印上去會變濁，建議鋪白墨。' },
+  { id: 'laser', g: 'shine', name: '雷射卡', note: '彩虹炫光', color: '#c3c4c9', rough: 0.13, detail: 'foil', detailStrength: 0.016, bulk: 1.05, inkDull: 0, foil: true, metal: 0.72, irid: 0.15, holo: 1, white: 'whites', core: '#f3f2ee', under: '雷射膜', gsm: '約 300 g', use: '卡牌、貼紙、美妝盒', tip: '彩虹會隨角度改變，圖文要夠大、夠深才看得清楚。' },
   // 素材感
   { id: 'kraft', g: 'raw', name: '牛皮紙', note: '未漂白', color: '#b18c68', rough: 0.9, detail: 'kraft', detailStrength: 0.4, bulk: 1.3, inkDull: 0.16, colorVar: 0.2, white: 'whites', under: '牛皮紙', gsm: '80–350 g', use: '提袋、紙盒、吊牌', tip: '顏色會變深，白色要用白墨印。' },
   { id: 'cotton', g: 'raw', name: '棉絮紙', note: '不規則棉絮紋', color: '#cdb797', rough: 0.92, detail: 'cotton', detailStrength: 0.6, bulk: 1.35, inkDull: 0.16, colorVar: 0.13, white: 'whites', under: '棉絮紙', gsm: '約 300 g', use: '名片、吊牌、包裝', tip: '每一張的纖維分布都不一樣。' },
@@ -124,6 +126,7 @@ export function foilSwatch(id) {
 export function paperSwatch(p) {
   if (p.holo) return foilSwatch('holo');
   if (p.id === 'gold') return foilSwatch('gold');
+  if (p.foil === 'matte') { const c = hexToRgb(p.color); return `linear-gradient(135deg, ${css(c, 1.12)}, ${css(c, 0.86)})`; }
   if (p.foil) return 'linear-gradient(135deg, #f4f6f9, #a9aeb8 38%, #eef1f5 55%, #9aa0ab)';
   if (p.metal) { const c = hexToRgb(p.color); return `linear-gradient(135deg, ${css(c, 1.05)}, ${css(c, 0.9)} 48%, ${css(c, 1.08)})`; }
   if (p.print) return `radial-gradient(circle at 30% 30%, ${p.print.color} 0 9%, transparent 10%), radial-gradient(circle at 70% 62%, ${p.print.color} 0 11%, transparent 12%), ${p.color}`;
@@ -287,10 +290,10 @@ function detailHeight(type, TILE) {
         val = fib[i] * 0.4 + fbm(u, v, 160, 2, 8) * 0.5 + fbm(u, v, 40, 2, 9) * 0.35; break;
       case 'linen':
         val = linenHeight(u, v) + pnoise(u * 256, v * 256, 256, 4) * 0.08; break;
-      case 'foil': { // 裱在卡紙上的銀箔（依實拍）：近似鏡面，但底紙的纖維會透上來，形成 1 mm 以下的細皺與小凹凸，另有和緩的大片起伏
-        const crease = (n, seed) => 1 - Math.abs(pnoise(u * n + pnoise(u * 20, v * 20, 20, seed + 5) * 1.2, v * n, n, seed) * 2 - 1);
-        val = pnoise(u * 4, v * 4, 4, 15) * 1.3 + crease(34, 18) * 0.12 + crease(68, 19) * 0.1 + pnoise(u * 120, v * 120, 120, 20) * 0.06; break;
-      }
+      case 'foil': // 亮銀、亮金（依紙商色票）：近似鏡面，底紙會透出 1 mm 以下、像橘子皮的細小起伏，順著紙的方向稍長；另有很和緩的大片起伏
+        val = pnoise(u * 4, v * 4, 4, 15) * 0.7 + pnoise(u * 60, v * 30, 30, 18) * 0.11 + pnoise(u * 88, v * 44, 44, 19) * 0.07 + pnoise(u * 150, v * 150, 150, 20) * 0.02; break;
+      case 'satin': // 霧銀、霧金：順著紙的方向、很細的直紋
+        val = pnoise(u * 180, v * 20, 20, 171) * 0.2 + pnoise(u * 240, v * 60, 60, 172) * 0.2 + pnoise(u * 64, v * 16, 16, 173) * 0.18; break;
       case 'none':
         val = 0; break;
       case 'offset': // 模造、道林、黑卡、金陽與柳葉的底紙：壓光過的無塗佈紙，只有 0.2 mm 以下的細纖維和很淡的不均勻
@@ -385,7 +388,7 @@ function detailShade(type, h, TILE) {
 
 export function getDetail(type) {
   if (detailCache[type]) return detailCache[type];
-  const TILE = ['kraft', 'linen', 'foil', 'offset', 'grain'].includes(type) ? FINE : 512;
+  const TILE = ['kraft', 'linen', 'foil', 'satin', 'offset', 'grain'].includes(type) ? FINE : 512;
   const h = detailHeight(type, TILE), shade = detailShade(type, h, TILE);
   const data = new Uint8Array(TILE * TILE * 4);
   const k = 7 * (TILE / 512); // 高度轉法線的強度
@@ -799,7 +802,7 @@ const detailChunk = THREE.ShaderChunk.normal_fragment_maps.replace(
   `vec4 nmS = texture2D( normalMap, vNormalMapUv );
 	vec3 mapN = nmS.xyz * 2.0 - 1.0;
 	vec3 dN = texture2D( detailMap, vNormalMapUv * detailRepeat ).xyz * 2.0 - 1.0;
-	if ( detailWave > 0.0 ) dN.xy += mat2( 0.8, 0.6, -0.6, 0.8 ) * ( texture2D( detailMap, mat2( 0.8, 0.6, -0.6, 0.8 ) * vNormalMapUv * detailRepeat * 0.31 ).xy * 2.0 - 1.0 ) * 1.5; // 銀箔：疊一層更大的起伏，看不出重複
+	if ( detailWave > 0.0 ) dN.xy += mat2( 0.8, 0.6, -0.6, 0.8 ) * ( texture2D( detailMap, mat2( 0.8, 0.6, -0.6, 0.8 ) * vNormalMapUv * detailRepeat * 0.31 ).xy * 2.0 - 1.0 ) * 1.1 * detailWave; // 亮面的箔：疊一層更大的起伏，看不出重複
 	mapN.xy = mapN.xy * normalScale + dN.xy * detailStrength * nmS.a;`
 );
 
@@ -846,8 +849,8 @@ const holoChunk = `
     vec2 p = vViewPosition.xy;
     float hue = nv * 1.1 + p.x * 0.6 - p.y * 0.4 + 0.12 * sin( p.x * 2.1 + p.y * 1.3 );
     if ( cell > 0.005 && cell <= 0.03 ) { // 整張雷射膜：面積大，彩虹斜斜地排過去，較暗的地方也看得到
-      hue = nv * 1.6 + p.x * 1.5 - p.y * 0.9 + 0.10 * sin( p.x * 2.6 + p.y * 1.9 );
-      w = smoothstep( 0.04, 0.7, L );
+      hue = nv * 2.0 + p.x * 1.9 - p.y * 1.1 + 0.10 * sin( p.x * 2.6 + p.y * 1.9 );
+      w = 0.4 + 0.6 * smoothstep( 0.02, 0.5, L );
     }
     if ( cell > 0.03 ) { // 碎點：每一片朝不同方向，轉動時各自亮起來
       float f = 0.5 + 0.5 * cos( 6.28318 * ( cell * 7.0 + nv * 5.0 + p.x * 1.7 - p.y * 1.3 ) );
@@ -911,7 +914,7 @@ export function createPaperMaterial() {
       .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\nuniform sampler2D detailMap;\nuniform vec2 detailRepeat;\nuniform float detailStrength;\nuniform float toneStrength;\nuniform float detailWave;\nuniform float foilSpan;')
       .replace('#include <alphamap_fragment>', toneChunk + '\n#include <alphamap_fragment>')
       .replace('#include <normal_fragment_maps>', detailChunk)
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nif ( detailWave > 0.0 ) material.diffuseColor += diffuseColor.rgb * metalnessFactor * 0.4;')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nif ( detailWave > 0.0 ) material.diffuseColor += diffuseColor.rgb * metalnessFactor * 0.3;')
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + foilChunk)
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nif ( detailWave > 0.0 ) reflectedLight.directSpecular /= 1.0 + 2.5 * metalnessFactor * reflectedLight.directSpecular;')
       .replace('#include <opaque_fragment>', holoChunk + mirrorChunk + '\n#include <opaque_fragment>');
@@ -941,7 +944,7 @@ export function applySurface(mat, s, o) {
   mat.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);
   mat.userData.u.detailStrength.value = o.detailStrength;
   mat.userData.u.toneStrength.value = o.toneStrength || 0;
-  mat.userData.u.detailWave.value = o.foil ? 1 : 0;
+  mat.userData.u.detailWave.value = o.foil === 'matte' ? 0.01 : o.foil ? 1 : 0; // 霧面的箔不疊大片起伏
   mat.userData.u.foilSpan.value = Math.min(1.6, Math.max(0.32, o.span || 1));
   if (hadAlpha !== !!s.alpha || hadIrid !== !!s.irid) mat.needsUpdate = true;
   mat.needsUpdate = true;
