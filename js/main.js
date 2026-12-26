@@ -2210,7 +2210,7 @@ function applyTextures(r, bySide, w, h) {
   pp.sheen = Math.max(o.sheen, 1e-4); // 同 applySurface：避免換上膜時重新編譯
   pp.userData.u.detailMap.value = o.detailTex;
   pp.userData.u.dustOn.value = o.detailTex.userData.dust;
-  pp.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);
+  pp.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY).multiplyScalar(o.detailTex.userData.scale);
   pp.userData.u.detailStrength.value = o.detailStrength * (lam.detailMul ?? 1);
   pp.userData.u.toneStrength.value = pap.colorVar || 0;
   pp.needsUpdate = true;

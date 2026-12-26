@@ -59,7 +59,8 @@ export const PAPERS = [
     tones: [['米黃', '#e6dcc0'], ['淺棕', '#bfb297'], ['灰白', '#d9dad5'], ['白', '#efeff0']] },
   { id: 'recycled', g: 'raw', name: '再生紙', note: '細纖維・零星雜點', color: '#b7b6b0', rough: 0.95, spec: 0.5, detail: 'speck', detailStrength: 0.16, bulk: 1.3, inkDull: 0.16, colorVar: 0.13, print: { kind: 'mote', color: '#2f2c28', metal: 0, rough: 0.95, both: true }, white: 'whites', under: '再生紙', gsm: '70–400 g', use: '名片、吊牌、環保包裝', tip: '底色會讓圖稿變深，黑色與單色印刷最耐看。',
     tones: [['灰', '#b7b6b0'], ['暖灰', '#c8c5b8'], ['土色', '#cdab78'], ['米白', '#e8e2d2']] },
-  { id: 'cloud', g: 'raw', name: '雲彩紙', note: '流線雲紋', color: '#efeade', rough: 0.86, detail: 'cloud', detailStrength: 0.4, bulk: 1.25, inkDull: 0.13, colorVar: 0.05, gsm: '約 230 g', use: '證書、封面、卡片', tip: '紙色深淺不均，是它的特色。' },
+  { id: 'cloud', g: 'raw', name: '雲彩紙', note: '不規則細摺紋', color: '#f4f2ec', rough: 0.86, detail: 'cloud', detailStrength: 0.34, bulk: 1.25, inkDull: 0.13, colorVar: 0.05, gsm: '185–230 g', use: '證書、封面、名片', tip: '摺紋的位置不規則，細線與小字要避開太淺的顏色。',
+    tones: [['白', '#f4f2ec'], ['米黃', '#f3e3a4']] },
   // 紅包紙：紙的原色當底，只用在紅包袋
   { id: 'red-phoenix', g: 'red', red: true, name: '鳳花紋', note: '金羽紋・背白', color: '#d91c0a', rough: 0.6, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'phoenix', color: '#f08a4e', metal: 0.35, rough: 0.4 } },
   { id: 'red-maple', g: 'red', red: true, name: '楓葉紋', note: '細線葉片・背白', color: '#d6261c', rough: 0.58, detail: 'coated', detailStrength: 0.08, bulk: 1.15, inkDull: 0.05, white: 'none', core: '#f3efec', print: { kind: 'maple', color: '#f3957a', metal: 0.3, rough: 0.4 } },
@@ -195,6 +196,14 @@ function pnoise(x, y, P, seed) {
   const m = (a) => ((a % P) + P) % P;
   const a = hash2(m(xi), m(yi), seed), b = hash2(m(xi + 1), m(yi), seed);
   const c = hash2(m(xi), m(yi + 1), seed), d = hash2(m(xi + 1), m(yi + 1), seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+// 斜向拉長的雜訊：整塊橫向 nx 格、直向 ny 格，每橫跨一塊往下錯 skew 格，仍然無縫
+function skewNoise(x, y, nx, ny, skew, seed) {
+  const at = (i, j) => { const k = Math.floor(i / nx); return hash2(i - k * nx, (((j + k * skew) % ny) + ny) % ny, seed); };
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = at(xi, yi), b = at(xi + 1, yi), c = at(xi, yi + 1), d = at(xi + 1, yi + 1);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
@@ -362,8 +371,14 @@ function detailHeight(type, TILE) {
       }
       case 'cotton': // 棉絮紙（依紙樣實拍）：很細的短纖維壓出來的淺皺紋
         val = fib[i] * 0.55 + fbm(u, v, 90, 2, 111) * 0.5 + fbm(u, v, 30, 2, 112) * 0.3; break;
-      case 'cloud': // 雲彩紙：表面平滑，主要是紙色的深淺
-        val = fbm(u, v, 48, 3, 121) * 0.5 + fbm(u, v, 128, 2, 122) * 0.25; break;
+      case 'cloud': { // 雲彩紙（依紙樣實拍）：像皮革，一叢一叢、大致同方向的不規則細摺紋，中間留著平滑的地方。一塊 64 mm（見 DETAIL_MM）
+        const w = (fbm(u, v, 7, 2, 121) - 0.5) * 6, q = (pnoise(u * 70, v * 70, 70, 122) - 0.5) * 0.75;
+        const crease = (n, k) => Math.max(0, 1 - Math.abs(n - 0.5) * k), part = (P, seed, a, b) => ramp(fbm(u, v, P, 3, seed), a, b);
+        const fine = crease(skewNoise(u * 22, v * 96 - u * 38 + w + q, 22, 96, 38, 123), 5) * (0.12 + 0.88 * part(8, 124, 0.4, 0.68));
+        const deep = crease(skewNoise(u * 8, v * 30 - u * 11 + w * 0.6 + q * 0.5, 8, 30, 11, 125), 9) * part(6, 126, 0.5, 0.68);
+        const cross = crease(skewNoise(v * 7, u * 34 - v * 9 + w * 0.5 + q * 0.4, 7, 34, 9, 127), 7) * part(5, 128, 0.56, 0.72);
+        val = 0.9 - fine * 0.4 - deep * 0.5 - cross * 0.4 + (skewNoise(u * 60, v * 190 - u * 76 + w * 2, 60, 190, 76, 130) - 0.5) * 0.16 + (fbm(u, v, 200, 2, 129) - 0.5) * 0.08; break;
+      }
       case 'satin': { // 絲絨紋（紅包紙）：很細、略斜的短橫紋，像緞面的織理
         const s = v * 100 + u * 30 + (pnoise(u * 20, v * 20, 20, 81) - 0.5) * 1.6;
         val = (0.5 + 0.5 * Math.sin(2 * Math.PI * s)) * (0.25 + 0.75 * pnoise(u * 60, v * 60, 60, 82)) * 0.55 + pnoise(u * 160, v * 160, 160, 83) * 0.25; break;
@@ -383,13 +398,7 @@ function detailShade(type, h, TILE) {
   if (!['kraft', 'speck', 'linen', 'cotton', 'cloud'].includes(type)) return null;
   const out = new Float32Array(TILE * TILE);
   if (type === 'linen') { for (let i = 0; i < out.length; i++) out[i] = (h[i] - 0.4) * 2; return out; }
-  if (type === 'cloud') { // 順著同一個方向流動的雲紋
-    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
-      const u = x / TILE, v = y / TILE, g = fbm(u, v, 3, 2, 131) * 2.4;
-      out[y * TILE + x] = (ramp(pnoise(u * 3 + g, v * 9 + g * 0.6, 3, 132), 0.2, 0.8) - 0.5) * 2.4 + (fbm(u, v, 48, 2, 133) - 0.5) * 0.7;
-    }
-    return out;
-  }
+  if (type === 'cloud') { for (let i = 0; i < out.length; i++) out[i] = Math.min(0, h[i] - 0.85) * 2.4; return out; } // 摺紋裡稍微深一點
   if (type === 'cotton') { // 底色只有很淡的深淺；種子與草絲是另外散佈的（patterns.js 的 seed）
     const lite = fiberLayer(5000, 10, 40, 1.6, 83, TILE, 0.25), deep = fiberLayer(2600, 12, 60, 1.3, 89, TILE, 0.1);
     for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) out[y * TILE + x] = (fbm(x / TILE, y / TILE, 20, 3, 141) - 0.5) * 0.9 + lite[y * TILE + x] * 0.8 - deep[y * TILE + x] * 1.1;
@@ -430,12 +439,15 @@ function dustTile(N) {
   return data;
 }
 
+// 紙紋貼圖一塊的邊長（mm）；紋路尺度大的紙用大一點的一塊，才看不出重複
+const DETAIL_MM = { cloud: 64 };
+
 export function getDetail(type) {
   if (detailCache[type]) return detailCache[type];
-  const TILE = ['kraft', 'linen', 'foil', 'satin', 'offset', 'grain', 'dust', 'pearl', 'cotton', 'speck'].includes(type) ? FINE : 512, dust = type === 'dust';
+  const TILE = ['kraft', 'linen', 'foil', 'satin', 'offset', 'grain', 'dust', 'pearl', 'cotton', 'speck', 'cloud'].includes(type) ? FINE : 512, dust = type === 'dust';
   const h = dust ? null : detailHeight(type, TILE), shade = dust ? null : detailShade(type, h, TILE);
   const data = dust ? dustTile(TILE) : new Uint8Array(TILE * TILE * 4);
-  const k = 7 * (TILE / 512); // 高度轉法線的強度
+  const mm = DETAIL_MM[type] || TILE_MM, k = 7 * (TILE / 512) * (TILE_MM / mm); // 高度轉法線的強度
   if (!dust) for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
     const xl = (x + TILE - 1) % TILE, xr = (x + 1) % TILE, yu = (y + TILE - 1) % TILE, yd = (y + 1) % TILE;
     const dx = (h[y * TILE + xr] - h[y * TILE + xl]) * k;
@@ -449,6 +461,7 @@ export function getDetail(type) {
   }
   const tex = new THREE.DataTexture(data, TILE, TILE);
   tex.userData.dust = dust ? 1 : 0;
+  tex.userData.scale = TILE_MM / mm;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -992,7 +1005,7 @@ export function applySurface(mat, s, o) {
   mat.specularIntensity = o.spec ?? 1;
   mat.sheen = Math.max(o.sheen, 1e-4); mat.sheenRoughness = 0.85; mat.sheenColor.set(0xffffff); // 觸感膜只要極淡的絨光，太強會像塑膠
   mat.userData.u.detailMap.value = o.detailTex;
-  mat.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);
+  mat.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY).multiplyScalar(o.detailTex.userData.scale);
   mat.userData.u.detailStrength.value = o.detailStrength;
   mat.userData.u.toneStrength.value = o.toneStrength || 0;
   mat.userData.u.dustOn.value = o.detailTex.userData.dust || 0;
