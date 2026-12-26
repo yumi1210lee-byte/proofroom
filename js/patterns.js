@@ -120,6 +120,18 @@ const DRAW = {
     scatter(W, H, 6, rnd, (x, y) => { if (rnd() < 0.55) wisp(x, y, R(0, TAU), R(0.8, 3.6), R(0.07, 0.2), R(-0.4, 0.4), R(0.2, 0.6)); });
   },
   // 金箔碎紋：不規則的箔片，加上很細的金粉
+  // 棉絮紙：融在紙裡的草籽與草絲。大多是 0.3–0.8 mm 的小段，夾雜一些細點與 2–5 mm、很淡的細絲
+  seed(c, W, H, rnd) {
+    c.strokeStyle = c.fillStyle = '#fff'; c.lineCap = 'round';
+    const bit = (x, y, len, wide, alpha, bend) => {
+      const a = rnd() * TAU, dx = Math.cos(a) * len / 2, dy = Math.sin(a) * len / 2, b = (rnd() - 0.5) * len * bend;
+      c.globalAlpha = alpha; c.lineWidth = wide; c.beginPath(); c.moveTo(x - dx, y - dy); c.quadraticCurveTo(x - dy / len * 2 * b, y + dx / len * 2 * b, x + dx, y + dy); c.stroke();
+    };
+    scatter(W, H, 7, rnd, (x, y) => { if (rnd() < 0.62) bit(x, y, 0.25 + rnd() * rnd() * 0.75, 0.09 + rnd() * 0.11, 0.3 + rnd() * 0.6, 0.5); }); // 草籽
+    scatter(W, H, 5.5, rnd, (x, y) => { if (rnd() < 0.7) bit(x, y, 1.2 + rnd() * rnd() * 4, 0.035 + rnd() * 0.035, 0.18 + rnd() * 0.32, 0.9); }); // 細絲
+    scatter(W, H, 26, rnd, (x, y) => { if (rnd() < 0.7) { const a0 = 0.3 + rnd() * 0.25, L = 1.2 + rnd() * 1.6; bit(x, y, L, 0.14 + rnd() * 0.1, a0, 0.4); } }); // 較粗的草屑
+    for (let i = 0, n = W * H * 0.05; i < n; i++) { c.globalAlpha = 0.2 + rnd() * 0.5; c.beginPath(); c.arc(rnd() * W, rnd() * H, 0.03 + rnd() * 0.05, 0, TAU); c.fill(); } // 細點
+  },
   flake(c, W, H, rnd) {
     c.fillStyle = '#fff';
     scatter(W, H, 11, rnd, (x, y) => {

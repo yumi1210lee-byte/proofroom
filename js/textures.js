@@ -55,7 +55,8 @@ export const PAPERS = [
   { id: 'laser', g: 'shine', name: '雷射卡', note: '彩虹炫光', color: '#c3c4c9', rough: 0.13, detail: 'foil', detailStrength: 0.016, bulk: 1.05, inkDull: 0, foil: true, metal: 0.72, irid: 0.15, holo: 1, white: 'whites', core: '#f3f2ee', under: '雷射膜', gsm: '約 300 g', use: '卡牌、貼紙、美妝盒', tip: '彩虹會隨角度改變，圖文要夠大、夠深才看得清楚。' },
   // 素材感
   { id: 'kraft', g: 'raw', name: '牛皮紙', note: '未漂白', color: '#b18c68', rough: 0.9, detail: 'kraft', detailStrength: 0.4, bulk: 1.3, inkDull: 0.16, colorVar: 0.2, white: 'whites', under: '牛皮紙', gsm: '80–350 g', use: '提袋、紙盒、吊牌', tip: '顏色會變深，白色要用白墨印。' },
-  { id: 'cotton', g: 'raw', name: '棉絮紙', note: '不規則棉絮紋', color: '#cdb797', rough: 0.92, detail: 'cotton', detailStrength: 0.6, bulk: 1.35, inkDull: 0.16, colorVar: 0.13, white: 'whites', under: '棉絮紙', gsm: '約 300 g', use: '名片、吊牌、包裝', tip: '每一張的纖維分布都不一樣。' },
+  { id: 'cotton', g: 'raw', name: '棉絮紙', note: '細纖維・草籽點', color: '#e6dcc0', rough: 0.95, spec: 0.5, detail: 'cotton', detailStrength: 0.2, bulk: 1.35, inkDull: 0.16, colorVar: 0.1, print: { kind: 'seed', color: '#5d4f33', metal: 0, rough: 0.95, both: true }, white: 'whites', under: '棉絮紙', gsm: '約 300 g', use: '名片、吊牌、包裝', tip: '草籽的位置每一張都不同，小字旁邊要留意。',
+    tones: [['米黃', '#e6dcc0'], ['淺棕', '#bfb297'], ['灰白', '#d9dad5'], ['白', '#efeff0']] },
   { id: 'recycled', g: 'raw', name: '再生紙', note: '含纖維雜點', color: '#e8e2d2', rough: 0.9, detail: 'speck', detailStrength: 0.55, bulk: 1.3, inkDull: 0.16, colorVar: 0.05, gsm: '70–300 g', use: '環保品牌、筆記本', tip: '雜點會出現在淺色與照片的亮部。' },
   { id: 'cloud', g: 'raw', name: '雲彩紙', note: '流線雲紋', color: '#efeade', rough: 0.86, detail: 'cloud', detailStrength: 0.4, bulk: 1.25, inkDull: 0.13, colorVar: 0.05, gsm: '約 230 g', use: '證書、封面、卡片', tip: '紙色深淺不均，是它的特色。' },
   // 紅包紙：紙的原色當底，只用在紅包袋
@@ -133,6 +134,7 @@ export function paperSwatch(p) {
   if (p.foil === 'matte') { const c = hexToRgb(p.color); return `linear-gradient(135deg, ${css(c, 1.12)}, ${css(c, 0.86)})`; }
   if (p.foil) return 'linear-gradient(135deg, #f4f6f9, #a9aeb8 38%, #eef1f5 55%, #9aa0ab)';
   if (p.metal) { const c = hexToRgb(p.color); return `linear-gradient(135deg, ${css(c, 1.05)}, ${css(c, 0.9)} 48%, ${css(c, 1.08)})`; }
+  if (p.print?.kind === 'seed') return `radial-gradient(circle at 30% 35%, ${p.print.color} 0 4%, transparent 6%), radial-gradient(circle at 72% 60%, ${p.print.color} 0 4%, transparent 6%), radial-gradient(circle at 42% 80%, ${p.print.color} 0 3%, transparent 5%), ${p.color}`;
   if (p.print) return `radial-gradient(circle at 30% 30%, ${p.print.color} 0 9%, transparent 10%), radial-gradient(circle at 70% 62%, ${p.print.color} 0 11%, transparent 12%), ${p.color}`;
   return p.color;
 }
@@ -295,7 +297,7 @@ function detailHeight(type, TILE) {
   const maze = type === 'fine' && mazeLayer(TILE);
   const h = new Float32Array(TILE * TILE);
   const fib = type === 'fiber' || type === 'speck' ? fiberLayer(900, 8, 26, 0.8, 11)
-    : type === 'offset' ? fiberLayer(5200, 6, 24, 0.8, 19, TILE, 0.2) : type === 'kraft' ? fiberLayer(9000, 6, 28, 0.9, 23, TILE, 0.3) : type === 'cotton' ? fiberLayer(1500, 14, 60, 1.1, 29, TILE) : null;
+    : type === 'offset' ? fiberLayer(5200, 6, 24, 0.8, 19, TILE, 0.2) : type === 'kraft' ? fiberLayer(9000, 6, 28, 0.9, 23, TILE, 0.3) : type === 'cotton' ? fiberLayer(9000, 10, 36, 2, 29, TILE, 0.25) : null;
   for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
     const u = x / TILE, v = y / TILE, i = y * TILE + x;
     let val;
@@ -355,8 +357,8 @@ function detailHeight(type, TILE) {
         const q = v * 76, row = Math.floor(q), px = u * 66 + (row % 2) * 0.5, col = Math.floor(px), k = 0.65 + 0.35 * hash2(col % 66, row, 101);
         val = Math.pow(Math.abs(Math.sin(Math.PI * px) * Math.sin(Math.PI * q)), 0.7) * k * 0.6 + fbm(u, v, 128, 2, 103) * 0.14; break;
       }
-      case 'cotton': // 棉絮紙：成團的長纖維
-        val = fib[i] * 0.75 + fbm(u, v, 12, 3, 111) * 0.35 + fbm(u, v, 96, 2, 112) * 0.35; break;
+      case 'cotton': // 棉絮紙（依紙樣實拍）：很細的短纖維壓出來的淺皺紋
+        val = fib[i] * 0.55 + fbm(u, v, 90, 2, 111) * 0.5 + fbm(u, v, 30, 2, 112) * 0.3; break;
       case 'cloud': // 雲彩紙：表面平滑，主要是紙色的深淺
         val = fbm(u, v, 48, 3, 121) * 0.5 + fbm(u, v, 128, 2, 122) * 0.25; break;
       case 'satin': { // 絲絨紋（紅包紙）：很細、略斜的短橫紋，像緞面的織理
@@ -385,9 +387,9 @@ function detailShade(type, h, TILE) {
     }
     return out;
   }
-  if (type === 'cotton') {
-    const lite = fiberLayer(1500, 14, 60, 1.1, 29, TILE), deep = fiberLayer(900, 10, 46, 1, 83, TILE);
-    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) out[y * TILE + x] = (fbm(x / TILE, y / TILE, 8, 3, 141) - 0.5) * 1.6 + lite[y * TILE + x] * 2 - deep[y * TILE + x] * 2.2;
+  if (type === 'cotton') { // 底色只有很淡的深淺；種子與草絲是另外散佈的（patterns.js 的 seed）
+    const lite = fiberLayer(5000, 10, 40, 1.6, 83, TILE, 0.25), deep = fiberLayer(2600, 12, 60, 1.3, 89, TILE, 0.1);
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) out[y * TILE + x] = (fbm(x / TILE, y / TILE, 20, 3, 141) - 0.5) * 0.9 + lite[y * TILE + x] * 0.8 - deep[y * TILE + x] * 1.1;
     return out;
   }
   const kraft = type === 'kraft';
@@ -427,7 +429,7 @@ function dustTile(N) {
 
 export function getDetail(type) {
   if (detailCache[type]) return detailCache[type];
-  const TILE = ['kraft', 'linen', 'foil', 'satin', 'offset', 'grain', 'dust', 'pearl'].includes(type) ? FINE : 512, dust = type === 'dust';
+  const TILE = ['kraft', 'linen', 'foil', 'satin', 'offset', 'grain', 'dust', 'pearl', 'cotton'].includes(type) ? FINE : 512, dust = type === 'dust';
   const h = dust ? null : detailHeight(type, TILE), shade = dust ? null : detailShade(type, h, TILE);
   const data = dust ? dustTile(TILE) : new Uint8Array(TILE * TILE * 4);
   const k = 7 * (TILE / 512); // 高度轉法線的強度
