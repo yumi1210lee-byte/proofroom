@@ -3,12 +3,12 @@
 //   phys    檔案本身的實際尺寸（mm，只有 PDF 有）
 //   vector  來源是向量檔，不檢查解析度
 //   pdf     { file, page, pages }：原始檔與目前使用的頁碼，換頁時重新轉成圖
-import { aiToPdf } from './aifile.js';
+import { aiToPdf, isPlainAi } from './aifile.js';
 
 const PDF_BASE = './vendor/pdfjs-4.10.38/';
 const PT = 25.4 / 72; // PDF 的 1 pt
 
-export const ART_ACCEPT = 'image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,.pdf,.ai,.svg';
+export const ART_ACCEPT = 'image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,.pdf,.ai,.eps,.svg';
 export const FITS = { cover: '填滿（多的裁掉）', contain: '完整放入（留白露紙色）', stretch: '拉伸對齊', actual: '實際尺寸（置中）' };
 
 const toImage = (blob) => new Promise((res, rej) => {
@@ -74,7 +74,7 @@ async function loadSvg(file) {
 export async function loadArt(file, page = 1) {
   const ext = (file.name || '').toLowerCase().split('.').pop();
   const head = new TextDecoder('latin1').decode(await file.slice(0, 1024).arrayBuffer());
-  if (head.includes('%PDF-')) return loadPdfPage(file, page);
+  if (head.includes('%PDF-') || ((ext === 'ai' || ext === 'eps') && await isPlainAi(file))) return loadPdfPage(file, page);
   if (ext === 'ai' && !/^image\/(png|svg)/.test(file.type)) throw new Error('這個 AI 檔沒有 PDF 內容。請在 Illustrator 另存時勾選「建立 PDF 相容檔案」，或存成 PDF。');
   if (['psd', 'tif', 'tiff', 'eps', 'indd', 'heic', 'cdr'].includes(ext)) throw new Error(`瀏覽器讀不到 ${ext.toUpperCase()} 檔，請轉存成 PDF、PNG 或 JPG 再上傳。`);
   if (ext === 'svg' || file.type === 'image/svg+xml') return loadSvg(file);

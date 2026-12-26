@@ -3,7 +3,7 @@
 // 這裡的座標：讀檔時是 mm、y 朝下；存進設定的尺寸 dims 是純數字陣列，所以自動保存、復原與專案檔都不必另外處理
 import * as THREE from 'three';
 import { openFile, MM } from './preflight.js';
-import { aiToPdf } from './aifile.js';
+import { aiToPdf, isPlainAi } from './aifile.js';
 import { openPdfData, loadArt } from './artwork.js';
 import { findDie, groupKey } from './diecheck.js';
 import { partsOf, partOf, partNamed } from './layers.js';
@@ -50,18 +50,41 @@ function noFrames(cut, fold) {
   const on = (s, l) => l.some((e) => { const L = len(e) || 1, u = (e[2] - e[0]) / L, v = (e[3] - e[1]) / L, ok = (x, y) => { const t = (x - e[0]) * u + (y - e[1]) * v; return Math.abs((x - e[0]) * v - (y - e[1]) * u) < 0.5 && t > -0.6 && t < L + 0.6; }; return ok(s[0], s[1]) && ok(s[2], s[3]); });
   return fold.filter((s) => !off.some((o) => on(s, o.list)));
 }
+// 最外面是一個方框，裡面隔著 1–15 mm 又有一圈完整的外形：外面那圈是出血框，裡面才是成品
+function trimOf(cut, fold, all, tol) {
+  if (all[2] - all[0] < 60 || all[3] - all[1] < 60 || fold.length + cut.length > 4000) return null;
+  const long = [...cut, ...fold].filter((s) => len(s) > 0.02), on = (s, b, e) => [0, 1].some((k) => [b[k], b[k + 2]].some((v) => Math.abs(s[k] - v) < e && Math.abs(s[k + 2] - v) < e));
+  const big = long.filter((s) => len(s) > 15).reduce((b, s) => [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])], [1e9, 1e9, -1e9, -1e9]);
+  const [w, h] = [big[2] - big[0], big[3] - big[1]], side = (k, v) => long.filter((s) => Math.abs(s[k] - v) < 0.3 && Math.abs(s[k + 2] - v) < 0.3).reduce((n, s) => n + len(s), 0);
+  if ([0, 2].some((k) => side(0, big[k]) < 0.97 * h || side(1, big[k + 1]) < 0.97 * w)) return null;
+  const rest = long.filter((s) => !on(s, big, 0.9)), inner = rest.filter((s) => len(s) > 15); if (inner.length < 5) return null;
+  const c = inner.reduce((b, s) => [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])], [1e9, 1e9, -1e9, -1e9]);
+  const gap = [c[0] - big[0], c[1] - big[1], big[2] - c[2], big[3] - c[3]]; if (Math.min(...gap) < 0.8 || Math.max(...gap) > 15 || Math.max(...gap) - Math.min(...gap) > 4) return null;
+  // 接在方框上的線（折線一路畫到框邊）：方框就是外形，不是出血
+  const inb = (x, y) => x > c[0] - 0.3 && x < c[2] + 0.3 && y > c[1] - 0.3 && y < c[3] + 0.3, own = rest.filter((s) => inb(s[0], s[1]) && inb(s[2], s[3]));
+  if (own.length < rest.length && rest.some((s) => !own.includes(s) && len(s) > 25)) return null;
+  const q = loopsOf(own.map((s) => [...s.slice(0, 4), 3]), own, c, tol); if (!q.ok || q.rings.length > 1 || areaOf(q.rings[0]) < 0.93 * (c[2] - c[0]) * (c[3] - c[1])) return null;
+  const ring = q.rings[0], segs = ring.map((p, i) => [...p, ...ring[(i + 1) % ring.length]]), hug = (x, y) => segs.some((s) => { const dx = s[2] - s[0], dy = s[3] - s[1], n = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - s[0]) * dx + (y - s[1]) * dy) / n)); return Math.hypot(x - s[0] - t * dx, y - s[1] - t * dy) < 0.2; });
+  const free = (s) => !(hug(s[0], s[1]) && hug(s[2], s[3]) && hug((s[0] + s[2]) / 2, (s[1] + s[3]) / 2)), mine = new Set(own), fold2 = fold.filter((s) => mine.has(s) && free(s)), cut2 = cut.filter((s) => mine.has(s) && free(s));
+  return { cut: [...segs, ...cut2], fold: fold2 };
+}
 export function shapeOf(cut, fold, tol = TOL) {
   const base = { ok: false, rings: [], holes: [], folds: [], slits: [], panels: [], w: 0, h: 0, box: null, gaps: [], loose: [] };
   if (!cut.length) return base;
   fold = joinNear(joinDashes(fold)); // 先接回整條，缺口才不會被當成刀線補起來
   const all = cut.reduce((b, s) => [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])], [1e9, 1e9, -1e9, -1e9]);
+  const trim = trimOf(cut, fold, all, tol); if (trim) return shapeOf(trim.cut, trim.fold, tol);
   fold = noFrames(cut, fold);
   let r = loopsOf(cut, fold, all, tol);
   // 有些刀模把黏合邊或撕線畫成折線，只靠刀線圍不起來，加上折線再試一次
   const got = (q) => q.rings.reduce((n, l) => n + areaOf(l), 0), thin = r.ok && fold.length && got(r) < (all[2] - all[0]) * (all[3] - all[1]) * 0.25; // 只圍到零星的開孔也不算
   if ((!r.ok || thin) && fold.length) { const q = loopsOf([...cut, ...fold.map((s) => [...s, 3])], fold, all, tol); if (q.ok && (!thin || got(q) > got(r) * 1.5)) r = { ...q, byFold: true }; }
   // 少了一塊，多半是線頭差了 2–3 mm：放寬一點再接一次，圍到的紙明顯變多才算
-  if (fold.length && (!r.ok || r.byFold)) { const q = loopsOf([...cut, ...fold.map((s) => [...s, 3])], fold, all, tol, 3.4); if (q.ok && (!r.ok || got(q) > got(r) * 1.04)) r = { ...q, byFold: true }; }
+  // 大張的刀模，缺口的底常常漏畫，空了 6–7 mm：外面還留著成對的線頭時再放寬一次
+  if (fold.length) for (const wide of [3.4, 7.2]) {
+    if (r.ok && !(wide > 4 ? r.loose.length > 1 && Math.min(all[2] - all[0], all[3] - all[1]) > 150 : r.byFold)) continue;
+    const q = loopsOf([...cut, ...fold.map((s) => [...s, 3])], fold, all, tol, wide); if (q.ok && (!r.ok || got(q) > got(r) * 1.04)) r = { ...q, byFold: true };
+  }
   // 折線的兩邊都該有紙。有一截落在紙張外面，表示有幾片沒圍進來：改成一格一格看，碰得到折線的格子就是紙
   let creases = fold;
   if (r.ok && fold.length && fold.length < 1500) {
@@ -158,9 +181,9 @@ function loopsOf(cut, fold, all, tol, wide = 1.5) {
     const u = [(q[0] - p[0]) / l, (q[1] - p[1]) / l], at = dash.filter((s) => [[s[0], s[1]], [s[2], s[3]]].every((c) => Math.abs((c[0] - p[0]) * u[1] - (c[1] - p[1]) * u[0]) < 0.2)).map((s) => ((s[0] + s[2]) / 2 - p[0]) * u[0] + ((s[1] + s[3]) / 2 - p[1]) * u[1]);
     return at.some((v) => v < 0 && v > -8) && at.some((v) => v > l && v < l + 8);
   });
-  const onFold = (e) => { const [mx, my] = e.p || [(x[e.a] + x[e.b]) / 2, (y[e.a] + y[e.b]) / 2]; return fold.some((s) => { const l = len(s); if (l < 1) return false; const u = (s[2] - s[0]) / l, v = (s[3] - s[1]) / l, t = (mx - s[0]) * u + (my - s[1]) * v; return t > 0 && t < l && Math.abs((mx - s[0]) * v - (my - s[1]) * u) < 0.45; }); }; // 和折線重疊的刀線：是折線
+  const onFold = (e, near = 0.45) => { const [mx, my] = e.p || [(x[e.a] + x[e.b]) / 2, (y[e.a] + y[e.b]) / 2]; return fold.some((s) => { const l = len(s); if (l < 1) return false; const u = (s[2] - s[0]) / l, v = (s[3] - s[1]) / l, t = (mx - s[0]) * u + (my - s[1]) * v; return t > 0 && t < l && Math.abs((mx - s[0]) * v - (my - s[1]) * u) < near; }); }; // 和折線重疊的刀線：是折線
   // 四邊幾乎都是折線的「洞」其實是一片紙（封面的四邊都要折），只是和外圍差一點沒接上
-  for (const h of holes.slice()) { let n = 0, k = 0; h.ring.forEach(([px, py], i) => { const [qx, qy] = h.ring[(i + 1) % h.ring.length], l = Math.hypot(qx - px, qy - py); n += l; if (onFold({ p: [(px + qx) / 2, (py + qy) / 2] })) k += l; }); if (k > 0.8 * n && h.ring.length > 2) holes.splice(holes.indexOf(h), 1); }
+  for (const h of holes.slice()) { let n = 0, k = 0; h.ring.forEach(([px, py], i) => { const [qx, qy] = h.ring[(i + 1) % h.ring.length], l = Math.hypot(qx - px, qy - py); n += l; if (onFold({ p: [(px + qx) / 2, (py + qy) / 2] }, l > 20 ? 1 : 0.45)) k += l; }); if (k > 0.8 * n && h.ring.length > 2) holes.splice(holes.indexOf(h), 1); }
   for (const h of holes.slice()) if (onDash(h.ring)) { holes.splice(holes.indexOf(h), 1); h.ring.forEach((p, i) => { const q = h.ring[(i + 1) % h.ring.length]; tabs.push([...p, ...q]); }); }
   // 靠折線圍起來的刀模：提把的 U 形切口兩端接在折線上，也是圍起來的，但它是切口
   // 四周全是刀線的一片會整片掉下來，不合理：和旁邊相連最長的那條直線其實是折線，只是用了刀線的顏色
@@ -220,14 +243,14 @@ function foldsOf({ rings, holes }, slits, fold, tol) {
 
 /* ---------- 讀檔 ---------- */
 
-export const DIE_ACCEPT = 'application/pdf,image/svg+xml,.pdf,.ai,.svg';
+export const DIE_ACCEPT = 'application/pdf,image/svg+xml,.pdf,.ai,.eps,.svg';
 const say = (t) => new Error(t);
 
 // 回傳 { name, count, page(i) → { info, real }, art(i, die, box) }。info 與 preflight 的頁面資料同格式（pt、y 朝上）；real：檔案有沒有寫明實際尺寸
 export async function openDie(file) {
   const ext = (file.name || '').toLowerCase().split('.').pop(), head = await file.slice(0, 2048).text();
   if (ext === 'dxf') throw say('目前還不支援 DXF，請先轉存成 PDF 或 SVG 再上傳。');
-  if (/%PDF-/.test(head)) {
+  if (/%PDF-/.test(head) || ((ext === 'ai' || ext === 'eps') && await isPlainAi(file))) {
     const ai = await aiToPdf(file), d = await openFile(ai?.file || file);
     return { name: file.name, count: d.count, missing: ai?.missing || null, page: (i) => ({ info: d.inspect(i), real: true }), art: (i, die, box, parts) => splitArt((drop, mask, nm) => pdfArt(d, i, drop, mask, box, nm), die, parts, file.name) };
   }
@@ -235,7 +258,7 @@ export async function openDie(file) {
     const s = await openSvg(file);
     return { name: file.name, count: 1, page: () => s, art: (i, die, box, parts) => splitArt((drop, mask, nm) => svgArt(s, drop, mask, box, nm), die, parts, file.name) };
   }
-  if (ext === 'ai' || ext === 'eps') throw say(ext === 'ai' ? '這個 AI 檔沒有 PDF 內容。請在 Illustrator 另存時勾選「建立 PDF 相容檔案」，或存成 PDF、SVG。' : '瀏覽器讀不到 EPS，請存成 PDF 或 SVG 再上傳。');
+  if (ext === 'ai' || ext === 'eps') throw say(ext === 'ai' ? '這個 AI 檔沒有 PDF 內容。請在 Illustrator 另存時勾選「建立 PDF 相容檔案」，或存成 PDF、SVG。' : '只讀得到 Illustrator 存的 EPS，這個請先存成 PDF 或 SVG 再上傳。');
   throw say('刀模要用向量檔（PDF、AI 或 SVG）才讀得到線條；圖片檔請在「圖稿」步驟上傳。');
 }
 
