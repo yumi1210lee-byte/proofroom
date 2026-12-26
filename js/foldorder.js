@@ -50,33 +50,34 @@ export function untangle(plan, place) {
   };
   // 折好時本來就碰在一起的（扣合、插入），途中不超過那個程度就不算
   const done = new Float64Array(pair.length); at(1, (k, v) => { done[k] = v * 1.2 + 5; });
-  let tried = 0, fine = false; // fine：取樣加密一倍，免得互穿剛好落在兩個取樣點中間
-  const look = (stop = Infinity, step = fine ? STEP * 2 : STEP) => {
+  let tried = 0, fine = 1; // fine：取樣加密幾倍，免得互穿剛好落在兩個取樣點中間
+  const look = (stop = Infinity, step = STEP * fine) => {
     tried += step / STEP; const top = new Map(); let all = 0;
     for (let s = 1; s < step && all < stop; s++) at(s / step, (k, v) => { all += v / step; const o = top.get(k) || 0; if (v > o) { top.set(k, v); all += (v - o) * 0.5; } }, done);
     return { all, top };
   };
   let now = look(Infinity, STEP * 2); if (now.all < 12) return;
   const first = hinge.map((h) => h?.win), start = look(Infinity, STEP * 5).all; now = look();
-  const fixed = new Set(gussets.flatMap(({ T, g, roof }) => [T, g, roof])), tied = new Set((plan.hooks || []).flatMap((h) => [h.a, h.s]));
+  const fixed = new Set([...gussets.flatMap(({ T, g, roof }) => [T, g, roof]), ...(plan.keep || [])]), tied = new Set((plan.hooks || []).flatMap((h) => [h.a, h.s]));
   const free = (i) => { const h = hinge[i]; return h?.d && Math.abs(h.angle) > 1 && (!h.swing || h.swing === 'tuck') && !h.lock && !fixed.has(i) && !tied.has(i); };
   const path = (i) => { const r = []; for (let k = i; up[k]; k = up[k].from) r.push(k); return r; };
   const kids = order.map(() => []); for (const i of order) if (up[i]) kids[up[i].from].push(i);
   const under = (i) => kids[i].flatMap((k) => [k, ...under(k)]), area = plan.S.cells.map((c) => c.area), win = (i) => hinge[i].win;
   const same = (i) => order.filter((k) => free(k) && hinge[k].win.every((v, q) => Math.abs(v - win(i)[q]) < 1e-6) && Math.abs(Math.abs(hinge[k].angle) - Math.abs(hinge[i].angle)) < 1 && Math.abs(area[k] / area[i] - 1) < 0.03); // 左右對稱的一起動
   // 防塵角片要等兩面牆都立好才倒下
-  const sound = () => webs.every(({ A, P, Q }) => A.win[0] >= Math.min(A.first ??= A.win[0] - Math.max(P.win[1], Q.win[1]), -0.001) + Math.max(P.win[1], Q.win[1]) - 1e-6);
+  const ring = plan.keep?.size ? [...(plan.ring || [])].filter((i) => hinge[i]?.d && !plan.keep.has(i)).map((i) => [i, hinge[i].win[1] + 0.05]) : []; // 順序固定的那幾片是等盒身圍好才折的，盒身不能拖到後面
+  const sound = () => ring.every(([i, e]) => hinge[i].win[1] <= e) && webs.every(({ A, P, Q }) => A.win[0] >= Math.min(A.first ??= A.win[0] - Math.max(P.win[1], Q.win[1]), -0.001) + Math.max(P.win[1], Q.win[1]) - 1e-6);
   sound();
   const seen = new Set();
   while (tried < FULL) {
     const next = now.all >= 12 && [...now.top].sort((a, b) => b[1] - a[1]).find(([k]) => !seen.has(k));
-    if (!next) { if (fine) break; fine = true; now = look(); seen.clear(); continue; }
+    if (!next) { if (fine === 5) break; fine = fine === 1 ? 2 : 5; now = look(); seen.clear(); continue; }
     const [a, b] = pair[next[0]], pa = path(a), pb = path(b), A = pa.filter((i) => !pb.includes(i) && free(i)), B = pb.filter((i) => !pa.includes(i) && free(i));
     const was = hinge.map((h) => h?.win), plans = [], key = new Set();
     // 把 i（和它帶著的翼片）的時間改成 w
     const shift = (i, w, deep, all) => {
       const [s, e] = win(i), k = (w[1] - w[0]) / (e - s || 1), out = new Map();
-      for (const g of all ? same(i) : [i]) { out.set(g, w); if (deep) for (const c of under(g)) if (hinge[c]?.d && !hinge[c].lock) out.set(c, hinge[c].win.map((v) => Math.min(1, Math.max(0, w[0] + (v - s) * k)))); }
+      for (const g of all ? same(i) : [i]) { out.set(g, w); if (deep) for (const c of under(g)) if (hinge[c]?.d && !hinge[c].lock && !fixed.has(c)) out.set(c, hinge[c].win.map((v) => Math.min(1, Math.max(0, w[0] + (v - s) * k)))); }
       return out;
     };
     const add = (...maps) => { const m = new Map(maps.flatMap((q) => [...q])), id = [...m].map(([i, w]) => i + ':' + w.map((v) => v.toFixed(2))).sort().join(); if (![...m.values()].every((w) => w[1] - w[0] > 0.07) || key.has(id)) return; key.add(id); plans.push(m); };
@@ -90,6 +91,11 @@ export function untangle(plan, place) {
           add(shift(x, [Math.max(0, s2 - l), Math.max(0.12, s2)], deep, all)); // 搶在對方之前
           add(shift(x, [(s2 + e2) / 2, Math.min(1, (s2 + e2) / 2 + l)], deep, all));
         }
+      }
+      // 對方的順序是固定的：只動自己這一片，等它折完或搶在它之前
+      for (const [mine, other] of [[A, pb.filter((i) => !pa.includes(i))], [B, pa.filter((i) => !pb.includes(i))]]) for (const i of mine) for (const j of other) if (fixed.has(j) && hinge[j]?.d) {
+        const [s, e] = win(i), [u, v] = win(j), l = e - s;
+        add(shift(i, [Math.min(v, 0.88), Math.min(1, v + l)], deep, all)); add(shift(i, [Math.max(0, u - l), Math.max(0.12, u)], deep, all)); add(shift(i, [0, 0.2], deep, all));
       }
       for (const i of [...A, ...B]) { const [s, e] = win(i); for (const d of [-0.2, -0.1, 0.1, 0.2]) add(shift(i, [Math.max(0, s + d), Math.min(1, e + d)], deep, all)); }
     }
