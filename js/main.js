@@ -9,6 +9,7 @@ import { HorizontalBlurShader } from 'three/addons/shaders/HorizontalBlurShader.
 import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves, plasticMat } from './products.js';
+import { stoneTextures, eachStone, forgetStone, GRAIN } from './stone.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
 import { PUNCH_DIAS, PUNCH_POS, OVAL_POS, ROUND_R, ROUND_MIN, applyTrim, holeSpots, gapRange, fitRadius } from './trim.js';
 import { PAPERS, PAPER_ALIAS, paperSpec, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, warmDetails, blankCanvas, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
@@ -50,8 +51,10 @@ const TABLES = {
   linen: { name: '斜紋布', detail: 'twill', scale: 0.14, tile: 60 },
   // 美術紙：霧面、細密的紙面顆粒（grain：顆粒貼圖一個單位 60 mm）＋不重複的深淺斑駁（mottle：強度），顏色依桌面顏色
   artpaper: { name: '美術紙', detail: 'fiber', scale: 0.05, tile: 10, grain: 60, mottle: 0.11 },
-  // 板岩：片狀剝離的層理、細顆粒與深淺不一的石片，顏色依桌面（牆面）顏色；紋理大小跟著品項調整（slateTile）
-  slate: { name: '板岩', slate: true, scale: 0.5, rough: 0.78, mottle: 0.07 },
+  // 石材（stone.js）：劈裂的硬邊、細顆粒與礦物斑點，幾乎不反光；顏色依桌面（牆面）顏色，紋理大小跟著品項調整
+  slate: { name: '板岩', stone: 0, scale: 0.9, rough: 1, mottle: 0.05 },
+  rock: { name: '岩面', stone: 1, scale: 0.8, rough: 1, mottle: 0.03 },
+  granite: { name: '花崗岩', stone: 2, scale: 0.62, rough: 1, mottle: 0.03 },
 };
 // 攝影棚環境中主柔光箱的方位角，讓環境反射與主光方向一致
 const SOFTBOX_AZ = -37;
@@ -381,15 +384,20 @@ float mottle(vec2 mm) {
   return 0.7 * mFbm(p + 1.6 * q) + 0.3 * mFbm(mm / 7.0);
 }`;
 const mottleAmount = { value: 0 };
+// 石材：近看的細顆粒（法線＋明暗），並把表面的反光降到幾乎沒有
+const stoneAmount = { value: 0 }, stoneGrain = { value: null };
+const STONE_NORMAL = THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale;\n\tif (uStone > 0.0) mapN.xy += texture2D(uGrain, vNormalMapUv * ' + GRAIN.toFixed(1) + ').xy * 2.0 - 1.0;');
 // axes：斑駁依哪個平面的座標計算（桌面 xz、背後的牆 xy）
 const mottled = (m, axes) => { m.onBeforeCompile = (sh) => {
-  sh.uniforms.uMottle = mottleAmount;
+  sh.uniforms.uMottle = mottleAmount; sh.uniforms.uStone = stoneAmount; sh.uniforms.uGrain = stoneGrain;
   sh.vertexShader = sh.vertexShader
     .replace('void main() {', 'varying vec2 vTP;\nvoid main() {')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTP = (modelMatrix * vec4(transformed, 1.0)).' + axes + ' * 100.0;');
   sh.fragmentShader = sh.fragmentShader
-    .replace('void main() {', MOTTLE_GLSL + '\nvoid main() {')
-    .replace('#include <map_fragment>', '#include <map_fragment>\n\tdiffuseColor.rgb *= 1.0 + uMottle * mottle(vTP);');
+    .replace('void main() {', MOTTLE_GLSL + '\nuniform float uStone;\nuniform sampler2D uGrain;\nvoid main() {')
+    .replace('#include <map_fragment>', '#include <map_fragment>\n\tdiffuseColor.rgb *= 1.0 + uMottle * mottle(vTP);\n#ifdef USE_MAP\n\tif (uStone > 0.0) diffuseColor.rgb *= 2.0 * texture2D(uGrain, vMapUv * ' + GRAIN.toFixed(1) + ').b;\n#endif')
+    .replace('#include <normal_fragment_maps>', STONE_NORMAL)
+    .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tif (uStone > 0.0) { material.specularColor *= 0.12; material.specularF90 = 0.04; }');
 }; m.customProgramCacheKey = () => `mottled-${axes}`; };
 mottled(table.material, 'xz');
 table.rotation.x = -Math.PI / 2;
@@ -731,7 +739,7 @@ function rebuildGeometry(frame, recenter = frame) {
   productObj = root;
   // 動畫進行中取景範圍固定為整段動畫的範圍，燈光與鏡頭不會跟著每一格的外形跳動
   bounds.copy(anim.bounds || boundsOf(root));
-  updateSlateTile();
+  updateStoneTile();
   updateHangLines();
   updateBackWall();
   updateLight();
@@ -1350,11 +1358,13 @@ function updateLight(sweep = 0) {
 
 function setTableTexture() {
   const T = TABLES[state.tableTex], m = table.material;
-  // 板岩的貼圖只算一次、之後重複使用，換材質時不能釋放
+  // 石材的貼圖只算一次、之後重複使用，換材質時不能釋放
   for (const k of ['map', 'normalMap']) { if (m[k] && !m[k].userData.shared) m[k].dispose(); m[k] = null; }
-  if (T.slate) {
-    const { map, normal } = slateTextures();
-    m.map = map; m.normalMap = normal;
+  const stone = T.stone !== undefined; stoneAmount.value = stone ? 1 : 0;
+  if (stone) {
+    const { map, normal, grain } = stoneTextures(renderer, T.stone);
+    m.map = map; m.normalMap = normal; stoneGrain.value = grain;
+    updateStoneTile();
     m.normalScale.setScalar(T.scale);
   } else if (T.detail) {
     // 共用紙紋貼圖但另外 clone 一份，才能設定不同的重複次數
@@ -1380,83 +1390,10 @@ function setTableTexture() {
   invalidate();
 }
 
-// 板岩貼圖：第一次選用時用 GPU 算一次（顏色與法線各一張，可無縫重複），之後不再重算
-const SLATE_GLSL = `
-varying vec2 vUv;
-uniform float uMode;
-float sHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float sNoise(vec2 uv, vec2 per, float seed) {
-  vec2 p = uv * per, i = floor(p), f = fract(p);
-  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-  vec2 a = mod(i, per), b = mod(i + 1.0, per);
-  return mix(mix(sHash(a + seed), sHash(vec2(b.x, a.y) + seed), f.x), mix(sHash(vec2(a.x, b.y) + seed), sHash(b + seed), f.x), f.y);
-}
-float sFbm(vec2 uv, vec2 per, float seed) {
-  float s = 0.0, a = 0.5, n = 0.0;
-  for (int i = 0; i < 6; i++) { s += a * sNoise(uv, per, seed + float(i) * 19.0); n += a; a *= 0.52; per *= 2.0; }
-  return s / n;
-}
-// 回傳：x 高度、y 石片編號、z 這一層在邊緣的位置
-vec3 slate(vec2 uv) {
-  vec2 w = vec2(sFbm(uv, vec2(3.0), 3.0), sFbm(uv, vec2(3.0), 57.0)) - 0.5;
-  vec2 p = uv + w * 0.16;
-  // 層理：把起伏切成一層一層的平台，邊緣是剝離的斷口；斷口深淺不一，有些地方幾乎看不到
-  float base = sFbm(p, vec2(3.0, 5.0), 11.0) + (sFbm(uv, vec2(26.0, 34.0), 23.0) - 0.5) * 0.10;
-  float t = base * 11.0, id = floor(t), fr = fract(t);
-  float edge = smoothstep(0.86, 1.0, fr);
-  float amt = 0.75 * smoothstep(0.50, 0.74, sFbm(uv, vec2(4.0), 71.0));
-  float h = mix(t, id + edge, amt) * 0.0042;
-  // 劈裂面的細紋（略有方向）與顆粒
-  h += sFbm(p, vec2(16.0, 30.0), 31.0) * 0.0045;
-  h += sFbm(uv, vec2(120.0, 150.0), 41.0) * 0.0013;
-  return vec3(h, id, edge * amt);
-}
-void main() {
-  vec3 s = slate(vUv);
-  if (uMode < 0.5) {
-    float tone = sFbm(vUv, vec2(4.0, 6.0), 83.0) - 0.5;
-    float streak = sFbm(vUv + (sFbm(vUv, vec2(4.0), 9.0) - 0.5) * 0.08, vec2(9.0, 26.0), 91.0) - 0.5;
-    float grain = sNoise(vUv, vec2(900.0), 101.0) - 0.5;
-    float v = 0.80 + (sHash(vec2(s.y, 7.0)) - 0.5) * 0.10 + tone * 0.42 + streak * 0.20 + grain * 0.07 + s.z * (1.0 - s.z) * 0.15;
-    // 石材的顏色不均：偏冷的藍灰，少量偏暖的礦物色
-    float warm = smoothstep(0.55, 0.75, sFbm(vUv, vec2(3.0), 131.0));
-    vec3 c = v * mix(vec3(0.97, 1.0, 1.035), vec3(1.035, 1.0, 0.955), warm);
-    gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
-  } else {
-    float e = 1.0 / 2048.0;
-    vec2 d = vec2(slate(vUv + vec2(e, 0.0)).x - s.x, slate(vUv + vec2(0.0, e)).x - s.x) / e;
-    gl_FragColor = vec4(normalize(vec3(-d, 1.0)) * 0.5 + 0.5, 1.0);
-  }
-}`;
-let slateTex = null, slateTile = 0;
-function slateTextures() {
-  if (slateTex) return slateTex;
-  const mat = new THREE.ShaderMaterial({ uniforms: { uMode: { value: 0 } }, vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: SLATE_GLSL, depthTest: false, depthWrite: false });
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
-  quad.frustumCulled = false;
-  const cam = new THREE.Camera(), was = renderer.getRenderTarget();
-  const bake = (mode) => {
-    const rt = new THREE.WebGLRenderTarget(2048, 2048, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 8, depthBuffer: false });
-    mat.uniforms.uMode.value = mode;
-    renderer.setRenderTarget(rt);
-    renderer.render(quad, cam);
-    rt.texture.userData.shared = true;
-    return rt.texture;
-  };
-  slateTex = { map: bake(0), normal: bake(1) };
-  renderer.setRenderTarget(was);
-  mat.dispose(); quad.geometry.dispose();
-  slateTile = 0; updateSlateTile();
-  return slateTex;
-}
-// 板岩一個重複單位的大小：跟著品項分段放大（名片約 0.45 m、海報約 1.8 m），主體旁邊的石紋疏密合適，也不容易看出重複
-function updateSlateTile() {
-  if (!slateTex) return;
-  const d = Math.max(layout?.W && dims().w || 0, dims().h || 0, 60);
-  const tile = 450 * 2 ** clamp(Math.round(Math.log2(d / 120)), 0, 3);
-  if (tile === slateTile) return;
-  slateTile = tile;
-  for (const t of [slateTex.map, slateTex.normal]) t.repeat.setScalar((200 * 100) / tile);
+// 石材一個重複單位的大小：跟著品項分段放大（名片約 0.45 m、海報約 1.8 m），主體旁邊的石紋疏密合適，也不容易看出重複
+function updateStoneTile() {
+  const d = Math.max(layout?.W && dims().w || 0, dims().h || 0, 60), tile = 450 * 2 ** clamp(Math.round(Math.log2(d / 120)), 0, 3);
+  eachStone(({ map, normal }) => { for (const t of [map, normal]) t.repeat.setScalar((200 * 100) / tile); });
 }
 
 // 美術紙的紙面顆粒：逐像素產生、可無縫重複（2048 px ≈ 60 mm，一個像素約 0.03 mm）
@@ -3325,7 +3262,9 @@ const SCENES = {
   white: { name: '淺色棚拍', sw: 'linear-gradient(135deg, #f4f3ef, #cfcdc7)', set: { bg: '#dedcd6', tableTex: 'artpaper', soft: 0.6, fill: 0.35 } },
   sun: { name: '午後窗影', sw: 'linear-gradient(115deg, #ecdcc2 0 30%, #b9a487 30% 38%, #ecdcc2 38% 62%, #b9a487 62% 70%, #ecdcc2 70%)', set: { bg: '#d8c8ae', tableTex: 'artpaper', light: 'daylight', gobo: 'window', tint: 'warm', soft: 0.2 } },
   leaf: { name: '樹影', sw: 'radial-gradient(circle at 30% 30%, #8d9683 0 22%, transparent 23%), radial-gradient(circle at 70% 62%, #8d9683 0 26%, transparent 27%), #c9cdc0', set: { bg: '#c2c7b8', tableTex: 'artpaper', light: 'daylight', gobo: 'leaves', soft: 0.25 } },
-  slate: { name: '板岩', sw: 'linear-gradient(160deg, #6b7075, #34383c 55%, #4d5257)', set: { bg: '#4d5358', tableTex: 'slate', light: 'natural', tint: 'cool', soft: 0.25 } },
+  slate: { name: '板岩', sw: 'linear-gradient(160deg, #6a6a6d, #38383a 55%, #505053)', set: { bg: '#565659', tableTex: 'slate', soft: 0.25 } },
+  rock: { name: '岩面', sw: 'linear-gradient(150deg, #a9a9a8 30%, #6f6f6f 31% 58%, #929291 59%)', set: { bg: '#8f8f8e', tableTex: 'rock', soft: 0.25 } },
+  granite: { name: '花崗岩', sw: 'radial-gradient(circle at 30% 35%, #4b4238 0 4%, transparent 5%), radial-gradient(circle at 68% 60%, #4b4238 0 4%, transparent 5%), radial-gradient(circle at 45% 78%, #4b4238 0 3%, transparent 4%), #cbbfae', set: { bg: '#cfc4b4', tableTex: 'granite', soft: 0.4, fill: 0.3 } },
   dark: { name: '暗調燙金', sw: 'linear-gradient(120deg, #17171a 45%, #c9a45a 50%, #17171a 55%)', set: { bg: '#17171a', tableTex: 'artpaper', light: 'dramatic', rim: 0.4 } },
 };
 function sceneNow() {
@@ -5297,7 +5236,7 @@ window.proofroom = { THREE, state, snapshot, scene, camera, renderer, controls, 
 // 顯示卡中斷（驅動程式重置、切換顯示卡、記憶體不足）：說明狀況，恢復後重算只存在顯示卡上的貼圖
 renderer.domElement.addEventListener('webglcontextlost', () => window.proofroomBoot?.lost());
 renderer.domElement.addEventListener('webglcontextrestored', () => {
-  slateTex = null;
+  forgetStone();
   setTableTexture();
   // 環境反射也只存在顯示卡上，重新產生
   envs.studio = new THREE.PMREMGenerator(renderer).fromScene(studioEnvironment(), 0.035).texture;
