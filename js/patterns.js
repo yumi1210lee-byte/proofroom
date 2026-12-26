@@ -1,6 +1,6 @@
 // 紅包專用紙的花紋：紅紙上用淡金色油墨印的紋路。整張展開圖一次畫好，跨過摺線仍然連續，也看不出重複。
 // 依紅包廠商的紙樣畫：鳳花紋、楓葉紋、金絲紋、滿天星（絲絨紋與萊妮紋沒有印花，靠紙的壓紋）
-import { clamp } from './textures.js';
+import { blur, clamp } from './textures.js';
 
 const random = (s) => () => ((s = (s * 16807) % 2147483647) / 2147483647);
 const TAU = Math.PI * 2;
@@ -18,34 +18,65 @@ function scatter(W, H, gap, rnd, fn) {
   for (const p of pts) fn(...p);
 }
 
-// 鳳花紋：一撇一撇的紅色羽毛擠在一起，中心是實心的紅，越往外越被順著羽枝的細線切開（像木刻的梳線），縫隙是帶細顆粒的珍珠光底（反光與凹凸見 textures.js 的 relief）。
-// 梳線要跟著每根羽毛彎，用畫線的方式湊不自然，所以逐點計算；固定每 mm 8 點，再放大到需要的解析度
+// 鳳花紋（依實體紅包袋的比例，80 × 160 mm）：圓潤的長橢圓、逗號、S 形，大小差很多，擠在一起但不相疊；
+// 之間像木刻的毛流，細線貼著每一朵繞過去、往尾端甩開。縫隙是帶細顆粒的珍珠光底（反光與凹凸見 textures.js 的 relief）。
+// 做法：先由大到小把每一朵排進空位，記下各點離輪廓多遠、毛流往哪個方向；再把細雜訊沿著毛流拉成線，離輪廓越遠線越細
 function phoenix(W, H, rnd) {
-  const S = 8, w = Math.ceil(W * S), h = Math.ceil(H * S), dir = flow(rnd);
-  // own：離這一點最近的羽毛的實心程度；near：第二近的；comb：最近那根羽毛在這一點的梳線
-  const own = new Float32Array(w * h).fill(-9), near = new Float32Array(w * h).fill(-9), comb = new Float32Array(w * h);
-  scatter(W, H, 6.6, rnd, (x, y) => {
-    const a = dir(x, y) * 1.9 + (rnd() - 0.5) * 1.1, ca = Math.cos(a), sa = Math.sin(a), L = 4.2 + rnd() * 2.8, wd = 1.5 + rnd() * 1.1;
-    const curl = (rnd() < 0.5 ? -1 : 1) * (0.04 + rnd() * 0.17), period = 0.74 + rnd() * 0.18, ph = rnd() * TAU, R = L * 2, sweep = 0.28 + rnd() * 0.3;
+  const S = 6.5, w = Math.ceil(W * S), h = Math.ceil(H * S), n = w * h, dir = flow(rnd), REACH = 3.2;
+  const own = new Float32Array(n).fill(9), cx = new Float32Array(n), sx = new Float32Array(n); // 離最近輪廓的距離（mm，內側為負）；毛流方向（兩倍角的加權和）
+  const free = (x, y) => { const i = Math.round(x * S), j = Math.round(y * S); return i < 0 || j < 0 || i >= w || j >= h ? 9 : own[j * w + i]; };
+  const place = (x, y, half, r) => {
+    const a = dir(x, y) * 1.6 + (rnd() - 0.5) * 1.2 + (rnd() < 0.5 ? Math.PI : 0), ca = Math.cos(a), sa = Math.sin(a), bend = half < 1 ? 0 : (rnd() - 0.5) * 0.24, ess = half < 1 ? 0 : (rnd() - 0.5) * 0.03;
+    // 從長的試到短的，頭尾都不碰到別朵才放
+    let L = half; const off = (u) => bend * u * u + ess * u * u * u;
+    for (; L > 0; L -= 0.4) { let ok = true; for (let t = -1; t <= 1; t += 0.25) { const u = t * L, v = -off(u); if (free(x + u * ca - v * sa, y + u * sa + v * ca) < r + 0.75) { ok = false; break; } } if (ok) break; }
+    if (L <= 0) { if (half > 1 || free(x, y) < r + 0.7) return; L = 0.01; }
+    const side = rnd() < 0.5 ? -1 : 1, lean = 0.5 + rnd() * 0.5, swirl = half < 1 && rnd() < 0.35 ? 0.35 : 0, R = L + r + REACH;
     const x0 = Math.max(0, Math.floor((x - R) * S)), x1 = Math.min(w - 1, Math.ceil((x + R) * S)), y0 = Math.max(0, Math.floor((y - R) * S)), y1 = Math.min(h - 1, Math.ceil((y + R) * S));
     for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
       const dx = i / S - x, dy = j / S - y;
       if (dx * dx + dy * dy > R * R) continue;
-      const u = dx * ca + dy * sa, v = dy * ca - dx * sa + curl * u * u, t = u / L, av = Math.abs(v);
-      const q = av / (wd * Math.max(0.5, 1 - 0.35 * t)), solid = 1 - Math.sqrt(t * t + q * q), k = j * w + i;
-      if (solid > own[k]) {
-        near[k] = own[k]; own[k] = solid;
-        // 梳線的方向：靠中線時順著羽毛，越往外越往外撇
-        comb[k] = Math.sin(((av + 0.03 * av * av) * 0.9 - u * sweep) / period * TAU + ph) * clamp((t + 0.95) / 0.6);
-      } else if (solid > near[k]) near[k] = solid;
+      const u = dx * ca + dy * sa, b = Math.max(-L, Math.min(L, u)), v = dy * ca - dx * sa + off(b), e = u - b, D = Math.sqrt(e * e + v * v), rr = r * (1 - 0.3 * clamp(b / (L + r) * 0.5 + 0.5)), d = D - rr, k = j * w + i;
+      if (d > REACH) continue;
+      if (d < own[k]) own[k] = d;
+      const f = clamp((d + 1.1) / 1.5), slope = -(2 * bend * b + 3 * ess * b * b);
+      let q = Math.atan(slope);
+      if (e < 0) q += Math.atan2(e, -v) - (v < 0 ? 0 : Math.PI); // 頭端：繞著輪廓
+      else if (e > 0 && swirl) q += Math.atan2(-e, v);
+      q = a + q + (v * side > 0 ? 1 : 0.35) * Math.sign(v) * lean * f * clamp(1 + e / 1.5) + swirl * f;
+      const wt = Math.exp(-Math.max(d, -0.5) * 1.7); cx[k] += Math.cos(2 * q) * wt; sx[k] += Math.sin(2 * q) * wt;
     }
-  });
+  };
+  for (const [gap, make] of [[6.4, () => [2.2 + rnd() * 2.6, 1.95 + rnd() * 0.75]], [4, () => [1.2 + rnd() * 1.8, 1.7 + rnd() * 0.8]], [2.2, () => [rnd() < 0.5 ? 0.5 : 1.8, 1.4 + rnd() * 0.7]]]) scatter(W, H, gap, rnd, (x, y) => place(x, y, ...make()));
+  // 細雜訊（去掉大塊的起伏，線距才會平均，約 0.75 mm），沿毛流前後各拉 1.2 mm
+  const CELL = 0.29, gw = Math.ceil(W / CELL) + 3, gh = Math.ceil(H / CELL) + 3, raw = Float32Array.from({ length: gw * gh }, () => rnd() - 0.5), low = blur(raw, gw, gh, 1.15), grid = raw.map((v, i) => v - low[i]), noise = new Float32Array(n);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const X = i / S / CELL, Y = j / S / CELL, I = X | 0, J = Y | 0, fx = X - I, fy = Y - J, p = J * gw + I; noise[j * w + i] = (grid[p] * (1 - fx) + grid[p + 1] * fx) * (1 - fy) + (grid[p + gw] * (1 - fx) + grid[p + gw + 1] * fx) * fy; }
+  const ux = new Float32Array(n), uy = new Float32Array(n);
+  for (let k = 0; k < n; k++) { const q = Math.atan2(sx[k], cx[k]) / 2; ux[k] = Math.cos(q); uy[k] = Math.sin(q); }
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-  const c = cv.getContext('2d'), img = c.createImageData(w, h);
-  for (let k = 0; k < w * h; k++) {
-    // 靠近鄰居的地方也退開，邊界一樣是梳開的，不會變成一條直線
-    const e = own[k] - 0.34 * clamp(1 - (own[k] - near[k]) * 2.4), f = e - 0.1 + 0.85 * comb[k] * clamp(1.1 - e * 2.1), red = clamp(f * 3.2 + 0.5) * clamp((own[k] - near[k] - 0.02) * 14), g = (1 - red) * (0.6 + rnd() * 0.36) * 255;
-    img.data[k * 4] = img.data[k * 4 + 1] = img.data[k * 4 + 2] = g; img.data[k * 4 + 3] = 255;
+  const c = cv.getContext('2d'), img = c.createImageData(w, h), STEP = 2, N = 4;
+  const line = new Float32Array(n);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const k = j * w + i; if (own[k] > 2.5 || own[k] < -1.1) continue;
+    let sum = noise[k];
+    for (const s of [1, -1]) {
+      let x = i, y = j, px = ux[k] * s, py = uy[k] * s;
+      for (let m = 0; m < N; m++) {
+        x += px * STEP; y += py * STEP;
+        const I = Math.round(x), J = Math.round(y); if (I < 0 || J < 0 || I >= w || J >= h) break;
+        const p = J * w + I; sum += noise[p];
+        const o = ux[p] * px + uy[p] * py < 0 ? -1 : 1; px = ux[p] * o; py = uy[p] * o;
+      }
+    }
+    line[k] = sum;
+  }
+  for (let k = 0; k < n; k++) {
+    const d = own[k]; let red = d < 0 ? 1 : 0;
+    if (d > -1 && d < 2.4) {
+      const v = (line[k] * 4 + (line[k - 1] || 0) + (line[k + 1] || 0) + (line[k - w] || 0) + (line[k + w] || 0)) / 8; // 修順取樣的毛邊
+      red = clamp((v * 1.75 + 1.2 - clamp((d + 1) / 0.75) * 1 - clamp((d + 0.2) / 2.6) * 1.05) * 2.6 + 0.5);
+    }
+    img.data[k * 4] = img.data[k * 4 + 1] = img.data[k * 4 + 2] = (1 - red) * (0.64 + rnd() * 0.32) * 255; img.data[k * 4 + 3] = 255;
   }
   c.putImageData(img, 0, 0);
   return cv;
