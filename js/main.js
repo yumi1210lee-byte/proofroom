@@ -921,6 +921,8 @@ COMP_PARAMS.fanUp = [
   { k: 'rot', name: '整體旋轉', min: -90, max: 90, step: 1, def: 0, unit: 'deg' },
   { k: 'sides', name: '正反面', def: 'front', choices: [['front', '全部正面'], ['alt', '正反交錯']] },
 ];
+// 懸浮的盒子有厚度，左右要離開一個盒寬以上，兩件才不會插在一起
+COMP_PARAMS.floatUp = COMP_PARAMS.float.map((q) => ({ ...q, def: { sx: 1.25, sy: 0, rise: 0.18, tilt: 12, roll: -8 }[q.k] ?? q.def }));
 COMP_PARAMS.staggerUp = [
   { k: 'count', name: '件數', min: 2, max: 7, step: 1, def: 3, unit: 'n' },
   { k: 'sx', name: '左右錯開', min: -2, max: 2, step: 0.01, def: 0.72, unit: 'W' },
@@ -1137,6 +1139,7 @@ function arrange(root, instance, comp) {
       });
       rig.userData.bleed = true;
       rig.rotation.z = cp.rot * DEG;
+      root.userData.pan = { rig, at: rig.position.clone(), by: new THREE.Vector3(px * (cp.sides === 'check' ? 2 : 1), 0, 0).applyEuler(rig.rotation) };
       // 取景範圍：中央約一件半寬的方形（看不見的框），四周的件自然被畫面裁掉
       const guide = new THREE.Mesh(new THREE.BoxGeometry(M * 1.45, M * 1.45, z + probe.t).translate(0, 0, (z + probe.t) / 2), new THREE.MeshBasicMaterial({ visible: false }));
       root.add(guide);
@@ -3581,7 +3584,7 @@ let compQueued = false;
 function queueCompRebuild() {
   if (compQueued) return;
   compQueued = true;
-  requestAnimationFrame(() => { compQueued = false; rebuildGeometry(false, false); });
+  requestAnimationFrame(() => { compQueued = false; rebuildGeometry(false, false); renderVideoAnims(); }); // 正反面、展示卡的擺法會影響哪些動畫適合
 }
 function compValueText(q, v) {
   if (q.unit === 'deg') return `${Math.round(v)}°`;
@@ -4319,11 +4322,12 @@ function animCaps() {
     booklet: P.id === 'digipak' && bookletOpens(d),
     make: P.group === 'box' ? boxUpReady(P.id, layout) : P.foldable ? P.foldable(d) : P.kind === 'fold', // 從一張平的紙折起來
     boxUp: P.group === 'box',
+    tile: state.photo.comp === 'tile',
     flip: !P.upright?.(d), // 站立的紙盒翻面會倒過來，改用轉台
   };
 }
 const ANIMS = {
-  show: { name: '完整展示（依序打開、取出）', ok: (c) => c.open || c.disc || c.lift },
+  show: { name: '完整展示（依序打開、取出）', ok: (c) => c.open && (c.disc || c.lift) }, // 只有一個動作時和「打開」「取出」一樣，不重複列出
   make: { name: '攤平 → 折成盒子', ok: (c) => c.make },
   makeTurn: { name: '攤平 → 折成盒子 → 轉一圈', ok: (c) => c.make && product().group !== 'print' },
   cover: { name: '翻開封面', ok: (c) => c.cover },
@@ -4332,12 +4336,14 @@ const ANIMS = {
   turn: { name: '360° 轉台', ok: () => true },
   flip: { name: '翻面（正面 → 背面）', ok: (c) => c.flip },
   float: { name: '懸浮旋轉（正反面都看得到）', ok: () => true },
+  pan: { name: '緩慢平移（整片滑過去）', ok: (c) => c.tile },
   drop: { name: '落下登場（多件時一件一件來）', ok: () => true },
   sweep: { name: '燙金掃光（光源左右掃過）', ok: () => true },
 };
 // 同一個動畫在不同品項上的說法
 const animName = (id) => {
   const P = product();
+  if (id === 'float' && state.photo.comp === 'float') return '輕輕漂浮';
   if (id === 'open' && P.own) return '攤平與折起';
   if (id === 'make' && (P.group === 'print' || (P.own && !P.bulky(dims())))) return '攤平 → 折起來';
   return ANIMS[id].name;
@@ -4349,7 +4355,7 @@ const ANIM_DISC = 1; // 唱片／光碟抽出的位置（滑桿最右：抽出�
 function buildAnim(id) {
   const c = animCaps(), P = product();
   const openTo = c.lift ? 1 : ANIM_OPEN[P.id] ?? 1; // 取出托盤上的光碟前要先完全攤平
-  const base = { open: state.open, lid: state.lid, disc: state.disc, bkOpen: state.bkOpen, lift: 0, make: -1, turn: 0, flip: 0, sweep: 0, drop: 1, float: -1 };
+  const base = { open: state.open, lid: state.lid, disc: state.disc, bkOpen: state.bkOpen, lift: 0, make: -1, turn: 0, flip: 0, sweep: 0, drop: 1, float: -1, pan: -1 };
   const closed = { ...base, open: c.open ? 0 : base.open, lid: 0, disc: 0, bkOpen: c.booklet ? 0 : base.bkOpen };
   switch (id) {
     case 'show': {
@@ -4371,7 +4377,10 @@ function buildAnim(id) {
       steps.push({ hold: 1.2 });
       return { ...timeline(st, steps), track: true };
     }
+    case 'pan':
+      return { ...timeline({ ...base, pan: 0 }, [{ set: { pan: 1 }, dur: 7, linear: true }]), loops: true };
     case 'float':
+      if (activeComp() === 'float') return { ...timeline({ ...base, float: 0 }, [{ set: { float: 1 }, dur: 6, linear: true }]), loops: true };
       return { ...timeline({ ...base, float: 0 }, [{ set: { float: 1 }, dur: 9, linear: true }]), loops: true, recenter: true };
     case 'drop': {
       const n = productObj?.userData.items?.length || 1;
@@ -4435,9 +4444,10 @@ function applyAnim(p, { contact = true } = {}) {
   if (Math.abs(anim.discLift - p.lift) > 1e-4) { anim.discLift = p.lift; rebuild = true; }
   if (Math.abs(anim.make - p.make) > 1e-4) { anim.make = p.make; rebuild = true; }
   if (rebuild) { anim.applying = true; rebuildGeometry(false); anim.applying = false; }
-  const key = `${p.turn.toFixed(3)},${p.flip.toFixed(4)},${p.float.toFixed(4)},${p.drop.toFixed(4)}`;
+  const key = `${p.turn.toFixed(3)},${p.flip.toFixed(4)},${p.float.toFixed(4)},${p.drop.toFixed(4)},${p.pan.toFixed(4)}`;
   applyPose(p.turn, p.flip);
-  if (p.float >= 0) applyFloat(p.float);
+  if (p.float >= 0) (activeComp() === 'float' ? applyBob : applyFloat)(p.float);
+  if (p.pan >= 0) applyPan(p.pan);
   applyDrop(p.drop);
   updateHangLines();
   if (contact && (rebuild || key !== anim.poseKey)) updateContactShadow();
@@ -4493,7 +4503,7 @@ function applyPose(turn, flip) {
 
 // 懸浮旋轉：離開桌面、面向鏡頭，繞畫面的上下軸轉一圈。平的品項整片轉過來對著鏡頭；站著的盒子維持直立，只微微傾向鏡頭
 function applyFloat(k) {
-  const root = productObj, a = anim.active, { pos: eye, target } = a.cam0 || a.snap, Y = new THREE.Vector3(0, 1, 0);
+  const root = productObj, a = anim.active, { pos: eye, target } = a.eye || a.snap, Y = new THREE.Vector3(0, 1, 0);
   const dir = eye.clone().sub(target).normalize(), right = new THREE.Vector3().crossVectors(camera.up, dir).normalize(), up = new THREE.Vector3().crossVectors(dir, right);
   const stand = !!product().upright?.(dims()), c = boundsOf(root, true).getCenter(new THREE.Vector3());
   const face = new THREE.Quaternion().setFromUnitVectors(Y, up);
@@ -4510,6 +4520,25 @@ function applyFloat(k) {
   root.updateMatrixWorld(true);
 }
 
+// 每件原本的位置與角度，第一次用到時記下來
+const restOf = (o) => (o.userData.rest ||= { p: o.position.clone(), r: o.rotation.clone() });
+// 懸浮構圖：每件各自輕輕起伏、晃動，高低不同步。只往上，不會碰到桌面
+function applyBob(k) {
+  const items = productObj?.userData.items;
+  if (!items) return;
+  const rise = Math.min(...items.map((o) => restOf(o).size ||= boundsOf(o, true).getSize(new THREE.Vector3()).length())) / productObj.getWorldScale(new THREE.Vector3()).x * 0.06;
+  items.forEach((o, i) => {
+    const at = restOf(o), w = 2 * Math.PI * k + i * 2.1;
+    o.position.z = at.p.z + rise * (0.5 - 0.5 * Math.cos(w));
+    o.rotation.set(at.r.x + 0.035 * Math.sin(w + 0.8), at.r.y + 0.03 * Math.sin(w + 2), at.r.z + 0.03 * Math.sin(w));
+  });
+}
+// 多張平鋪：整片沿著排列方向滑過剛好一個間隔，頭尾看起來一樣，可以無縫重播
+function applyPan(k) {
+  const pan = productObj?.userData.pan;
+  if (pan) pan.rig.position.copy(pan.at).addScaledVector(pan.by, k - 0.5);
+}
+
 // 落下登場：從畫面上緣外沿著畫面的上下方向進來（俯視時像滑進來，平視時像落下），多件時依序。每件最後停在原本的位置
 function applyDrop(p) {
   const items = productObj?.userData.items, a = anim.active;
@@ -4518,12 +4547,12 @@ function applyDrop(p) {
   const up = camera.up.clone().addScaledVector(dir, -camera.up.dot(dir)).normalize(), far = 2 * d * Math.tan((camera.fov * DEG) / 2) * 0.62 + bounds.getSize(new THREE.Vector3()).length() * 0.6;
   const n = items.length, one = n > 1 ? Math.max(0.3, 1.2 / (1.3 + Math.min(2.6, (n - 1) * 0.4))) : 1, m = new THREE.Matrix4(), v = new THREE.Vector3();
   items.forEach((o, i) => {
-    const at = (o.userData.rest ||= { p: o.position.clone(), z: o.rotation.z }), k = Math.min(1, Math.max(0, (p - (n > 1 ? (i / (n - 1)) * (1 - one) : 0)) / one)), e = Math.pow(1 - k, 3.2);
+    const at = restOf(o), k = Math.min(1, Math.max(0, (p - (n > 1 ? (i / (n - 1)) * (1 - one) : 0)) / one)), e = Math.pow(1 - k, 3.2);
     o.parent.updateWorldMatrix(true, false);
     v.copy(up).multiplyScalar(far * e);
     v.y += e * (1 - e) * far * 0.12; // 進來的途中離桌面高一點，影子跟著收攏
     o.position.copy(at.p).add(v.applyMatrix3(new THREE.Matrix3().setFromMatrix4(m.copy(o.parent.matrixWorld).invert())));
-    o.rotation.z = at.z + e * (i % 2 ? -0.5 : 0.5);
+    o.rotation.z = at.r.z + e * (i % 2 ? -0.5 : 0.5);
   });
 }
 
@@ -4535,7 +4564,10 @@ function collectCorners(root, pts) {
     if (o.isMesh && o.visible) {
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       const b = o.geometry.boundingBox;
-      for (let i = 0; i < 8; i++) pts.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(o.matrixWorld));
+      if (o.geometry.type === 'CylinderGeometry') { // 圓的台座：取圓周上的點，用外框的角會退得太遠
+        const q = o.geometry.attributes.position;
+        for (let i = 0; i < q.count; i += 5) pts.push(new THREE.Vector3().fromBufferAttribute(q, i).applyMatrix4(o.matrixWorld));
+      } else for (let i = 0; i < 8; i++) pts.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(o.matrixWorld));
     }
     o.children.forEach(walk);
   };
@@ -4636,24 +4668,34 @@ function makeTrack(boxes, margin) {
   return (k) => { const x = Math.min(1, Math.max(0, k)) * (l.length - 1), i = Math.round(x), u = x - i; return mix(at(l, i - 1), at(l, i), at(l, i + 1), 0.5 * (0.5 - u) ** 2, 0.75 - u * u, 0.5 * (0.5 + u) ** 2); };
 }
 
-// 鏡頭運動：k = 0 → 1 為整段動畫。首尾相接時回到起點
+// 鏡頭運動：k = 0 → 1 為整段動畫，回傳繞垂直軸轉的角度與遠近的倍率。首尾相接時回到起點
+function camMove(a, k) {
+  const mode = state.video.cam;
+  return {
+    turn: mode === 'orbit' ? (a.loop ? -16 * Math.cos(2 * Math.PI * k) : -16 + 32 * easeIO(k)) * DEG : 0,
+    zoom: mode === 'push' && !a.track ? 1 - 0.14 * (a.loop ? Math.sin(Math.PI * k) : easeIO(k)) : 1,
+  };
+}
 function applyCam(k) {
   const a = anim.active;
   if (!a?.cam0) return;
   tween = null;
+  a.k = k;
   const v = a.cam0.pos.clone().sub(a.cam0.target), target = a.cam0.target.clone();
   if (a.track) { const q = a.track(k); target.copy(q.t).add(a.off); v.setLength(q.d * a.zoom); }
-  const mode = state.video.cam;
-  if (mode === 'orbit') v.applyAxisAngle(camera.up, (a.loop ? -16 * Math.cos(2 * Math.PI * k) : -16 + 32 * easeIO(k)) * DEG);
-  if (mode === 'push' && !a.track) v.multiplyScalar(1 - 0.14 * (a.loop ? Math.sin(Math.PI * k) : easeIO(k)));
+  const m = camMove(a, k);
+  v.applyAxisAngle(camera.up, m.turn).multiplyScalar(m.zoom);
   camera.position.copy(target).add(v);
   controls.target.copy(target);
   camera.lookAt(target);
   camera.rotateZ(viewRoll);
 }
 
-function startAnim() {
+// keep：同一個動畫只改速度等設定時，沿用使用者調整過的鏡頭（stopAnim 的回傳值）
+function startAnim(keep) {
   stopAnim();
+  endTween(); // 視角還在切換時直接到終點，才不會停在半路
+  if (keep) { camera.position.copy(keep.pos); controls.target.copy(keep.target); }
   const ses = makeSession();
   const snap = { open: state.open, lid: state.lid, disc: state.disc, bkOpen: state.bkOpen, pos: camera.position.clone(), target: controls.target.clone() };
   anim.active = { ...ses, snap, track: null };
@@ -4688,27 +4730,53 @@ function startAnim() {
       a.off = new THREE.Vector3(); a.zoom = 1;
       setRange(q.d, box.getSize(new THREE.Vector3()).length() / 2);
       camera.position.copy(q.t).addScaledVector(dir, q.d); controls.target.copy(q.t);
-    } else if (ses.recenter || !pullBackToFit(pts, margin)) fitCamera(box, margin);
+    } else if (activeComp() === 'tile') { /* 滿版平鋪本來就延伸到畫面外，鏡頭不動 */ }
+    else if (ses.recenter) fitCamera(box, margin);
+    else {
+      // 只往一邊伸出去時（抽出唱片、翻開封面），改以整個範圍的中央取景，東西才不會變得很小
+      const d0 = camera.position.distanceTo(controls.target), ok = pullBackToFit(pts, margin), d = camera.position.distanceTo(controls.target);
+      if (!ok || (d > d0 * 1.05 && fitOf(box, margin).d < d * 0.95)) fitCamera(box, margin);
+    }
   } else anim.bounds = bounds.clone();
-  anim.active.cam0 = { pos: camera.position.clone(), target: controls.target.clone() };
+  const a = anim.active;
+  a.start = { pos: camera.position.clone(), target: controls.target.clone() };
+  a.eye = keep?.eye || a.start;
+  a.cam0 = { pos: a.start.pos.clone(), target: a.start.target.clone() };
+  if (keep) {
+    a.user = true;
+    if (a.track) { a.off.copy(keep.off); a.zoom = keep.zoom; }
+    else { a.cam0.target.add(keep.off); a.cam0.pos.sub(a.start.target).multiplyScalar(keep.zoom).add(a.cam0.target); }
+  }
   anim.poseKey = '';
   applyAnim(ses.at(0));
   applyCam(0);
   syncVideoUI();
 }
 
+// 結束動畫，還原開合。鏡頭：沒有動過就回到開始前；使用者自己轉動、縮放過的話保留調整後的視角，並回傳調整的內容
 function stopAnim() {
   const a = anim.active;
   anim.playing = false;
-  if (!a) return;
+  if (!a) return null;
+  adoptCamera();
+  let user = null;
+  if (a.user) {
+    const v = a.cam0.pos.clone().sub(a.cam0.target), zoom = a.track ? a.zoom : v.length() / a.start.pos.distanceTo(a.start.target), off = a.track ? a.off.clone() : a.cam0.target.clone().sub(a.start.target);
+    user = { zoom, off, eye: a.eye, target: a.snap.target.clone(), pos: v.setLength(a.snap.pos.distanceTo(a.snap.target)).add(a.snap.target) }; // pos、target：只換角度，還沒套用遠近與平移
+  }
   anim.active = null; anim.bounds = null; anim.pivot = null; anim.discLift = 0; anim.make = -1; anim.sweep = 0; anim.camDirty = false; anim.layout = null;
   state.open = a.snap.open; state.lid = a.snap.lid; state.disc = a.snap.disc; state.bkOpen = a.snap.bkOpen;
   $('#open').value = state.open; $('#disc').value = state.disc; $('#bkopen').value = state.bkOpen;
   rebuildGeometry(false);
-  camera.position.copy(a.snap.pos); controls.target.copy(a.snap.target); controls.update();
+  if (user) {
+    controls.target.copy(user.target).add(user.off);
+    camera.position.copy(user.pos).sub(user.target).multiplyScalar(user.zoom).add(controls.target);
+  } else { camera.position.copy(a.snap.pos); controls.target.copy(a.snap.target); }
+  controls.update();
   updateLight();
   invalidate();
   syncVideoUI();
+  return user;
 }
 
 // 動畫暫停時使用者自己轉動或縮放鏡頭：之後的播放與輸出都以使用者調整後的鏡頭為準
@@ -4720,9 +4788,12 @@ controls.addEventListener('start', () => {
 });
 function adoptCamera() {
   if (!anim.camDirty || !anim.active) return;
-  const a = anim.active;
-  a.cam0 = { pos: camera.position.clone(), target: controls.target.clone() };
-  if (a.track) { const q = a.track(+$('#vd-time').value); a.off = a.cam0.target.clone().sub(q.t); a.zoom = a.cam0.pos.distanceTo(a.cam0.target) / q.d; }
+  const a = anim.active, target = controls.target.clone(), m = camMove(a, a.k);
+  controls._sphericalDelta.set(0, 0, 0); controls._panOffset.set(0, 0, 0); // 拖曳的慣性到此為止
+  // 扣掉這一刻的鏡頭運動再記下來，否則接著播放會再加一次，畫面會跳
+  a.cam0 = { pos: camera.position.clone().sub(target).applyAxisAngle(camera.up, -m.turn).divideScalar(m.zoom).add(target), target };
+  if (a.track) { const q = a.track(a.k); a.off = target.clone().sub(q.t); a.zoom = a.cam0.pos.distanceTo(target) / q.d; }
+  a.user = true;
   anim.camDirty = false;
 }
 
@@ -4768,10 +4839,13 @@ function syncVideoUI(k) {
 // 構圖不適用的動畫與原因（品項本身做不到的動作另外由 animCaps 排除，不列出）
 function compBlocks(comp, c) {
   const b = {};
-  const multi = !['single', 'reveal'].includes(comp);
-  if (multi) { b.flip = '多件構圖翻面會整組一起翻轉'; b.float = '多件構圖會整組一起轉'; }
+  const multi = !['single', 'reveal'].includes(comp), cp = COMP_PARAMS[compKey(comp)] ? compParams(comp) : {}, lying = !onFeet();
+  if (comp === 'podium') { b.flip = '台座會跟著一起翻過來'; b.float = '台座會跟著一起離開桌面'; }
+  else if (multi) { b.flip = '多件構圖翻面會整組一起翻轉'; if (comp !== 'float') b.float = '多件構圖會整組一起轉'; }
   if (comp !== 'single') b.make = b.makeTurn = '攤平的紙比折好的大很多，會壓到旁邊的東西，請改用單件構圖';
-  if (comp === 'tile') b.drop = '這個構圖排到畫面外，看不出一件一件落下';
+  if (comp === 'tile') { b.drop = '這個構圖排到畫面外，看不出一件一件落下'; b.turn = '整片一起轉看不出重點，請改用「緩慢平移」'; }
+  else if (comp === 'float') b.turn = '傾斜的東西整組轉會露出底部，請改用「輕輕漂浮」';
+  else if (multi && lying && comp !== 'podium') b.turn = '平放的多件整組轉會上下顛倒；想讓畫面動起來，鏡頭運動可以選「左右環繞」';
   if (comp === 'pair') {
     b.show = b.open = b.cover = b.takeout = '背面那件是翻過來放的，打開或取出會穿過桌面';
   }
@@ -4787,7 +4861,12 @@ function compBlocks(comp, c) {
     if (!isHung()) b.flip ||= '貼在牆上或裱框時不能翻面';
   }
   if (comp === 'tile') b.show = b.open = b.cover = b.takeout = '排得很近，打開或取出會壓到旁邊那件';
-  if (comp === 'fan' && c.lift) b.show = b.takeout = '堆疊時從托盤取出的光碟會懸空';
+  if (c.lift && ['fan', 'stagger', 'float', 'podium'].includes(comp)) b.show = b.takeout = { float: '懸浮時取出的光碟沒有地方放', podium: '取出的光碟會超出台座、懸在半空' }[comp] || '堆疊時從托盤取出的光碟會懸空';
+  // 會動的那一件背面朝上時，打開的動作在底下看不到（折頁翻過來一樣看得到，不受影響）
+  const n = Math.round(cp.count), under = lying && product().kind !== 'fold' && (((comp === 'fan' || comp === 'stagger') && (cp.sides === 'top' || (cp.sides === 'alt' && n % 2 === 0))) || (comp === 'diag' && cp.sides !== 'same') || (comp === 'podium' && cp.load === 'two'));
+  if (under) b.open ||= b.cover ||= '會動的那一件是背面朝上，看不到打開的動作；可以在構圖把「正反面」改成同一面';
+  if (under && c.open) b.show ||= b.open;
+  if (comp === 'stack' && cp.show !== 'flat') b.show = b.open = b.cover = '疊著的都是闔上的，看不到打開的動作';
   return b;
 }
 
@@ -4996,18 +5075,19 @@ async function exportVideo() {
 function bindVideo() {
   const v = state.video;
   // 改動畫設定：重新建立時間軸（播放中就從頭重播）
-  const restart = () => { const playing = anim.playing; if (anim.active) { stopAnim(); if (playing) playAnim(0); } syncVideoUI(); };
-  $('#vd-anim').addEventListener('change', (e) => { v.anim = v.want = e.target.value; updateVideoNote(); restart(); });
+  // same：同一個動畫只改設定，連遠近也沿用；換了動畫就只沿用角度，放不進畫面時才退遠
+  const restart = (same) => { const playing = anim.playing; if (anim.active) { const user = stopAnim(); if (playing) { startAnim(same && user); playAnim(0); } } syncVideoUI(); };
+  $('#vd-anim').addEventListener('change', (e) => { v.anim = v.want = e.target.value; updateVideoNote(); restart(false); });
   $('#vd-cam').value = v.cam;
-  $('#vd-cam').addEventListener('change', (e) => { v.cam = e.target.value; restart(); });
+  $('#vd-cam').addEventListener('change', (e) => { v.cam = e.target.value; restart(true); });
   $('#vd-speed').value = String(v.speed);
-  $('#vd-speed').addEventListener('change', (e) => { v.speed = +e.target.value; restart(); });
+  $('#vd-speed').addEventListener('change', (e) => { v.speed = +e.target.value; restart(true); });
   $('#vd-fps').value = String(v.fps);
   $('#vd-fps').addEventListener('change', (e) => { v.fps = +e.target.value; });
   $('#vd-loop').checked = v.loop;
-  $('#vd-loop').addEventListener('change', (e) => { v.loop = e.target.checked; restart(); });
+  $('#vd-loop').addEventListener('change', (e) => { v.loop = e.target.checked; restart(true); });
   $('#vd-fit').checked = v.fit;
-  $('#vd-fit').addEventListener('change', (e) => { v.fit = e.target.checked; restart(); });
+  $('#vd-fit').addEventListener('change', (e) => { v.fit = e.target.checked; restart(false); });
   $('#vd-play').addEventListener('click', () => {
     if (anim.playing) { anim.playing = false; syncVideoUI(+$('#vd-time').value); return; }
     playAnim(anim.active ? +$('#vd-time').value : 0);
