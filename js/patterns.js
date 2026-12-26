@@ -132,6 +132,17 @@ const DRAW = {
     scatter(W, H, 26, rnd, (x, y) => { if (rnd() < 0.7) { const a0 = 0.3 + rnd() * 0.25, L = 1.2 + rnd() * 1.6; bit(x, y, L, 0.14 + rnd() * 0.1, a0, 0.4); } }); // 較粗的草屑
     for (let i = 0, n = W * H * 0.05; i < n; i++) { c.globalAlpha = 0.2 + rnd() * 0.5; c.beginPath(); c.arc(rnd() * W, rnd() * H, 0.03 + rnd() * 0.05, 0, TAU); c.fill(); } // 細點
   },
+  // 再生紙：零星的小黑點與短絲，比棉絮紙的草籽更小、更疏，偶爾有一根細長的絲
+  mote(c, W, H, rnd) {
+    c.strokeStyle = c.fillStyle = '#fff'; c.lineCap = 'round';
+    const hair = (x, y, len, wide, alpha) => {
+      const a = rnd() * TAU, dx = Math.cos(a) * len / 2, dy = Math.sin(a) * len / 2, b = (rnd() - 0.5) * 0.7;
+      c.globalAlpha = alpha; c.lineWidth = wide; c.beginPath(); c.moveTo(x - dx, y - dy); c.quadraticCurveTo(x - dy * b, y + dx * b, x + dx, y + dy); c.stroke();
+    };
+    scatter(W, H, 6, rnd, (x, y) => { if (rnd() < 0.5) hair(x, y, 0.12 + rnd() * rnd() * 0.5, 0.06 + rnd() * 0.08, 0.3 + rnd() * 0.6); });
+    scatter(W, H, 15, rnd, (x, y) => { if (rnd() < 0.6) { c.globalAlpha = 0.6 + rnd() * 0.4; c.beginPath(); c.arc(x, y, 0.06 + rnd() * 0.08, 0, TAU); c.fill(); } });
+    scatter(W, H, 24, rnd, (x, y) => { if (rnd() < 0.6) hair(x, y, 1 + rnd() * rnd() * 2.6, 0.05 + rnd() * 0.05, 0.35 + rnd() * 0.35); });
+  },
   flake(c, W, H, rnd) {
     c.fillStyle = '#fff';
     scatter(W, H, 11, rnd, (x, y) => {
