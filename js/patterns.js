@@ -96,17 +96,28 @@ const DRAW = {
       c.beginPath(); c.arc(rnd() * W, rnd() * H, r, 0, TAU); c.fill();
     }
   },
-  // 柳葉紋：細長的葉片，中間一條葉脈，方向大致相近
+  // 柳葉紙：半透明的銀色柳絮。大小差很多：少數是 15–28 mm、會分岔的大絮，其餘是長短不一的細絲與碎絮
   willow(c, W, H, rnd) {
-    c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 0.14;
-    scatter(W, H, 6.2, rnd, (x, y) => {
-      const l = 3.2 + rnd() * 2.6, b = l * (0.13 + rnd() * 0.06);
-      c.save(); c.translate(x, y); c.rotate(-0.9 + (rnd() - 0.5) * 1.5);
-      c.globalAlpha = 0.3 + rnd() * 0.5;
-      c.beginPath(); c.moveTo(-l, 0); c.quadraticCurveTo(0, -b * 2, l, 0); c.quadraticCurveTo(0, b * 2, -l, 0); c.fill();
-      c.globalAlpha = 0.6; c.beginPath(); c.moveTo(-l * 0.9, 0); c.lineTo(l * 0.8, 0); c.stroke();
-      c.restore();
-    });
+    c.fillStyle = '#fff';
+    const R = (a, b) => a + rnd() * (b - a);
+    // 一根兩頭尖、微彎的絲；fat：最寬的位置。回傳沿線的取點函式 [x, y, 方向]
+    const wisp = (x, y, a, len, wide, bend, alpha, fat = 0.4) => {
+      const at = (t) => { const q = a + bend * (t - 0.5) * 2, u = t * len; return [x + Math.cos(a) * u - Math.sin(a) * bend * len * (t * t - t) , y + Math.sin(a) * u + Math.cos(a) * bend * len * (t * t - t), q]; };
+      const l = [], r = [], n = 14, wob = rnd() * TAU;
+      for (let i = 0; i <= n; i++) { const t = i / n, [px, py, q] = at(t), w = (wide / 2) * Math.pow(Math.sin(Math.PI * Math.pow(t, Math.log(0.5) / Math.log(fat))), 1.3) * (0.85 + 0.25 * Math.sin(t * 9 + wob)); l.push([px - Math.sin(q) * w, py + Math.cos(q) * w]); r.push([px + Math.sin(q) * w, py - Math.cos(q) * w]); }
+      c.globalAlpha = alpha; c.beginPath(); for (const p of [...l, ...r.reverse()]) c.lineTo(...p); c.fill();
+      return at;
+    };
+    const big = (x, y, len) => { // 一束：幾根貼在一起，往尾端散開成兩三股，旁邊帶幾根細毛
+      const a = R(0, TAU), bend = R(-0.35, 0.35), k = R(0.5, 1);
+      for (let i = 0, n = 3 + Math.floor(rnd() * 3); i < n; i++) wisp(x + R(-0.25, 0.25), y + R(-0.25, 0.25), a + R(-0.05, 0.05), len * R(0.6, 1), len * R(0.012, 0.035), bend + R(-0.1, 0.1), k * R(0.3, 0.6), R(0.25, 0.5));
+      const at = wisp(x, y, a, len, 0.12, bend, 0);
+      for (let i = 0, n = 2 + Math.floor(rnd() * 3); i < n; i++) { const [px, py, q] = at(R(0.25, 0.6)), side = rnd() < 0.5 ? -1 : 1; wisp(px, py, q + side * R(0.12, 0.4), len * R(0.3, 0.65), len * R(0.008, 0.024), -side * R(0.05, 0.35), k * R(0.35, 0.75), R(0.2, 0.4)); }
+      for (let i = 0; i < 4; i++) { const [px, py, q] = at(R(0.1, 0.9)); wisp(px, py, q + (rnd() < 0.5 ? -1 : 1) * R(0.3, 0.9), len * R(0.12, 0.3), R(0.06, 0.13), R(-0.3, 0.3), k * R(0.25, 0.5)); }
+    };
+    scatter(W, H, 23, rnd, (x, y) => { if (rnd() < 0.75) big(x, y, 11 + Math.pow(rnd(), 1.8) * 17); });
+    scatter(W, H, 11, rnd, (x, y) => { const len = 4 + Math.pow(rnd(), 1.6) * 12, a = R(0, TAU), bend = R(-0.45, 0.45), k = R(0.25, 0.75); wisp(x, y, a, len, R(0.12, 0.42), bend, k); if (rnd() < 0.4) wisp(x + R(-0.5, 0.5), y + R(-0.5, 0.5), a + R(-0.15, 0.15), len * R(0.5, 0.9), R(0.08, 0.2), bend * R(0.5, 1.2), k * 0.8); });
+    scatter(W, H, 6, rnd, (x, y) => { if (rnd() < 0.55) wisp(x, y, R(0, TAU), R(0.8, 3.6), R(0.07, 0.2), R(-0.4, 0.4), R(0.2, 0.6)); });
   },
   // 金箔碎紋：不規則的箔片，加上很細的金粉
   flake(c, W, H, rnd) {
