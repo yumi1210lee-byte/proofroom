@@ -11,7 +11,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves, plasticMat } from './products.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
 import { PUNCH_DIAS, PUNCH_POS, OVAL_POS, ROUND_R, ROUND_MIN, applyTrim, holeSpots, gapRange, fitRadius } from './trim.js';
-import { PAPERS, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { PAPERS, PAPER_ALIAS, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
@@ -3881,10 +3881,12 @@ function adopt(doc, { scene = true } = {}) {
   state.photo.cp = merge({}, doc.photo?.cp);
   state.video = merge(state.video, doc.video);
   if (!PHOTO_SIZES[state.photo.size]) state.photo.size = 'ig45';
+  state.paper = PAPER_ALIAS[state.paper] || state.paper;
   if (!papersFor(P).some((p) => p.id === state.paper)) { state.paper = papersFor(P)[0].id; state.paperColor = null; }
   if (!LAMINATIONS.some((l) => l.id === state.lam)) state.lam = 'none';
   for (const k of Object.keys(paperMemo)) delete paperMemo[k];
   Object.assign(paperMemo, merge({}, doc.memo));
+  for (const m of Object.values(paperMemo)) if (m?.paper) m.paper = PAPER_ALIAS[m.paper] || m.paper;
   const refs = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, r]) => [k, get(r)]).filter(([, a]) => a));
   state.art = { out: null, in: null, disc: null, ...refs(doc.art), spreads: (doc.spreads || []).map(get) };
   state.whiteArt = refs(doc.whiteArt);
@@ -5018,7 +5020,7 @@ function refreshSampleFonts() {
 
 // 從材質室按「拿去打樣」過來：網址帶著紙、箔、上膜或加工，套用成一步可以復原的變更，再把網址清乾淨
 function useMaterial() {
-  const q = new URLSearchParams(location.search), pap = PAPERS.find((p) => p.id === q.get('paper')), foil = q.get('foil'), lam = q.get('lam'), fin = q.get('finish');
+  const q = new URLSearchParams(location.search), pap = PAPERS.find((p) => p.id === (PAPER_ALIAS[q.get('paper')] || q.get('paper'))), foil = q.get('foil'), lam = q.get('lam'), fin = q.get('finish');
   if (!['paper', 'foil', 'lam', 'finish'].some((k) => q.has(k))) return;
   for (const k of ['paper', 'foil', 'lam', 'finish']) q.delete(k);
   try { window.history.replaceState(null, '', `${location.pathname}${q.size ? `?${q}` : ''}`); } catch { /* 離線檔不能改網址 */ }

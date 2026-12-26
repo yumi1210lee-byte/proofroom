@@ -29,14 +29,13 @@ export const PAPERS = [
   { id: 'synthetic', g: 'board', name: '合成紙', note: '防水・撕不破', color: '#fafafa', rough: 0.5, detail: 'coated', detailStrength: 0.04, bulk: 0.85, inkDull: 0.01, coat: 0.1, gsm: '約 200 g', use: '戶外貼紙、菜單、吊牌', tip: '質感偏塑膠，不能做需要高溫的加工。' },
   // 壓紋紙
   { id: 'linen', g: 'emboss', name: '萊妮紙', note: '細十字布紋', color: '#f5f2ea', rough: 0.86, detail: 'linen', detailStrength: 0.15, bulk: 1.3, inkDull: 0.12, colorVar: 0.05, gsm: '120–250 g', use: '名片、信封、邀請卡', tip: '斜著光看才明顯，滿版的深色會有細小的白點。' },
-  { id: 'laid', g: 'emboss', name: '直紋紙', note: '簾紋', color: '#f1ede2', rough: 0.86, detail: 'laid', detailStrength: 0.17, bulk: 1.3, inkDull: 0.12, gsm: '100–220 g', use: '信紙、證書、喜帖', tip: '細線與紋路同方向時容易斷。' },
   { id: 'felt', g: 'emboss', name: '蛋殼紋', note: '細密圓鈍小坑', color: '#f4f1e9', rough: 0.9, detail: 'felt', detailStrength: 0.17, bulk: 1.35, inkDull: 0.14, gsm: '120–300 g', use: '封面、明信片、卡片', tip: '紋路細，圖文都清楚，摸起來帶一點澀。' },
   { id: 'grid', g: 'emboss', name: '安格紙', note: '方格細紋', color: '#f7f5ee', rough: 0.86, detail: 'grid', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '約 300 g', use: '名片、卡片', tip: '紋路整齊，適合留白多的設計。' },
   { id: 'ripple', g: 'emboss', name: '細波紙', note: '岩石紋', color: '#f6f4ed', rough: 0.84, detail: 'rock', detailStrength: 0.17, bulk: 1.3, inkDull: 0.12, gsm: '120–220 g', use: '信封、卡片、書衣', tip: '起伏平緩，圖文都還算清楚。' },
   { id: 'fine', g: 'emboss', name: '細紋紙', note: '淺而不規則', color: '#f7f5ef', rough: 0.85, detail: 'fine', detailStrength: 0.11, bulk: 1.25, inkDull: 0.11, gsm: '約 220 g', use: '名片、邀請卡', tip: '紋路很淺，要斜著光看才明顯。' },
   { id: 'stone', g: 'emboss', name: '雅紋紙', note: '木石紋', color: '#f5f2ea', rough: 0.86, detail: 'stone', detailStrength: 0.15, bulk: 1.3, inkDull: 0.12, gsm: '約 220 g', use: '卡片、封面', tip: '紋路有方向，正反面排版時留意一致。' },
   { id: 'watercolor', g: 'emboss', name: '水彩紙', note: '水彩畫紙紋', color: '#f8f6ef', rough: 0.92, detail: 'water', detailStrength: 0.19, bulk: 1.45, inkDull: 0.16, gsm: '約 220 g', use: '插畫、明信片、藝術微噴', tip: '紙面有圓鈍的起伏，照片的細節會變柔。' },
-  { id: 'streak', g: 'emboss', name: '儷紋紙', note: '斑駁同向條紋', color: '#f6f3ea', rough: 0.84, detail: 'streak', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '216–240 g', use: '喜帖、名片、封套', tip: '條紋有方向，拼版時要注意紙的方向。' },
+  { id: 'streak', g: 'emboss', name: '儷紋紙', note: '直紋・斑駁條紋', color: '#f6f3ea', rough: 0.84, detail: 'streak', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '216–240 g', use: '喜帖、名片、封套', tip: '條紋有方向，拼版時要注意；細線與紋路同方向時容易斷。' },
   // 珠光與金屬
   { id: 'pearl', g: 'shine', name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9, gsm: '120–300 g', use: '喜帖、邀請卡', tip: '淺色才看得出珠光，滿版深色會蓋住。' },
   { id: 'starlight', g: 'shine', name: '星幻紙', note: '珍珠金屬色', color: '#e7e4de', rough: 0.36, detail: 'coated', detailStrength: 0.12, bulk: 1.3, inkDull: 0.05, metal: 0.5, irid: 0.08, pearl: true, pearlT: 0.72, gsm: '約 285 g', use: '名片、卡片', tip: '偏暖的珍珠色，配燙金很搭。' },
@@ -62,6 +61,8 @@ export const PAPERS = [
   { id: 'red-star', g: 'red', red: true, name: '滿天星', note: '銀色亮點', color: '#b8172f', rough: 0.68, detail: 'fiber', detailStrength: 0.22, bulk: 1.2, inkDull: 0.06, white: 'none', print: { kind: 'star', color: '#f4e4e2', metal: 0.75, rough: 0.25, both: true } },
   { id: 'red-linen', g: 'red', red: true, name: '紅萊妮', note: '細十字布紋', color: '#b5142b', rough: 0.8, detail: 'linen', detailStrength: 0.17, bulk: 1.3, inkDull: 0.1, white: 'none', colorVar: 0.04 },
 ];
+// 已經併到別種的紙：舊的存檔與網址照樣能開（直紋紙與儷紋紙是同一種紙）
+export const PAPER_ALIAS = { laid: 'streak' };
 
 // 白墨底：先印一層不透明的白，再印彩色。沒有鋪白的地方，油墨是半透明的，會透出牛皮、黑卡或銀箔的底
 export const WHITE_MODES = {
@@ -273,10 +274,6 @@ function detailHeight(type, TILE) {
         const w = (pnoise(u * 24, v * 24, 24, 11) - 0.5) * 1.1, a = pnoise(u * 54 + w, v * 54 - w, 54, 12), b = pnoise(u * 96, v * 96 + w, 96, 13);
         val = ramp(a, 0.1, 0.9) * 0.5 + b * 0.38 + fbm(u, v, 150, 2, 14) * 0.12; break;
       }
-      case 'laid': { // 直紋紙：抄紙網留下的細線，約 0.7 mm 一條，線會微微抖動、深淺不一；24 mm 一條較粗的鏈紋
-        const n = v * 34 + (pnoise(u * 10, v * 10, 10, 7) - 0.5) * 0.55 + (pnoise(u * 36, v * 36, 36, 8) - 0.5) * 0.3, lines = 0.5 + 0.5 * Math.sin(2 * Math.PI * n), chain = Math.exp(-Math.pow((u - 0.5) * 24 / 0.4, 2));
-        val = lines * (0.16 + 0.55 * pnoise(u * 17, v * 34, 17, 5)) + chain * 0.14 + fbm(u, v, 110, 2, 6) * 0.2; break;
-      }
       case 'twill': { // 斜紋布（桌面用）：45° 的斜向織紋，帶一點紗線粗細不均
         const n = fbm(u, v, 6, 2, 41) * 0.8;
         const rib = 0.5 + 0.5 * Math.sin(2 * Math.PI * 40 * (u + v) + n);
@@ -303,9 +300,9 @@ function detailHeight(type, TILE) {
         const a = pnoise(u * 32 + pnoise(u * 14, v * 14, 14, 71) * 1.2, v * 32, 32, 72), b = pnoise(u * 60, v * 60, 60, 73);
         val = ramp(a, 0.1, 0.9) * 0.7 + b * 0.4 + fbm(u, v, 110, 2, 74) * 0.14; break;
       }
-      case 'streak': { // 儷紋紙：同方向、時有時無的細條紋
-        const p = v * 60 + (pnoise(u * 6, v * 12, 6, 91) - 0.5) * 0.6, on = ramp(pnoise(u * 9, 0.5, 9, 92 + ((Math.floor(p) + 60) % 60) * 13), 0.25, 0.75);
-        val = Math.pow(Math.sin(Math.PI * (p - Math.floor(p))), 2) * (0.2 + 0.8 * on) * 0.6 + fbm(u, v, 128, 2, 93) * 0.16; break;
+      case 'streak': { // 儷紋紙（直紋）：同方向的細條紋，約 0.6 mm 一條，會微微抖動、時有時無，紙面帶一點砂感
+        const p = v * 40 + (pnoise(u * 10, v * 10, 10, 7) - 0.5) * 0.5 + (pnoise(u * 40, v * 40, 40, 8) - 0.5) * 0.3, on = ramp(pnoise(u * 20, v * 40, 20, 92), 0.2, 0.8);
+        val = (0.5 + 0.5 * Math.sin(2 * Math.PI * p)) * (0.12 + 0.5 * on) + fbm(u, v, 128, 2, 93) * 0.24; break;
       }
       case 'grain': { // 金綺紙：交錯排列、0.35 mm 左右的細密小顆粒
         const q = v * 76, row = Math.floor(q), px = u * 66 + (row % 2) * 0.5, col = Math.floor(px), k = 0.65 + 0.35 * hash2(col % 66, row, 101);

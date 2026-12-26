@@ -1,7 +1,7 @@
 // 材質室：每一種材質做成一張樣卡，拖曳轉動看光澤，可以並排比較。
 // 樣卡用工作台同一套材質合成（textures.js）與攝影棚反射（studio.js），看到的質感會和打樣時一樣
 import * as THREE from 'three';
-import { PAPERS, PAPER_GROUPS, FOILS, FOIL_GROUPS, LAMINATIONS, FINISHES, FOIL3D_WAYS, TILE_MM, getDetail, hexToRgb, readPixels, coverage, surfaceFromData, composeBoth, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { PAPERS, PAPER_ALIAS, PAPER_GROUPS, FOILS, FOIL_GROUPS, LAMINATIONS, FINISHES, FOIL3D_WAYS, TILE_MM, getDetail, hexToRgb, readPixels, coverage, surfaceFromData, composeBoth, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { paperPattern } from './patterns.js';
 import { studioEnvironment, studioHDRI } from './studio.js';
 import { fillMenu, pageHref } from './catalog.js';
@@ -410,7 +410,7 @@ async function pump() {
 /* ---------- 開始 ---------- */
 
 fillMenu('materials');
-for (const [k, v] of new URLSearchParams(location.search)) if (KINDS[k]?.items().some((x) => x.id === v)) { kind = k; cur[k] = v; }
+for (const [k, id] of new URLSearchParams(location.search)) { const v = k === 'paper' ? PAPER_ALIAS[id] || id : id; if (KINDS[k]?.items().some((x) => x.id === v)) { kind = k; cur[k] = v; } }
 renderKinds(); renderTools();
 try {
   setup3D();
