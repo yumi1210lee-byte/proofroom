@@ -46,9 +46,10 @@ export function foldPanel(host, { dims, change, fold, open, lid, setLid }) {
       const e = svgEl('path', { d: path(c.pts) + holes, 'fill-rule': 'evenodd', class: i === P.base ? 'pane on' : 'pane' });
       s.append(act(e, `c${i}`, i === P.base ? '目前的主面' : `第 ${i + 1} 片，設為主面`, () => { if (i !== P.base) { d.base = c.in.map((v) => Math.round(v * 100) / 100); change('base'); } }));
     });
-    const line = (j, cls) => j.runs.map(([a, b]) => { const c = P.S.cells[j.a]; return svgEl('line', { x1: c.x[a], y1: c.y[a], x2: c.x[b], y2: c.y[b], class: cls }); });
+    const line = (j, cls) => (j.runs || j.edges).map(([a, b]) => { const c = P.S.cells[j.a]; return svgEl('line', { x1: c.x[a], y1: c.y[a], x2: c.x[b], y2: c.y[b], class: cls }); });
     const tree = new Map(P.hinge.filter((h) => h?.d).map((h) => [h.join, h]));
-    for (const j of P.S.joins) if (j.kind === 'fold' && !tree.has(j)) s.append(...line(j, 'fold none'));
+    if (P.arch) for (const j of P.S.joins) { if (j.kind !== 'cut') s.append(...line(j, 'fold')); } // 弧形折線整個一起算，不能單獨改
+    else for (const j of P.S.joins) if (j.kind === 'fold' && !tree.has(j)) s.append(...line(j, 'fold none'));
     let n = 0;
     for (const [j, h] of tree) {
       const a = angleOf(h), on = h === hingeAt(), g = svgEl('g', { class: 'crease' });
@@ -95,7 +96,7 @@ export function foldPanel(host, { dims, change, fold, open, lid, setLid }) {
     tip.classList.toggle('ask', !d.kind && !g.sure);
   }
   function sync() {
-    const d = dims(), book = isBook(d), h = hingeAt(), a = h ? angleOf(h) : 0;
+    const d = dims(), { arch } = plan(), book = isBook(d), h = hingeAt(), a = h ? angleOf(h) : 0;
     if (!h) sel = null;
     draw();
     for (const b of host.querySelectorAll('[data-to]')) b.setAttribute('aria-pressed', String(b.dataset.to === '1' ? open() > 0.98 : open() < 0.02 && (!book || (b.dataset.lid !== undefined) === lid() > 1)));
@@ -106,7 +107,7 @@ export function foldPanel(host, { dims, change, fold, open, lid, setLid }) {
     const fill = pocketsOf(d).length ? fillOf(d) : null;
     $('.fold-fill').hidden = !fill; if (fill) { $('#fold-fill').value = fill; $('#fold-tint').value = d.tint || FILL_COLOR; $('#fold-tint').hidden = fill === 'empty' || fill === 'none'; }
     $('.fold-edit').hidden = !h;
-    $('.fold-tip').textContent = h ? '正的角度往內側折，負的往外側。再點一次折線就取消選取。' : '點一片當主面，其他片會繞著它折。點折線可以改角度、換方向或不折。';
+    $('.fold-tip').textContent = arch ? `弧線往內壓之後，盒身會自己鼓起來：弧線越深，鼓得越高。${arch.slot >= 0 ? '側邊的插舌插進切口就卡住，不用上膠。' : ''}點另一片可以換成正面。` : h ? '正的角度往內側折，負的往外側。再點一次折線就取消選取。' : '點一片當主面，其他片會繞著它折。點折線可以改角度、換方向或不折。';
     if (h) { range.value = a; if (document.activeElement !== num) num.value = a; for (const b of host.querySelectorAll('[data-q]')) if (b.dataset.q !== 'rev') b.setAttribute('aria-pressed', String(+b.dataset.q === a)); }
     $('#fold-pose').value = posedAs(d);
     $('[data-a=all]').setAttribute('aria-pressed', String(!!d.all));

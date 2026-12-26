@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { Net, inRing, bboxOf, innerPoint } from './net.js';
 import { pushBack } from './boxes.js';
+import { Buf, archOf, archPlan, archSheet } from './arch.js';
 
 const DEG = Math.PI / 180;
 const ease = (v, a, b) => { const u = Math.min(1, Math.max(0, (v - a) / (b - a))); return u * u * (3 - 2 * u); };
@@ -251,7 +252,7 @@ function split(d) {
 /* ---------- 折法：主面、折的順序、每條折線的角度 ---------- */
 
 // 認得的盒型。使用者可以自己指定（d.kind），沒有指定就照線條的排列判斷
-export const KINDS = { upright: '直立盒（反插、扣底、糊底）', gable: '提把盒（屋頂型）', mailer: '飛機盒、橫放的盒子', tray: '托盤、天地盒', book: '書型盒', wallet: '泡殼卡夾（雙層對裱）', wrap: '有書背的卡夾', poly: '多角柱盒（三角柱、六角）', fold: '信封、折頁（折平）', zig: '彈簧折' };
+export const KINDS = { upright: '直立盒（反插、扣底、糊底）', gable: '提把盒（屋頂型）', mailer: '飛機盒、橫放的盒子', tray: '托盤、天地盒', book: '書型盒', wallet: '泡殼卡夾（雙層對裱）', wrap: '有書背的卡夾', poly: '多角柱盒（三角柱、六角）', arch: '枕頭盒、筒形立牌（弧形折線）', fold: '信封、折頁（折平）', zig: '彈簧折' };
 
 // 一片沿著某個方向的範圍
 const span = (c, x, y) => { let a = 1e9, b = -1e9; for (const [p, q] of c.pts) { const v = p * x + q * y; if (v < a) a = v; if (v > b) b = v; } return [a, b]; };
@@ -535,6 +536,7 @@ export function frontOf(d) {
 }
 function frontAs(S, kind) {
   const wal = !kind || kind === 'wallet' ? walletOf(S) : null; if (wal) return S.cells[wal.cover].b;
+  const ar = !kind || kind === 'arch' ? archOf(S) : null; if (ar) return S.cells[ar.pair[ar.part[pickBase(S, kind)].k]].b;
   const base = pickBase(S, kind), t = facing(S, base, kind).tube, B = S.cells[base], bk = !kind || kind === 'book' ? bookOf(S, base, !!kind) : null;
   if (bk) return S.cells[bk.front].b;
   // 飛機盒的底在桌上，封面放在盒蓋：和底同樣寬的另一片
@@ -604,6 +606,8 @@ function mailOf(S, base, up) {
 function makePlan(d, t, look) {
   const S = panelsOf(d), { cells, joins } = S, { kind } = d;
   let base = d.base ? cellAt(S, d.base) : -1; if (base < 0) base = pickBase(S, kind);
+  const arch = kind === 'arch' || (!kind && !d.bends?.length) ? archOf(S) : null; // 改過折線角度的照使用者的
+  if (arch && !arch.pair.includes(base)) base = arch.pair[arch.part[base].k];
   const up = cells.map(() => null), order = [], done = new Set(), links = cells.map(() => []);
   joins.forEach((j) => { links[j.a].push(j); links[j.b].push(j); });
   // 從主面往外長，每次接最長的那條折線；只有切口相連的片最後才接上去，跟著旁邊走
@@ -652,7 +656,13 @@ function makePlan(d, t, look) {
   if (!d.base && !mail && !kind && !face.tube && !book && !wal) for (const k of order) if (up[k]?.from === base && up[k].join.kind === 'fold' && cells[k].area > 0.7 * cells[base].area && cells[k].area < 1.4 * cells[base].area) { const q = makePlan({ ...d, base: cells[k].in }, t, look); if (q.mail) return q; }
   const flat = !wal && !flatTop && !!(zig || kind === 'fold' || folder || !kind && !bowl && (grid || once === 180 || mail || leaves.length > 0 && leaves.every((i) => up[i].from === base) && Math.max(cover(axis[0], axis[1]), cover(-axis[1], axis[0])) > 0.62));
   const pockets = !zig && !flat && !wal && !book && !tube && (!kind || kind === 'wrap') ? pocketsAt(S, up, base, axis) : null, wrap = !zig && !flat && !wal && !book && (!!pockets || wrapOf(S, base, axis)), is = zig ? 'zig' : flat ? 'fold' : wal ? 'wallet' : book ? 'book' : gable || flatTop ? 'gable' : tube?.poly ? 'poly' : tube ? (vertical ? 'upright' : 'mailer') : wrap && kind !== 'tray' ? 'wrap' : 'tray';
+  if (arch) return archAs();
   if (look) return { is, base, mail, front: flatTop ? [...flatTop.on.keys()][0] : base };
+  function archAs() {
+    if (look) return { is: 'arch', base };
+    const plan = { is: 'arch', arch, kind, S, base, lead: 0, roots, order, up, hinge: cells.map(() => null), flat: false, webs: [], gussets: [], sign: d.all ? -1 : 1, gone: new Set(), t, d, sure: true };
+    shape(plan); archPlan(plan); return plan;
+  }
   const gussets = gable ? gussetOf() : [];
   // 牛奶盒這種連著的屋頂：側面的三角形和兩片斜面之間還有斜折線。角片改接在斜面上，三者的角度一起算（見 angles）
   function gussetOf() {
@@ -875,7 +885,7 @@ function webOf(S, up, hinge, sign) {
   return out;
 }
 // 建議的擺法。圍成一圈、折線是直的：直立的盒子；整片折平的：平放；其他（托盤、飛機盒）：底面貼著桌面
-export const suggestPose = (d) => { const p = planOf(d); return p.flat ? 'lie' : p.wallet ? 'stand' : p.book ? 'down' : p.vertical ? 'stand' : 'down'; };
+export const suggestPose = (d) => { const p = planOf(d); return p.flat || (p.arch && !p.arch.single) ? 'lie' : p.wallet ? 'stand' : p.book ? 'down' : p.vertical ? 'stand' : 'down'; };
 // 書型盒：封面可以翻開
 export const isBook = (d) => canFold(d) && !!(planOf(d).book || planOf(d).wallet);
 // 翻開時建議的角度；卡夾打開才看得到裡面，一放上去就先打開
@@ -1050,14 +1060,12 @@ function stackUp(plan) {
 /* ---------- 網格 ---------- */
 
 const STEPS = 7;
-class Buf {
-  constructor() { this.p = []; this.n = []; this.u = []; this.i = []; this.k = 0; }
-  v(x, n, u, w) { this.p.push(x.x, x.y, x.z); this.n.push(n.x, n.y, n.z); this.u.push(u, w); return this.k++; }
-  quad(a, b, c, e) { this.i.push(a, b, c, a, c, e); }
-  geo() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2)); g.setIndex(this.i); return g; }
-}
 // 擺放：lie 主面朝上、down 主面朝下貼著桌面、stand 主面朝前立起來；turn 是先在展開圖上轉幾度。
 // 攤平時一律外側朝上，折起來的過程才轉過去；刀模有好幾張時各自在原地轉，再一起落到桌面（z = 0）
+function turnedBy(plan, p, { pose, turn = 0 }) { // 弧形折線的盒子整個一起轉
+  const flip = pose === 'down', w = ease(p, 0, 0.45); if (flip || plan.side) turn += plan.lead;
+  return new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(pose === 'stand' ? (Math.PI / 2) * w : 0, flip ? Math.PI * w : 0, turn * DEG * w));
+}
 function posed(plan, M, p, { pose, turn = 0 }) {
   const flip = pose === 'down' || ((plan.book || plan.wallet) && pose === 'stand'); // 書型盒立起來時封面朝前，主面（底）在後面
   if (flip || plan.side) turn += plan.lead;
@@ -1079,7 +1087,8 @@ function posed(plan, M, p, { pose, turn = 0 }) {
 }
 // p：0 攤平、1 折好。回傳 { group, still }；still 是沒有折起來、仍看得到壓痕的線段，由呼叫端畫上去
 export function foldSheet(d, t, mats, p, how = {}) {
-  const plan = planOf(d, t), { faces, hinge } = plan, M = place(plan, p, how.lid), g = new THREE.Group();
+  const plan = planOf(d, t); if (plan.arch) return archSheet(plan, d, t, mats, p, turnedBy(plan, p, how), cellNear);
+  const { faces, hinge } = plan, M = place(plan, p, how.lid), g = new THREE.Group();
   posed(plan, M, p, how);
   const out = new Buf(), inn = new Buf(), low = new Buf(), rim = new Buf(), px = 1.5 / 2048, W = d.w, H = d.h, half = t / 2;
   const U = (x) => Math.min(1 - px, Math.max(px, x / W)), V = (y) => Math.min(1 - px, Math.max(px, 1 - y / H));
