@@ -11,7 +11,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { PRODUCTS, getProduct, makePanel, BLEED, GSM_OPTIONS, digipakNeeds, bookletOpens, bookletLeaves, plasticMat } from './products.js';
 import { BOX_KINDS, CORES, FLUTE } from './boxes.js';
 import { PUNCH_DIAS, PUNCH_POS, OVAL_POS, ROUND_R, ROUND_MIN, applyTrim, holeSpots, gapRange, fitRadius } from './trim.js';
-import { PAPERS, PAPER_ALIAS, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { PAPERS, PAPER_ALIAS, paperSpec, PAPER_GROUPS, FOIL_GROUPS, foilSwatch, paperSwatch, WHITE_MODES, LAMINATIONS, FOILS, FINISHES, COLD_FOILS, COLD_OVER, FOIL3D_WAYS, RAISE_FOILS, TILE_MM, clamp, getDetail, hexToRgb, rasterize, readPixels, coverage, coverageFromArt, mirrorX, composeBoth, surfaceFromData, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { paperPattern } from './patterns.js';
 import { sampleCanvas, discCanvas, spreadCanvas } from './sample.js';
 import { drawDieline, dielineSVG } from './dieline.js';
@@ -2075,7 +2075,7 @@ function applyPlaceholder() {
       alphaU: mat.alphaMap ? px([255, 255, 255, 255]) : null,
       P: new Uint8ClampedArray([r, g, b, 255]),
     };
-    applySurface(mat, surfaceFromData(d), { sheen: lam.sheen || 0, detailTex: getDetail(pap.detail).tex, repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM, detailStrength: pap.detailStrength, toneStrength: pap.colorVar, foil: pap.foil });
+    applySurface(mat, surfaceFromData(d), { sheen: lam.sheen || 0, detailTex: getDetail(pap.detail).tex, repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM, detailStrength: pap.detailStrength, toneStrength: pap.colorVar, foil: pap.foil, spec: paperSpec(pap, lam) });
   }
   invalidate();
 }
@@ -2192,7 +2192,7 @@ function applyTextures(r, bySide, w, h) {
   const det = getDetail(pap.detail);
   const sOut = surfaceFromData(r.out), sIn = surfaceFromData(r.in);
   const o = {
-    toneStrength: pap.colorVar, foil: pap.foil,
+    toneStrength: pap.colorVar, foil: pap.foil, spec: paperSpec(pap, lam),
     sheen: lam.sheen || 0,
     detailTex: det.tex,
     repeatX: layout.W / TILE_MM, repeatY: layout.H / TILE_MM,
@@ -2206,6 +2206,7 @@ function applyTextures(r, bySide, w, h) {
   const pp = mats.paperPlain;
   pp.color.set(coreColor());
   pp.roughness = lam.rough ?? (pap.core ? 0.72 : pap.rough);
+  pp.specularIntensity = o.spec;
   pp.sheen = Math.max(o.sheen, 1e-4); // 同 applySurface：避免換上膜時重新編譯
   pp.userData.u.detailMap.value = o.detailTex;
   pp.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);

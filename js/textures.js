@@ -7,6 +7,7 @@ export const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 // rough: 表面粗糙度；detail: 紙紋種類；bulk: 每 gsm 的厚度 (µm)；inkDull: 油墨吸收造成的色彩變鈍程度
 // colorVar：紙色不均的程度（畫在紙紋貼圖的透明度裡，貼近看仍然細緻）；white：可以鋪白墨底的紙，值是預設的鋪法（見 WHITE_MODES）
 // foil：裱銀箔的卡紙。metal 不到 1，留一點漫射，反射到暗處時才不會整片變黑；紙紋另外疊一層大片的起伏
+// spec：紙面的反光強度（省略 = 1；水彩紙這類蓬鬆、無光的紙要很低），上了膜就看膜的光澤
 // core：紙芯與未裱面的顏色（銀箔卡是白卡裱銀箔，切邊與背面是白的）
 // 前五種是常用紙材，其餘（art）在介面上歸為美術紙材
 // red：紅包專用紙，只出現在紅包袋。紙本身就是紅的，圖案直接印或燙在上面；print 是印在正面的花紋（見 patterns.js）：油墨的顏色、金屬感與粗糙度，both 是兩面都有
@@ -30,11 +31,11 @@ export const PAPERS = [
   // 壓紋紙
   { id: 'linen', g: 'emboss', name: '萊妮紙', note: '細十字布紋', color: '#f5f2ea', rough: 0.86, detail: 'linen', detailStrength: 0.15, bulk: 1.3, inkDull: 0.12, colorVar: 0.05, gsm: '120–250 g', use: '名片、信封、邀請卡', tip: '斜著光看才明顯，滿版的深色會有細小的白點。' },
   { id: 'felt', g: 'emboss', name: '蛋殼紋', note: '細密圓鈍小坑', color: '#f4f1e9', rough: 0.9, detail: 'felt', detailStrength: 0.17, bulk: 1.35, inkDull: 0.14, gsm: '120–300 g', use: '封面、明信片、卡片', tip: '紋路細，圖文都清楚，摸起來帶一點澀。' },
-  { id: 'grid', g: 'emboss', name: '安格紙', note: '方格細紋', color: '#f7f5ee', rough: 0.86, detail: 'grid', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '約 300 g', use: '名片、卡片', tip: '紋路整齊，適合留白多的設計。' },
-  { id: 'ripple', g: 'emboss', name: '細波紙', note: '岩石紋', color: '#f6f4ed', rough: 0.84, detail: 'rock', detailStrength: 0.17, bulk: 1.3, inkDull: 0.12, gsm: '120–220 g', use: '信封、卡片、書衣', tip: '起伏平緩，圖文都還算清楚。' },
+  { id: 'grid', g: 'emboss', name: '安格紙', note: '菱形小點紋', color: '#f7f5ee', rough: 0.86, detail: 'grid', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '約 300 g', use: '名片、卡片', tip: '紋路整齊，適合留白多的設計。' },
+  { id: 'ripple', g: 'emboss', name: '細波紙', note: '細密岩石紋', color: '#f6f4f0', rough: 0.95, spec: 0.5, detail: 'rock', detailStrength: 0.18, bulk: 1.3, inkDull: 0.14, gsm: '120–220 g', use: '信封、卡片、書衣', tip: '像更細的水彩紙，圖文都還算清楚。' },
   { id: 'fine', g: 'emboss', name: '細紋紙', note: '彎曲短紋', color: '#f7f5ef', rough: 0.85, detail: 'fine', detailStrength: 0.1, bulk: 1.25, inkDull: 0.11, gsm: '約 220 g', use: '名片、邀請卡', tip: '紋路很淺，要斜著光看才明顯。' },
-  { id: 'stone', g: 'emboss', name: '雅紋紙', note: '木石紋', color: '#f5f2ea', rough: 0.86, detail: 'stone', detailStrength: 0.15, bulk: 1.3, inkDull: 0.12, gsm: '約 220 g', use: '卡片、封面', tip: '紋路有方向，正反面排版時留意一致。' },
-  { id: 'watercolor', g: 'emboss', name: '水彩紙', note: '水彩畫紙紋', color: '#f8f6ef', rough: 0.92, detail: 'water', detailStrength: 0.19, bulk: 1.45, inkDull: 0.16, gsm: '約 220 g', use: '插畫、明信片、藝術微噴', tip: '紙面有圓鈍的起伏，照片的細節會變柔。' },
+  { id: 'stone', g: 'emboss', name: '雅紋紙', note: '細密木石紋', color: '#f7f5f1', rough: 0.95, spec: 0.5, detail: 'stone', detailStrength: 0.17, bulk: 1.3, inkDull: 0.14, gsm: '約 220 g', use: '卡片、封面', tip: '紋路有方向，正反面排版時留意一致。' },
+  { id: 'watercolor', g: 'emboss', name: '水彩紙', note: '水彩畫紙紋・無光', color: '#f8f6ef', rough: 1, spec: 0.15, detail: 'water', detailStrength: 0.27, bulk: 1.45, inkDull: 0.18, gsm: '約 220 g', use: '插畫、明信片、藝術微噴', tip: '幾乎不反光，顏色柔和；紙面有起伏，小字要稍微加粗。' },
   { id: 'streak', g: 'emboss', name: '儷紋紙', note: '直紋・斑駁條紋', color: '#f6f3ea', rough: 0.84, detail: 'streak', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '216–240 g', use: '喜帖、名片、封套', tip: '條紋有方向，拼版時要注意；細線與紋路同方向時容易斷。' },
   // 珠光與金屬
   { id: 'pearl', g: 'shine', name: '珠光紙', note: '金屬珠光', color: '#eeeef2', rough: 0.34, detail: 'coated', detailStrength: 0.05, bulk: 1.05, inkDull: 0.04, metal: 0.45, irid: 0.12, pearl: true, pearlT: 0.9, gsm: '120–300 g', use: '喜帖、邀請卡', tip: '淺色才看得出珠光，滿版深色會蓋住。' },
@@ -64,6 +65,7 @@ export const PAPERS = [
   { id: 'red-linen', g: 'red', red: true, name: '紅萊妮', note: '細十字布紋', color: '#b5142b', rough: 0.8, detail: 'linen', detailStrength: 0.17, bulk: 1.3, inkDull: 0.1, white: 'none', colorVar: 0.04 },
 ];
 // 已經併到別種的紙：舊的存檔與網址照樣能開（直紋紙與儷紋紙是同一種紙）
+export const paperSpec = (pap, lam) => (lam.rough === undefined ? pap.spec ?? 1 : 1);
 export const PAPER_ALIAS = { laid: 'streak' };
 
 // 白墨底：先印一層不透明的白，再印彩色。沒有鋪白的地方，油墨是半透明的，會透出牛皮、黑卡或銀箔的底
@@ -251,6 +253,18 @@ function linenHeight(u, v) {
   return Math.max(w, e) * 0.75 + (w + e) * 0.25;
 }
 
+// 擠在一起的圓鈍凸起：nx × ny 顆，大小、高低各自不同。四邊無縫
+function pebble(u, v, nx, ny, seed) {
+  const x = u * nx, y = v * ny, xi = Math.floor(x), yi = Math.floor(y);
+  let f1 = 9, f2 = 9, top = 0;
+  for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+    const cx = xi + ox, cy = yi + oy, hx = (cx + nx * 4) % nx, hy = (cy + ny * 4) % ny;
+    const dx = cx + 0.1 + 0.8 * hash2(hx, hy, seed) - x, dy = cy + 0.1 + 0.8 * hash2(hx, hy, seed + 7) - y, d = Math.sqrt(dx * dx + dy * dy);
+    if (d < f1) { f2 = f1; f1 = d; top = hash2(hx, hy, seed + 13); } else if (d < f2) f2 = d;
+  }
+  return ramp(f2 - f1, -0.12, 0.75) * (0.5 + 0.5 * top) + (1 - Math.min(1, f1)) * 0.25;
+}
+
 // 細紋紙（依紙樣特寫）：像迷宮、像小蟲的彎曲短稜，約 0.6 mm 一條。從雜點開始反覆「近的互相加強、遠的互相壓低」，
 // 就會自己長出這種紋路；bias 越低，稜線越短、斷得越多。四邊無縫
 function mazeLayer(N, bias = -0.27, seed = 77) {
@@ -308,23 +322,24 @@ function detailHeight(type, TILE) {
         const thread = 0.5 + 0.5 * Math.sin(2 * Math.PI * 80 * u + fbm(u, v, 12, 2, 43) * 2);
         val = rib * 0.75 + thread * rib * 0.15 + fbm(u, v, 64, 2, 44) * 0.12; break;
       }
-      case 'grid': { // 安格紙：整齊的小方格，0.4 mm 一格
-        const p = u * 60, q = v * 60, a = Math.abs(Math.sin(Math.PI * p)), b = Math.abs(Math.sin(Math.PI * q));
-        val = Math.pow(a * b, 0.7) * (0.75 + 0.25 * hash2(Math.floor(p), Math.floor(q), 5)) * 0.6 + fbm(u, v, 128, 2, 14) * 0.15; break;
+      case 'grid': { // 安格紙（依名片實拍）：像蜂巢一樣交錯排列、略長的菱形小凸點，左右 0.55 mm、上下 0.6 mm 一顆；頂面圓鈍、溝槽曲折，才會一顆顆分開
+        const p = u * 44, q = v * 40, r0 = Math.floor(q); let r = 9;
+        for (let k = 0; k <= 1; k++) { const row = r0 + k, x = p - (row & 1) * 0.5, dx = Math.abs(x - Math.round(x)), dy = Math.abs(q - row) * 0.866; r = Math.min(r, Math.sqrt(dx * dx + dy * dy) * 0.6 + (dx + dy * 0.8) * 0.4); }
+        val = (1 - ramp(r, 0.12, 0.62)) * 0.75 + fbm(u, v, 128, 2, 14) * 0.08; break;
       }
-      case 'rock': { // 細波紙：橫向的短波，寬 1–2 mm、高 0.4–0.6 mm，平緩
-        const wy = (pnoise(u * 12, v * 12, 12, 21) - 0.5) * 1.6, a = pnoise(u * 16, v * 48 + wy, 16, 22), b = pnoise(u * 34, v * 68 + wy, 34, 23);
-        val = ramp(a, 0.15, 0.85) * 0.6 + b * 0.35 + fbm(u, v, 140, 2, 24) * 0.12; break;
+      case 'rock': { // 細波紙（依名片實拍）：和水彩紙同一類的圓鈍小凸起，更細、更淺，約 0.7–0.9 mm，沒有方向
+        const w = (pnoise(u * 60, v * 60, 60, 21) - 0.5) * 0.012, q = (pnoise(u * 60, v * 60, 60, 25) - 0.5) * 0.012;
+        val = pebble(u + w, v + q, 31, 30, 22) * 0.6 + pebble(u - q, v + w, 58, 56, 23) * 0.2 + fbm(u, v, 160, 2, 24) * 0.12; break;
       }
       case 'fine': // 細紋紙：彎彎曲曲、長短不一的圓鈍短稜，稜之間是平的
         val = maze[i] * (0.62 + 0.38 * pnoise(u * 12, v * 12, 12, 31)) * 0.8 + fbm(u, v, 150, 2, 33) * 0.1; break;
-      case 'stone': { // 雅紋紙：順著同一個方向的細碎短紋，像樹皮，寬 1–1.5 mm、高約 0.4 mm
-        const w = (pnoise(u * 14, v * 14, 14, 61) - 0.5) * 2, a = pnoise(u * 20, v * 60 + w, 20, 62), b = pnoise(u * 40, v * 80 + w, 40, 63);
-        val = ramp(a, 0.2, 0.7) * 0.6 + b * 0.4 + fbm(u, v, 140, 2, 64) * 0.12; break;
+      case 'stone': { // 雅紋紙（依名片實拍）：順著同一個方向的細長稜線擠在一起，間距約 0.85 mm、每段長 2–4 mm，微微彎曲、時斷時續
+        const w = (pnoise(u * 12, v * 12, 12, 61) - 0.5) * 0.034 + (pnoise(u * 40, v * 20, 20, 65) - 0.5) * 0.014;
+        val = pebble(u + w, v, 28, 8, 62) * 0.56 + pebble(u + w, v, 46, 17, 63) * 0.34 + pnoise(u * 90, v * 45, 45, 66) * 0.12 + fbm(u, v, 160, 2, 64) * 0.12; break;
       }
-      case 'water': { // 水彩紙：0.5–0.8 mm、大小不一的圓鈍顆粒
-        const a = pnoise(u * 32 + pnoise(u * 14, v * 14, 14, 71) * 1.2, v * 32, 32, 72), b = pnoise(u * 60, v * 60, 60, 73);
-        val = ramp(a, 0.1, 0.9) * 0.7 + b * 0.4 + fbm(u, v, 110, 2, 74) * 0.14; break;
+      case 'water': { // 水彩紙（依名片實拍）：1.2–1.6 mm、大小不一的圓鈍凸起擠在一起，順著紙的方向稍長，表面再帶一點細的粗糙感
+        const w = (pnoise(u * 34, v * 34, 34, 71) - 0.5) * 0.022, q = (pnoise(u * 34, v * 34, 34, 75) - 0.5) * 0.022;
+        val = pebble(u + w, v + q, 19, 13, 72) * 0.66 + pebble(u - q, v + w, 38, 30, 73) * 0.26 + pnoise(u * 80, v * 60, 20, 77) * 0.12 + fbm(u, v, 160, 2, 74) * 0.12; break;
       }
       case 'streak': { // 儷紋紙（直紋）：同方向的細條紋，約 0.6 mm 一條，會微微抖動、時有時無，紙面帶一點砂感
         const p = v * 40 + (pnoise(u * 10, v * 10, 10, 7) - 0.5) * 0.5 + (pnoise(u * 40, v * 40, 40, 8) - 0.5) * 0.3, on = ramp(pnoise(u * 20, v * 40, 20, 92), 0.2, 0.8);
@@ -559,6 +574,7 @@ export function composeSideData(o) {
   const W = o.white, foilBoard = paper.foil;
   const [pr, pg, pb] = o.paperRGB;
   const dull0 = (paper.inkDull || 0) + (lam.dull || 0);
+  const floor = lam.id && lam.id !== 'none' ? 0 : 0.15 * (1 - (paper.spec ?? 1)); // 無光的紙，最黑也只到深灰；上了膜才會變深
   const baseRough = foilBoard ? lam.metalRough ?? paper.rough : lam.rough ?? paper.rough; // 霧膜在金屬上仍有光澤
   const baseCoat = lam.coat ?? paper.coat ?? 0;
   const baseCoatR = lam.coatRough ?? 0.12;
@@ -584,6 +600,7 @@ export function composeSideData(o) {
             ar += (l - ar) * dull; ag += (l - ag) * dull; ab += (l - ab) * dull;
             const lift = dull * 0.35;
             ar = ar * (1 - lift) + lift * 0.12; ag = ag * (1 - lift) + lift * 0.12; ab = ab * (1 - lift) + lift * 0.12;
+            const f = floor * (1 - k); ar += (1 - ar) * f; ag += (1 - ag) * f; ab += (1 - ab) * f;
           }
           r *= 1 - a + a * ar; g *= 1 - a + a * ag; b *= 1 - a + a * ab;
           if (foilBoard) me *= 1 - a * 0.6 * (1 - Math.max(ar, ag, ab)); // 濃重的深色會遮住金屬光
@@ -939,6 +956,7 @@ export function applySurface(mat, s, o) {
   mat.alphaMap = s.alpha;
   mat.alphaTest = s.alpha ? 0.5 : 0;
   // 絨光（sheen）從 0 變成非 0 會讓材質重新編譯著色器（換上膜時卡一下），所以最小保留一個看不出來的值
+  mat.specularIntensity = o.spec ?? 1;
   mat.sheen = Math.max(o.sheen, 1e-4); mat.sheenRoughness = 0.85; mat.sheenColor.set(0xffffff); // 觸感膜只要極淡的絨光，太強會像塑膠
   mat.userData.u.detailMap.value = o.detailTex;
   mat.userData.u.detailRepeat.value.set(o.repeatX, o.repeatY);

@@ -1,7 +1,7 @@
 // 材質室：每一種材質做成一張樣卡，拖曳轉動看光澤，可以並排比較。
 // 樣卡用工作台同一套材質合成（textures.js）與攝影棚反射（studio.js），看到的質感會和打樣時一樣
 import * as THREE from 'three';
-import { PAPERS, PAPER_ALIAS, PAPER_GROUPS, FOILS, FOIL_GROUPS, LAMINATIONS, FINISHES, FOIL3D_WAYS, TILE_MM, getDetail, hexToRgb, readPixels, coverage, surfaceFromData, composeBoth, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
+import { PAPERS, PAPER_ALIAS, paperSpec, PAPER_GROUPS, FOILS, FOIL_GROUPS, LAMINATIONS, FINISHES, FOIL3D_WAYS, TILE_MM, getDetail, hexToRgb, readPixels, coverage, surfaceFromData, composeBoth, createTextureWorker, createPaperMaterial, applySurface } from './textures.js';
 import { paperPattern } from './patterns.js';
 import { studioEnvironment, studioHDRI } from './studio.js';
 import { fillMenu, pageHref } from './catalog.js';
@@ -185,7 +185,7 @@ function newCard() {
 let GEO;
 function dress(mesh, r, { pap, lam, job }) {
   const { front, back, edge } = mesh.userData, det = getDetail(pap.detail).tex;
-  const o = { sheen: lam.sheen || 0, detailTex: det, repeatX: W / TILE_MM, repeatY: H / TILE_MM, detailStrength: pap.detailStrength, toneStrength: pap.colorVar || 0, foil: pap.foil, span: H * 0.0034 };
+  const o = { sheen: lam.sheen || 0, detailTex: det, repeatX: W / TILE_MM, repeatY: H / TILE_MM, detailStrength: pap.detailStrength, toneStrength: pap.colorVar || 0, foil: pap.foil, spec: paperSpec(pap, lam), span: H * 0.0034 };
   applySurface(front, surfaceFromData(r.out), o);
   applySurface(back, surfaceFromData(r.in), pap.core ? { ...o, foil: false } : o);
   edge.color.set(pap.core || pap.color);
