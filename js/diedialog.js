@@ -6,19 +6,13 @@ import { PAPERS } from './textures.js';
 import { openDie, readDie, linesOf, dimsOf, SIZE } from './custom.js';
 import { noEdits, countEdits, setRole, wholeLine, distTo, snapTo, level } from './lineedit.js';
 import { KINDS, kindsOf, guessOf, canFold } from './foldup.js';
+import { KIND_ICONS } from './kindicons.js';
 import { foldView } from './dieview.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (v) => (Math.round(v * 10) / 10).toString();
 const C = { cut: '#ff3fa0', fold: '#35b4ff', none: '#6d6c68', bad: '#ff6a3d', paper: '#e9e7e1', sel: '#ffc42e' };
 const SAY = { cut: '切', fold: '折', none: '忽略' };
-// 盒型的小圖示（48 × 36）
-const ICON = {
-  upright: 'M15 9l9-4 9 4v19l-9 4-9-4zM15 9l9 4 9-4M24 13v19', gable: 'M10 17l11 5v11l-11-5zM21 22l16-6v11l-16 6M10 17l8-8 16-5 3 12M18 9l3 13M18 9V5l16-5v4', mailer: 'M7 21l17 7v5L7 26zM24 28l17-7v5l-17 7M7 21l17-7 17 7M24 14V4l17 7v10M24 4L7 11v10',
-  tray: 'M5 18l19-8 19 8v6l-19 8-19-8zM5 18l19 8 19-8M24 26v6M11 18l13-5 13 5', book: 'M9 12l15 5v15L9 27zM24 17l4-1v15l-4 1M9 12L31 5l8 21-11 4M31 5l-3 11', wallet: 'M12 4h24v28H12zM17 14a7 7 0 0114 0v10a7 7 0 01-14 0zM21 8h6',
-  wrap: 'M8 9l13-3v22L8 31zM21 6h5v22h-5M26 6l14 3v22l-14-3', poly: 'M13 9l6-4h10l6 4-6 4H19zM13 9v18l6 4h10l6-4V9M19 13v18M29 13v18', arch: 'M7 10q17-9 34 0-5 8 0 16-17 9-34 0 5-8 0-16zM7 10q17 8 34 0M7 26q17-8 34 0',
-  fold: 'M8 8h32v21H8zM8 8l16 12L40 8M8 29l12-12M40 29L28 17', zig: 'M6 11l9-4v18l-9 4zM15 7l9 4v18l-9-4M24 11l9-4v18l-9 4M33 7l9 4v18l-9-4',
-};
 const TILE = { upright: '直立盒', gable: '提把盒', mailer: '飛機盒', tray: '托盤・天地盒', book: '書型盒', wallet: '泡殼卡夾', wrap: '書背卡夾', poly: '多角柱', arch: '枕頭盒', fold: '信封・折頁', zig: '彈簧折' };
 
 // file：新的檔案；last：上次的結果（只改線條用途時不必重新選檔）
@@ -43,7 +37,7 @@ export async function askDie(file, last = null, opened = () => {}) {
     <div class="dd-prev"><p class="dd-flat" hidden></p><label><span>折好</span><input type="range" min="0" max="1" step="0.01" value="0" style="--v:0%" aria-label="折起或攤平"><span>攤平</span></label></div>
     <div class="dd-side">
       <p class="dd-state" role="status"></p>
-      <div class="dd-kind"><div class="grp-label">盒型</div><p class="hint"></p><div class="dd-kinds" role="group" aria-label="盒型"><button type="button" class="auto" data-kind=""></button>${Object.keys(KINDS).map((k) => `<button type="button" data-kind="${k}" title="${KINDS[k]}"><svg viewBox="0 0 48 36" aria-hidden="true"><path d="${ICON[k]}"/></svg>${TILE[k]}</button>`).join('')}</div></div>
+      <div class="dd-kind"><div class="grp-label">盒型</div><p class="hint"></p><div class="dd-kinds" role="group" aria-label="盒型"><button type="button" class="auto" data-kind=""></button>${Object.keys(KINDS).map((k) => `<button type="button" data-kind="${k}" title="${KINDS[k]}"><svg viewBox="0 0 56 42" aria-hidden="true">${KIND_ICONS[k]}</svg>${TILE[k]}</button>`).join('')}</div></div>
       <div class="row dd-page"><label for="dd-page">頁面</label><select id="dd-page"></select></div>
       <div class="dd-groups"><div class="grp-label">整組線條的用途</div><div class="dd-lines"></div><p class="hint dd-edits" hidden><span></span> <button type="button" class="link">全部恢復自動</button></p></div>
       <div class="dd-size"><div class="grp-label">展開尺寸</div><div class="dims"><label class="num"><span>寬</span><input id="dd-w" type="number" min="${SIZE[0]}" max="${SIZE[1]}" step="0.1"><em>mm</em></label><label class="num"><span>高</span><input id="dd-h" type="number" min="${SIZE[0]}" max="${SIZE[1]}" step="0.1"><em>mm</em></label></div><p class="hint"></p></div>

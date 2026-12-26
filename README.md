@@ -328,6 +328,7 @@ js/foldup.js        自訂刀模折立體：分片、判斷折法與順序、組
 js/hooks.js         自訂刀模裡互相扣住的耳朵：找出鉤口、把鉤頭換到另一側
 js/foldui.js        自訂刀模折立體的設定（選主面、改折線角度、擺放）
 js/diedialog.js     自訂刀模的確認視窗
+js/kindicons.js     盒型圖示（由 tools/kind-icons.mjs 產生）
 js/lineedit.js      一條一條改線的用途：切開、合併、找出可以點的每一段
 js/dieview.js       確認視窗裡的立體預覽
 js/folds.js         一般印刷的折頁（連續紙面沿折線彎折）
@@ -347,6 +348,7 @@ js/check.js         檔案檢查的介面
 js/materials.js     材質室的介面與樣卡
 models/             攝影棚環境貼圖（HDRI）
 tools/build.mjs     打包成主頁＋各工作台的離線單檔 HTML（環境貼圖以 base64 內嵌）
+tools/kind-icons.mjs  產生刀模視窗的盒型圖示
 tools/downsample-hdr.mjs  HDRI 縮圖（models/studio-env.hdr）
 ```
 
