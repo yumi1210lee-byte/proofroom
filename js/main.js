@@ -18,7 +18,6 @@ import { drawDieline, dielineSVG } from './dieline.js';
 import { PART_ROLES } from './layers.js';
 import { DIE_ACCEPT, sampleDie, validDie, rescale, foldsLike } from './custom.js';
 import { foldPanel } from './foldui.js';
-import { guessOf } from './foldup.js';
 import { askDie } from './diedialog.js';
 import { ART_ACCEPT, FITS, loadArt, loadPdfPage, reviveArt, drawArt, checkArt } from './artwork.js';
 import { FILE_EXT, saveLocal, loadLocal, packProject, unpackProject, safeDoc } from './project.js';
@@ -2388,21 +2387,21 @@ async function openOwn(file) {
   busy('讀取刀模檔中');
   try {
     await new Promise((r) => setTimeout(r, 30)); // 先讓提示顯示出來
-    const r = await askDie(file, file ? null : ownDie, () => busy());
+    const r = await askDie(file, file ? null : { ...ownDie, kind: dims().kind || '' }, () => busy());
     if (!r) return;
     ownDie = { ...r.state, sig: ownSig(r.dims) };
     const got = r.art ? await (busy('取出檔案裡的圖稿中'), r.art()) : null;
-    const was = file ? null : dims();
-    state.dimsBy.custom = was && !was.blank ? { ...r.dims, ...foldsLike(was, r.dims.w / was.w) } : r.dims; // 只調整線條時，折法照舊
-    if (!was) { state.lid = getProduct('custom').lidAtStart(r.dims); if (!got) dropFileArt(); }
+    const was = file ? null : dims(), same = was && !was.blank && (was.kind || '') === (r.dims.kind || '');
+    state.dimsBy.custom = same ? { ...r.dims, ...foldsLike(was, r.dims.w / was.w) } : r.dims; // 只調整線條時，折法照舊；換了盒型就重新折
+    if (!same) state.lid = getProduct('custom').lidAtStart(r.dims);
+    if (!was && !got) dropFileArt();
     const news = got && putFileArt(got, !!was);
     productCat = 'custom';
     selectProduct('custom');
     renderPapers(); renderWhite(); renderLayers(); updateSheetInfo(); updateRail();
     if (canOpen()) foldTo(0, 1); // 先看到展開圖，再折起來
     touch();
-    const lost = canOpen() && !dims().kind && !guessOf(dims()).sure; // 認不出盒型時，請使用者選
-    if (news || lost) toast([news && `已依圖層放上${news}`, lost && '認不出是哪一種盒型，請在「盒型」選最接近的'].filter(Boolean).join('。'));
+    if (news) toast(`已依圖層放上${news}。`);
   } catch (e) { busy(); console.warn(e); alertInline(/[\u4e00-\u9fff]/.test(e.message) ? e.message : '這個檔案的內容無法分析，請另存成 PDF 或 SVG 再試一次。'); }
 }
 // 上一份刀模檔帶進來的白墨與加工，位置是配合那份刀模的

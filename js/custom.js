@@ -9,6 +9,7 @@ import { findDie, groupKey } from './diecheck.js';
 import { partsOf, partOf, partNamed } from './layers.js';
 import { canFold, foldSheet, frontOf, isBook, isThick, KINDS, lidOf, lidAtStart, posedAs, POSE } from './foldup.js';
 import { blisters, FILLS } from './blister.js';
+import { applyEdits, countEdits, piecesOf, without } from './lineedit.js';
 import { Net, TOL, inRing, bboxOf, areaOf, innerPoint, joinDashes, joinNear } from './net.js';
 
 /* ---------- 線條整理 ---------- */
@@ -89,12 +90,13 @@ function mended(cut, fold, all, tol) {
   }
   return out;
 }
-export function shapeOf(cut, fold, tol = TOL) {
+// asis：使用者一條一條改過的，折線照給的用，不再把斷開的接起來
+export function shapeOf(cut, fold, tol = TOL, asis = false) {
   const base = { ok: false, rings: [], holes: [], folds: [], slits: [], panels: [], w: 0, h: 0, box: null, gaps: [], loose: [] };
   if (!cut.length) return base;
-  fold = joinNear(joinDashes(fold)); // 先接回整條，缺口才不會被當成刀線補起來
+  if (!asis) fold = joinNear(joinDashes(fold)); // 先接回整條，缺口才不會被當成刀線補起來
   const all = cut.reduce((b, s) => [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])], [1e9, 1e9, -1e9, -1e9]);
-  const trim = trimOf(cut, fold, all, tol); if (trim) return shapeOf(trim.cut, trim.fold, tol);
+  const trim = trimOf(cut, fold, all, tol); if (trim) return shapeOf(trim.cut, trim.fold, tol, asis);
   fold = noFrames(cut, fold);
   cut = [...cut, ...mended(cut, fold, all, tol)];
   let r = loopsOf(cut, fold, all, tol);
@@ -117,7 +119,7 @@ export function shapeOf(cut, fold, tol = TOL) {
   if (!r.ok) return out;
   out.rings = r.rings.map((q) => mv(thinOut(q)));
   out.holes = r.holes.map((h) => ({ of: h.of, ring: mv(thinOut(h.ring)) }));
-  Object.assign(out, foldsOf(out, r.slits.map(ms), [...creases, ...r.more].map(ms), tol));
+  Object.assign(out, foldsOf(out, r.slits.map(ms), [...creases, ...r.more].map(ms), tol, asis));
   return out;
 }
 // 折線有多少比例至少有一邊沒有紙
@@ -247,11 +249,11 @@ function notCrumbs(l) {
   return l.filter((_, i) => sum.get(root(id[i][0])) > 0.8);
 }
 // 折線與沒有封閉的刀線只留在紙張裡面的部分；再用折線把紙張分成一片一片（安排範例圖案用；折立體的分片在 foldup.js）
-function foldsOf({ rings, holes }, slits, fold, tol) {
+function foldsOf({ rings, holes }, slits, fold, tol, asis) {
   const edge = (r) => r.map((p, i) => { const q = r[(i + 1) % r.length]; return [p[0], p[1], q[0], q[1], 1]; });
   const walls = [...rings, ...holes.map((h) => h.ring)].flatMap(edge);
   const paper = (x, y) => rings.some((r) => inRing(r, x, y)) && !holes.some((h) => inRing(h.ring, x, y));
-  const lines = joinNear(joinDashes(fold)).slice(0, 4000);
+  const lines = (asis ? fold : joinNear(joinDashes(fold))).slice(0, 4000);
   const pick = (net, kind) => [...net.edges.values()].filter((e) => e.kind === kind).map((e) => [net.x[e.a], net.y[e.a], net.x[e.b], net.y[e.b]]).filter((s) => paper((s[0] + s[2]) / 2, (s[1] + s[3]) / 2));
   const net = new Net(tol).add([...walls, ...slits.map((s) => [...s, 2]), ...lines.map((s) => [...s, 3])]);
   const folds = longOnes(joinDashes(pick(net, 3), 0.3), [...walls, ...slits]), cuts = notCrumbs(joinDashes(pick(net, 2), 0.05));
@@ -332,7 +334,8 @@ function tickFolds({ rings, box: [x0, y0] }, groups) {
   }
   return out.map((q) => q.map(round));
 }
-export function readDie(src, i, roles = {}, uses = {}) {
+// roles：整組線改過的用途；uses：圖層改過的用途；edits：一條一條改過的（lineedit.js）
+export function readDie(src, i, roles = {}, uses = {}, edits = null) {
   const { info, real } = src.page(i), T = viewOf(info), go = (l) => l.map((s) => [...T(s[0], s[1]), ...T(s[2], s[3])]);
   let die = findDie(info, roles), auto = null;
   if (die && !die.on && !Object.keys(roles).length) { auto = guessDie(die.groups, go); if (auto) die = findDie(info, auto); }
@@ -344,15 +347,27 @@ export function readDie(src, i, roles = {}, uses = {}) {
     const cut = go(die.groups.filter((g) => g.role === 'mix' || g.role === 'cut').flatMap((g) => g.segs)), fold = go(die.groups.filter((g) => g.role === 'fold').flatMap((g) => g.segs));
     if (tied(cut, fold).share > 0.55) { auto = Object.fromEntries(die.groups.map((g) => [g.key, g.role === 'mix' ? 'cut' : g.role])); die = findDie(info, auto); die.waste = true; }
   }
-  if (!die) return { info, real, die: null, groups: [], parts: { list: [] }, shape: shapeOf([], []) };
+  if (!die) return { info, real, die: null, groups: [], parts: { list: [] }, shape: shapeOf([], []), wall: { cut: [], fold: [] } };
   const groups = die.groups.map((g) => ({ ...g, lines: go(g.segs) })), mix = groups.some((g) => g.role === 'mix') ? freeLoops(go(die.cut), go(die.fold)) : strays(go(die.cut), go(die.fold));
   if (!die.waste && !Object.keys(roles).length) { const more = strayCuts(mix[0], [...groups, ...(info.dieShort || []).map((g) => ({ role: 'none', lines: go(g.segs) }))]); if (more.length) mix[0] = [...mix[0], ...more]; }
-  let shape = shapeOf(...(die.waste ? tied(...mix).kept : mix), snapOf(die));
-  if (shape.ok && !die.waste && !Object.keys(roles).length) { const more = hidden(shape, groups); if (more.length) { const q = shapeOf(mix[0], [...mix[1], ...more], snapOf(die)); if (q.ok && Math.abs(q.w - shape.w) < 0.5 && Math.abs(q.h - shape.h) < 0.5) shape = q; } }
-  if (shape.ok && !shape.folds.length && !shape.slits.length && !Object.keys(roles).length) { const more = tickFolds(shape, groups); if (more.length) { const q = shapeOf(mix[0], [...mix[1], ...more], snapOf(die)); if (q.ok && q.rings.length === shape.rings.length) shape = q; } }
+  let wall = die.waste ? tied(...mix).kept : mix, shape = shapeOf(...wall, snapOf(die));
+  if (shape.ok && !die.waste && !Object.keys(roles).length) { const more = hidden(shape, groups); if (more.length) { const q = shapeOf(mix[0], [...mix[1], ...more], snapOf(die)); if (q.ok && Math.abs(q.w - shape.w) < 0.5 && Math.abs(q.h - shape.h) < 0.5) { shape = q; wall = [mix[0], [...mix[1], ...more]]; } } }
+  if (shape.ok && !shape.folds.length && !shape.slits.length && !Object.keys(roles).length) { const more = tickFolds(shape, groups); if (more.length) { const q = shapeOf(mix[0], [...mix[1], ...more], snapOf(die)); if (q.ok && q.rings.length === shape.rings.length) { shape = q; wall = [mix[0], [...mix[1], ...more]]; } } }
+  if (countEdits(edits)) { wall = applyEdits(wall[0], joinNear(joinDashes(wall[1])), edits); shape = shapeOf(...wall, snapOf(die), true);
+    if (shape.ok) { // 兩頭都接到紙邊的刀線會被當成折線（同色的刀模常這樣畫）；使用者指定的就照他的
+      const [x0, y0] = shape.box, here = (l) => l.map((q) => [q[0] - x0, q[1] - y0, q[2] - x0, q[3] - y0]), say = here(edits.cut), was = shape.folds;
+      shape.folds = without(was, [...say, ...here(edits.none)]);
+      if (say.length) shape.slits = [...shape.slits, ...joinDashes(without(was, without(was, say, 0.25), 0.05), 0.3)];
+    } }
   const b = die.box, e = 2 * MM, line = lineTest(die), parts = shape.ok && die.hits ? partsOf(info.items, { inside: die.hits, covers: (q) => q[0] <= b[0] + e && q[1] <= b[1] + e && q[2] >= b[2] - e && q[3] >= b[3] - e, skip: line }) : { list: [] };
   for (const p of parts.list) p.role = uses[p.key] || p.role;
-  return { info, real, die, auto, groups, shape, parts, art: hasArt(info, die, T, shape, parts) };
+  return { info, real, die, auto, groups, shape, wall: { cut: wall[0], fold: countEdits(edits) ? wall[1] : joinNear(joinDashes(wall[1])) }, parts, art: hasArt(info, die, T, shape, parts) };
+}
+// 確認視窗裡可以點的每一段線
+export function linesOf(cur) {
+  if (!cur.die) return [];
+  const { cut, fold } = cur.wall, rest = cur.groups.flatMap((g) => { const l = g.lines.length > 9000 ? [] : g.lines; return g.dash && g.role === 'none' ? joinDashes(l) : l; });
+  return piecesOf({ cut, fold }, rest, snapOf(cur.die));
 }
 // 兩邊都是紙片的線有多長（mm）。細長的槽不算
 // 只靠折線相連的片，最大的一群佔多少；另外算出去掉廢料之後的刀線：和紙張只隔著刀線、又貼著最外圍的那幾塊會掉下來
