@@ -95,6 +95,14 @@ export function lineGroups(info) {
     const to = l.find((o) => o !== g && plain.has(o) && o.len >= g.len && map.has(o.key) && !o.name && !o.ours && !o.spot && o.dash === g.dash && o.layer === g.layer && rgb(o).length === 3 && rgb(o).every((v, i) => Math.abs(v - rgb(g)[i]) < 30)); if (!to) continue;
     to.items.push(...g.items); to.segs.push(...g.segs); to.len += g.len; to.op &&= g.op; (to.also ||= []).push(g.key, ...(g.also || [])); map.delete(g.key);
   }
+  // 月曆這種一頁有上萬個外框字的：字和刀線同色也會混進來，又多又碎，整組算起來要十幾秒。很小的一筆一筆不看，只留大的
+  for (const g of map.values()) {
+    if (g.segs.length < 12000) continue;
+    const segs = []; let run = [], b = null;
+    const end = () => { if (b && Math.max(b[2] - b[0], b[3] - b[1]) > 12 * MM) for (const q of run) segs.push(q); run = []; b = null; };
+    for (const o of g.items) { let px = 1e9, py = 1e9; for (let i = 0; i < o.geo.length; i += 4) { const [x, y, z, w] = [o.geo[i], o.geo[i + 1], o.geo[i + 2], o.geo[i + 3]]; if (Math.abs(x - px) + Math.abs(y - py) > 0.05) end(); b = b ? [Math.min(b[0], x, z), Math.min(b[1], y, w), Math.max(b[2], x, z), Math.max(b[3], y, w)] : [Math.min(x, z), Math.min(y, w), Math.max(x, z), Math.max(y, w)]; const n = Math.hypot(z - x, w - y); if (n >= 0.02) run.push([x, y, z, w, n, o.thin ? 1 : 0]); px = z; py = w; } end(); }
+    if (segs.length && segs.length < g.segs.length * 0.5) { g.segs = segs; g.len = segs.reduce((n, q) => n + (q[5] ? q[4] / 2 : q[4]), 0); }
+  }
   for (const g of map.values()) g.segs = tidy(g.segs);
   mend([...map.values()].filter((g) => g.len > 80 * MM && g.segs.length < 3000));
   // 太短的（標註、圖示裡的線）不可能是刀模；特別色有命名的一定留著
@@ -238,6 +246,20 @@ function guess(groups, info) {
   // 沒有命名：找封閉的外形，面積至少佔頁面一成
   const page = (info.media[2] - info.media[0]) * (info.media[3] - info.media[1]), cand = groups.filter((g) => g.name !== 'none').slice(0, 8);
   const closed = cand.filter((g) => !g.dash && g.len > 150 * MM).map((g) => ({ g, r: regionOf(g.segs) })).filter((c) => c.r && c.r.area > page * 0.06 && c.r.area > 400 * MM * MM);
+  // 粉紅線是刀模、黑線是出血（或反過來標色）：純色那一組自己圍得起來，黑的整圈隔著一樣的距離包在外面，裡面沒有自己的折線。黑的就不列入考慮
+  const far = (segs) => (x, y) => { let m = 1e9; for (const s of segs) { const u = (s[2] - s[0]) / s[4], v = (s[3] - s[1]) / s[4], t = Math.max(0, Math.min(s[4], (x - s[0]) * u + (y - s[1]) * v)), d = Math.hypot(x - s[0] - u * t, y - s[1] - v * t); if (d < m) m = d; } return m; };
+  const halo = (o, c) => {
+    if (o === c || o.g.pure || o.g.spot || !c.g.pure || o.r.area < c.r.area || c.g.segs.length > 3000 || o.g.segs.length > 8000) return false;
+    const { cut } = split(c.g.segs, c.r), all = total(cut), near = far(o.g.segs), own = far(c.g.segs), d = [], w = []; if (all < 60 * MM) return false;
+    const step = Math.max(4 * MM, all / 250); let left = 0; for (const s of cut) { left += s[4]; if (left < step && s[4] < step) continue; walk(s, step, (x, y) => { d.push(near(x, y)); w.push(Math.max(left, s[4]) / Math.max(1, Math.round(s[4] / step))); }); left = 0; }
+    if (d.length < 6) return false; const mid = d.slice().sort((a, b) => a - b)[d.length >> 1]; if (mid < 0.5 * MM || mid > 5 * MM) return false;
+    const sum = w.reduce((a, b) => a + b, 0), even = d.reduce((n, v, i) => n + (Math.abs(v - mid) < 0.3 * MM ? w[i] : 0), 0); if (even < 0.8 * sum) return false;
+    const deep = o.g.segs.filter((s) => s[4] > 12 * MM && c.r.at((s[0] + s[2]) / 2, (s[1] + s[3]) / 2) === 3 && own((s[0] + s[2]) / 2, (s[1] + s[3]) / 2) > Math.max(1.5 * MM, c.r.u * 2)); return total(deep) < 0.08 * all;
+  };
+  // 版面大、刀模小的（貼紙）不到頁面的 6%，有出血線圍著就算
+  const small = cand.filter((g) => g.pure && !g.dash && g.len > 100 * MM && !closed.some((c) => c.g === g)).map((g) => ({ g, r: regionOf(g.segs) })).filter((c) => c.r && c.r.area > 300 * MM * MM), dark = small.length ? cand.filter((g) => !g.pure && !g.dash && g.len > 100 * MM && !closed.some((c) => c.g === g)).map((g) => ({ g, r: regionOf(g.segs) })).filter((c) => c.r) : [];
+  const halos = new Set(), dies = new Set(); for (const c of [...closed, ...small]) for (const o of [...closed, ...dark]) if (halo(o, c)) { halos.add(o.g); dies.add(c.g); if (small.includes(c) && !closed.includes(c)) closed.push(c); }
+  for (const l of [closed, cand]) for (let i = l.length - 1; i >= 0; i--) if (halos.has(l[i].g || l[i])) l.splice(i, 1);
   let best = null;
   // 標註尺寸的線：兩端頂著箭頭（小小的三角形）
   const heads = info.items.filter((o) => o.geo && o.geo.length >= 12 && o.geo.length <= 48).map((o) => { let b = [1e9, 1e9, -1e9, -1e9]; for (let i = 0; i < o.geo.length; i += 2) b = [Math.min(b[0], o.geo[i]), Math.min(b[1], o.geo[i + 1]), Math.max(b[2], o.geo[i]), Math.max(b[3], o.geo[i + 1])]; return { o, b }; }).filter(({ o, b }) => { const w = b[2] - b[0], h = b[3] - b[1], n = o.geo.length; return Math.max(w, h) < 14 * MM && Math.max(w, h) > 1 * MM && Math.min(w, h) > 0.15 * Math.max(w, h) && Math.hypot(o.geo[0] - o.geo[n - 2], o.geo[1] - o.geo[n - 1]) < 0.3 * MM; }).slice(0, 400);
@@ -303,9 +325,9 @@ function guess(groups, info) {
   // 刀線與折線同色（或只有刀線）：外圍有一圈出血線，或是用不會拿來印的純色畫出外形與裡面的折線
   for (const c of closed) {
     const { cut, fold } = split(c.g.segs, c.r); const odd = c.r.share < 0.97, inner = total(fold) >= 30 * MM; // odd：外形不是單純的矩形
-    if (total(cut) < 100 * MM || (!inner && !odd)) continue;
+    if (total(cut) < 100 * MM || (!inner && !odd && !dies.has(c.g))) continue;
     const near = distance(c.r, c.g.segs);
-    const bleed = closed.some((o) => { if (o === c || o.r.area < c.r.area) return false; let n = 0, k = 0; for (const s of o.g.segs) if (s[4] > 0.2 * MM) walk(s, 5 * MM, (x, y) => { const d = near(x, y); n++; if (d > 1.2 * MM && d < 8 * MM || c.r.at(x, y) === 1) k++; }); return n && k / n > 0.3; });
+    const bleed = dies.has(c.g) || closed.some((o) => { if (o === c || o.r.area < c.r.area) return false; let n = 0, k = 0; for (const s of o.g.segs) if (s[4] > 0.2 * MM) walk(s, 5 * MM, (x, y) => { const d = near(x, y); n++; if (d > 1.2 * MM && d < 8 * MM || c.r.at(x, y) === 1) k++; }); return n && k / n > 0.3; });
     if (bleed || (inner && c.g.pure && (odd || c.r.area > page * 0.2))) { const s = (bleed ? 2 : 1) * (c.g.pure ? 1.5 : 1); if (!best || s > best.s) best = { s, g: c.g }; }
   }
   if (best) {

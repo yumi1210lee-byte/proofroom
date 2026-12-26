@@ -163,6 +163,7 @@ function translateEps(text) {
         case 'lj': s.j = n.at(-1); break;
         case 'ml': s.M = Math.max(1, n.at(-1) || 1); break;
         case 'dsh': if (a.length >= 2) s.dash = `${a.at(-2)} ${f4(a.at(-1))}`; break;
+        case 'nzopmsc': // 設成疊印的顏色，刀模線常常這樣設
         case 'cmyk': if (n.length >= 4) { const v = n.slice(-4).map(f4).join(' '); s.ink = [`${v} k`, `${v} K`]; } break;
         case 'gry': s.ink = [`${f4(n.at(-1))} g`, `${f4(n.at(-1))} G`]; break;
         case 'rgb': if (n.length >= 3) { const v = n.slice(-3).map(f4).join(' '); s.ink = [`${v} rg`, `${v} RG`]; } break;
