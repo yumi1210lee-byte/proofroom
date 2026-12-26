@@ -32,7 +32,7 @@ export const PAPERS = [
   { id: 'felt', g: 'emboss', name: '蛋殼紋', note: '細密圓鈍小坑', color: '#f4f1e9', rough: 0.9, detail: 'felt', detailStrength: 0.17, bulk: 1.35, inkDull: 0.14, gsm: '120–300 g', use: '封面、明信片、卡片', tip: '紋路細，圖文都清楚，摸起來帶一點澀。' },
   { id: 'grid', g: 'emboss', name: '安格紙', note: '方格細紋', color: '#f7f5ee', rough: 0.86, detail: 'grid', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '約 300 g', use: '名片、卡片', tip: '紋路整齊，適合留白多的設計。' },
   { id: 'ripple', g: 'emboss', name: '細波紙', note: '岩石紋', color: '#f6f4ed', rough: 0.84, detail: 'rock', detailStrength: 0.17, bulk: 1.3, inkDull: 0.12, gsm: '120–220 g', use: '信封、卡片、書衣', tip: '起伏平緩，圖文都還算清楚。' },
-  { id: 'fine', g: 'emboss', name: '細紋紙', note: '淺而不規則', color: '#f7f5ef', rough: 0.85, detail: 'fine', detailStrength: 0.11, bulk: 1.25, inkDull: 0.11, gsm: '約 220 g', use: '名片、邀請卡', tip: '紋路很淺，要斜著光看才明顯。' },
+  { id: 'fine', g: 'emboss', name: '細紋紙', note: '彎曲短紋', color: '#f7f5ef', rough: 0.85, detail: 'fine', detailStrength: 0.1, bulk: 1.25, inkDull: 0.11, gsm: '約 220 g', use: '名片、邀請卡', tip: '紋路很淺，要斜著光看才明顯。' },
   { id: 'stone', g: 'emboss', name: '雅紋紙', note: '木石紋', color: '#f5f2ea', rough: 0.86, detail: 'stone', detailStrength: 0.15, bulk: 1.3, inkDull: 0.12, gsm: '約 220 g', use: '卡片、封面', tip: '紋路有方向，正反面排版時留意一致。' },
   { id: 'watercolor', g: 'emboss', name: '水彩紙', note: '水彩畫紙紋', color: '#f8f6ef', rough: 0.92, detail: 'water', detailStrength: 0.19, bulk: 1.45, inkDull: 0.16, gsm: '約 220 g', use: '插畫、明信片、藝術微噴', tip: '紙面有圓鈍的起伏，照片的細節會變柔。' },
   { id: 'streak', g: 'emboss', name: '儷紋紙', note: '直紋・斑駁條紋', color: '#f6f3ea', rough: 0.84, detail: 'streak', detailStrength: 0.14, bulk: 1.3, inkDull: 0.12, gsm: '216–240 g', use: '喜帖、名片、封套', tip: '條紋有方向，拼版時要注意；細線與紋路同方向時容易斷。' },
@@ -248,7 +248,32 @@ function linenHeight(u, v) {
   return Math.max(w, e) * 0.75 + (w + e) * 0.25;
 }
 
+// 細紋紙（依紙樣特寫）：像迷宮、像小蟲的彎曲短稜，約 0.6 mm 一條。從雜點開始反覆「近的互相加強、遠的互相壓低」，
+// 就會自己長出這種紋路；bias 越低，稜線越短、斷得越多。四邊無縫
+function mazeLayer(N, bias = -0.27, seed = 77) {
+  const kernel = (sd) => { const r = Math.ceil(sd * 2.6), k = Array.from({ length: r * 2 + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * sd * sd))), sum = k.reduce((a, b) => a + b); return k.map((v) => v / sum); };
+  const pass = (a, k) => { // 橫向模糊並轉置，做兩次就是完整的模糊
+    const r = (k.length - 1) / 2, out = new Float32Array(N * N), row = new Float32Array(N + r * 2);
+    for (let y = 0; y < N; y++) {
+      for (let x = -r; x < N + r; x++) row[x + r] = a[y * N + ((x + N) % N)];
+      for (let x = 0; x < N; x++) { let s = 0; for (let j = 0; j < k.length; j++) s += row[x + j] * k[j]; out[x * N + y] = s; }
+    }
+    return out;
+  };
+  const blur = (a, k) => pass(pass(a, k), k), near = kernel(N / 256), far = kernel(N / 148);
+  let a = new Float32Array(N * N);
+  for (let i = 0; i < a.length; i++) a[i] = hash2(i % N, Math.floor(i / N), seed) - 0.5;
+  for (let n = 0; n < 4; n++) {
+    const p = blur(a, near), q = blur(p, far);
+    for (let i = 0; i < a.length; i++) a[i] = Math.tanh((p[i] - q[i]) * (n ? 5 : 40) + bias);
+  }
+  a = blur(a, kernel(N / 420));
+  for (let i = 0; i < a.length; i++) a[i] = ramp(a[i], -0.35, 0.75);
+  return a;
+}
+
 function detailHeight(type, TILE) {
+  const maze = type === 'fine' && mazeLayer(TILE);
   const h = new Float32Array(TILE * TILE);
   const fib = type === 'fiber' || type === 'speck' ? fiberLayer(900, 8, 26, 0.8, 11)
     : type === 'offset' ? fiberLayer(5200, 6, 24, 0.8, 19, TILE, 0.2) : type === 'kraft' ? fiberLayer(9000, 6, 28, 0.9, 23, TILE, 0.3) : type === 'cotton' ? fiberLayer(1500, 14, 60, 1.1, 29, TILE) : null;
@@ -288,10 +313,8 @@ function detailHeight(type, TILE) {
         const wy = (pnoise(u * 12, v * 12, 12, 21) - 0.5) * 1.6, a = pnoise(u * 16, v * 48 + wy, 16, 22), b = pnoise(u * 34, v * 68 + wy, 34, 23);
         val = ramp(a, 0.15, 0.85) * 0.6 + b * 0.35 + fbm(u, v, 140, 2, 24) * 0.12; break;
       }
-      case 'fine': { // 細紋紙：0.2–0.4 mm 的細碎短紋，略斜、不連續
-        const w = (pnoise(u * 30, v * 30, 30, 30) - 0.5) * 2.2, q = v + u, a = pnoise(u * 62 + w, q * 124 + w, 62, 31), b = pnoise(u * 96, v * 96 + w, 96, 32);
-        val = ramp(a, 0.25, 0.85) * 0.4 + b * 0.34 + fbm(u, v, 150, 2, 33) * 0.16; break;
-      }
+      case 'fine': // 細紋紙：彎彎曲曲、長短不一的圓鈍短稜，稜之間是平的
+        val = maze[i] * (0.62 + 0.38 * pnoise(u * 12, v * 12, 12, 31)) * 0.8 + fbm(u, v, 150, 2, 33) * 0.1; break;
       case 'stone': { // 雅紋紙：順著同一個方向的細碎短紋，像樹皮，寬 1–1.5 mm、高約 0.4 mm
         const w = (pnoise(u * 14, v * 14, 14, 61) - 0.5) * 2, a = pnoise(u * 20, v * 60 + w, 20, 62), b = pnoise(u * 40, v * 80 + w, 40, 63);
         val = ramp(a, 0.2, 0.7) * 0.6 + b * 0.4 + fbm(u, v, 140, 2, 64) * 0.12; break;
